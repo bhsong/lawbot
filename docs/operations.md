@@ -331,6 +331,10 @@ Colab 실험(transformers fp16)과의 순위 일치는 리랭커 도입 때 val�
 
 4. launchd에 웹앱과 모델 서버를 등록합니다(1회). 템플릿의 자리표시를 채워 복사합니다. 비밀 값과 포트는 plist에 넣지 않습니다(`.env`).
 
+   launchd는 `deploy/launchd/lawbot-uv`를 시작하고, 래퍼는 `LAWBOT_UV`(`__UV__`에 넣은 절대 경로)의 uv를 `exec`합니다. launchd가 등록 시 기록하는 것은 `ProgramArguments[0]`의 코드 식별 정보입니다. uv를 직접 등록했을 때는 Homebrew가 uv를 다시 서명한 뒤 이 정보가 맞지 않아 `OS_REASON_CODESIGNING`으로 시작하지 못했습니다.
+
+   래퍼가 `exec`하는 uv에는 launchd의 코드 식별 검사가 적용되지 않습니다. 따라서 `/opt/homebrew/bin`, `/opt/homebrew/Cellar`, 운영 worktree, `~/Library/LaunchAgents` 중 한 곳에라도 쓸 수 있는 계정은 서비스 계정 권한으로 작업이 실행할 내용을 바꿀 수 있습니다. 이 경로의 쓰기 권한은 신뢰하는 계정에만 부여합니다. 이 Mac의 `admin` 그룹에는 서비스 계정과 시스템 계정 `root`, `_mbsetupuser`만 속합니다(2026-11-29 확인). 계정이 추가되면 그룹 구성과 해당 경로의 쓰기 권한을 다시 확인합니다.
+
    ```zsh
    mkdir -p ~/Library/Logs/lawbot
    for k in model-server web; do
@@ -342,6 +346,20 @@ Colab 실험(transformers fp16)과의 순위 일치는 리랭커 도입 때 val�
    tail -f ~/Library/Logs/lawbot/model-server.log
    launchctl kickstart -k gui/$(id -u)/com.lawbot.web          # 재시작 (모델 서버 코드가 바뀌면 com.lawbot.model-server도)
    launchctl bootout gui/$(id -u)/com.lawbot.web               # 해제 (모델 서버도 같은 방식)
+   ```
+
+   `brew upgrade` 뒤에는 작업별로 `launchctl print`가 성공한 경우에만 `needs LWCR`을 확인합니다. `com.lawbot.model-server`는 [모델 운영 시간](#launchd-모델-운영-시간)에만 등록되므로 그 시간에 확인합니다.
+
+   ```zsh
+   for label in com.lawbot.model-server com.lawbot.web com.lawbot.monitor; do
+     if ! job_info=$(launchctl print "gui/$(id -u)/$label"); then
+       printf '%s: 미등록 또는 상태 조회 실패\n' "$label" >&2
+     elif printf '%s\n' "$job_info" | grep -Fq 'needs LWCR'; then
+       printf '%s: needs LWCR 표시 있음\n' "$label" >&2
+     else
+       printf '%s: 등록됨, needs LWCR 표시 없음\n' "$label"
+     fi
+   done
    ```
 
    새 커밋을 운영에 반영할 때 화면 코드(`services/chatbot/frontend`)가 바뀌었으면 웹앱 재시작 전에 운영 worktree에서 `npm ci && npm run build`를 다시 합니다. 빠뜨리면 웹앱이 시작을 거부하므로 `~/Library/Logs/lawbot/web.log`에서 확인합니다.
@@ -403,6 +421,12 @@ Colab 실험(transformers fp16)과의 순위 일치는 리랭커 도입 때 val�
 - 웹앱은 시작할 때 조문 인덱스를 모델 서버의 임베딩으로 만듭니다(812조문 기준 수십 초). 같은 조문·모델이면 다음 시작부터는 `cache/embeddings/`의 캐시를 씁니다(`LAWBOT_EMBED_CACHE`). 운영·개발 웹앱은 각자 레포 폴더에 캐시를 둡니다.
 - 같은 브라우저에서 운영·개발 화면에 번갈아 로그인할 때 로그인 쿠키가 겹치면, 개발 화면은 `http://localhost:<개발 포트>`로 접속합니다(호스트가 다르면 쿠키가 분리됨).
 - `eval_v4`도 같은 두 서버를 씁니다. 생성 서버가 제공하지 않는 메모리 측정값을 모델 서버 값으로 대신하지 않습니다.
+
+### launchd: uv 래퍼 도입 전 커밋으로 롤백
+
+`deploy/launchd/lawbot-uv`가 없는 커밋으로 되돌릴 때는 운영 worktree만 바꾸면 세 작업이 없는 래퍼를 가리킵니다. `com.lawbot.web`, `com.lawbot.model-server`, `com.lawbot.monitor`의 등록을 해제한 뒤, 변경 전 plist 세 개를 복원하거나 롤백 대상 커밋의 템플릿에서 다시 생성합니다. `plutil -lint`로 확인한 뒤 `launchctl bootstrap`으로 다시 등록합니다. 모델 서버는 모델 운영 시간에 등록하고, 그 시간에 웹앱도 함께 시작할 때는 모델 준비를 먼저 확인합니다.
+
+변경 전 plist 백업은 접근을 제한해 보관하고, 후속 배포에서 더 이상 래퍼 도입 전 커밋으로 롤백할 필요가 없어질 때까지 유지합니다. 배포 확인 직후에는 삭제하지 않습니다.
 
 ### launchd: 모델 운영 시간
 
