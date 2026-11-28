@@ -1,13 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- Replacement for the existing daily job. Use the same label and unload the old job before installing. -->
+<!-- Replacement for the existing daily job. Use the same label and unload the old job before installing.
+     __ROOT__ is the repository root containing the lawbot-uv wrapper.
+     __UV__ is the absolute uv path, used for both LAWBOT_UV and the daily command's uv argument. -->
 <plist version="1.0">
 <dict>
   <key>Label</key>
   <string>com.lawbot.monitor</string>
   <key>ProgramArguments</key>
   <array>
-    <string>__UV__</string>
+    <string>__ROOT__/deploy/launchd/lawbot-uv</string>
     <string>run</string>
     <string>--project</string>
     <string>__ROOT__/services/source-hub</string>
@@ -34,6 +36,11 @@
   </array>
   <key>WorkingDirectory</key>
   <string>__ROOT__</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>LAWBOT_UV</key>
+    <string>__UV__</string>
+  </dict>
   <key>StartCalendarInterval</key>
   <dict>
     <key>Hour</key>

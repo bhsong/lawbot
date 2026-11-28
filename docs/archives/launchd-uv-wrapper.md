@@ -1,5 +1,7 @@
 # launchd 작업을 셸 래퍼로 실행
 
+[구현 검증 기록](../evals/2026-11-29-launchd-uv-wrapper.md)
+
 ## 문제
 
 2026-11-29 06:30 daily(`com.lawbot.monitor`)가 실행되지 않았다. launchd 상태는 `job state = spawn failed`, `last exit reason = OS_REASON_CODESIGNING`, 속성 `needs LWCR update`였다. `/opt/homebrew/bin/uv`의 ctime이 2026-11-28 08:48(같은 분에 Homebrew가 omp를 업그레이드)로 바뀌었고, 작업은 그 전인 11-13에 등록됐다. launchd가 등록 때 기록한 `ProgramArguments[0]`의 코드 식별 정보와 바뀐 uv가 맞지 않아 실행을 막은 것으로 본다. 07:28에 작업을 다시 등록(bootout → bootstrap)하자 표시가 사라졌고 수동 실행은 성공했다.

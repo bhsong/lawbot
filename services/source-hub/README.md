@@ -110,6 +110,14 @@ $hub --database $collector_db daily --root $PWD --monitor-home $monitor_home \
 - 캘린더에는 같은 `daily_feed`를 지정합니다. 기존 단독 파일의 관리자 갱신은 이 통합 공개 파일과 별개입니다. [캘린더 설정](../law-calendar/README.md#erp-일일-스냅샷)
 - 운영 전환용 [launchd 템플릿](deploy/com.lawbot.monitor.plist.example)은 기존과 같은 작업 라벨과 KST 시스템의 06:30을 사용합니다. 운영 승인 뒤 기존 작업을 해제하고 대상 경로와 서비스별 uv 환경을 확인한 뒤 교체합니다.
 
+launchd는 `__ROOT__/deploy/launchd/lawbot-uv`를 시작합니다. 래퍼는 `LAWBOT_UV`에 넣은 `__UV__`의 절대 경로로 uv를 `exec`하며, `daily`의 `--uv`에도 같은 경로를 넘깁니다. uv를 직접 등록하면 Homebrew 재서명 뒤 launchd가 기록한 `ProgramArguments[0]`의 코드 식별 정보와 맞지 않아 `OS_REASON_CODESIGNING`으로 실행이 막힐 수 있습니다.
+
+`brew upgrade` 뒤 다음 명령으로 확인합니다. `launchctl print` 자체가 오류 없이 끝나고 `needs LWCR` 줄이 없어야 정상입니다.
+
+```zsh
+launchctl print gui/$(id -u)/com.lawbot.monitor | grep 'needs LWCR'
+```
+
 ## ERP 일일 이메일
 
 `email-digest`는 캘린더에 설정한 같은 공개 파일을 읽습니다. `--database`에는 `daily`와 동일한 등록부 경로를 지정해 공개 갱신과 발송이 겹치지 않게 합니다. `--outbox`는 다른 서비스 DB와 분리된 전송 기록 경로입니다. `--monitor-home`을 주면 같은 실행에서 생성한 아침 Qwen 요약을 대조합니다. 기존 Markdown에 적힌 점검 결과나 내부 경로는 이메일에 포함되지 않습니다.

@@ -331,6 +331,8 @@ Colab 실험(transformers fp16)과의 순위 일치는 리랭커 도입 때 val�
 
 4. launchd에 웹앱과 모델 서버를 등록합니다(1회). 템플릿의 자리표시를 채워 복사합니다. 비밀 값과 포트는 plist에 넣지 않습니다(`.env`).
 
+   launchd는 `deploy/launchd/lawbot-uv`를 시작하고, 래퍼는 `LAWBOT_UV`(`__UV__`에 넣은 절대 경로)의 uv를 `exec`합니다. launchd가 등록 시 기록하는 것은 `ProgramArguments[0]`의 코드 식별 정보입니다. uv를 직접 등록했을 때는 Homebrew가 uv를 다시 서명한 뒤 이 정보가 맞지 않아 `OS_REASON_CODESIGNING`으로 시작하지 못했습니다.
+
    ```zsh
    mkdir -p ~/Library/Logs/lawbot
    for k in model-server web; do
@@ -342,6 +344,14 @@ Colab 실험(transformers fp16)과의 순위 일치는 리랭커 도입 때 val�
    tail -f ~/Library/Logs/lawbot/model-server.log
    launchctl kickstart -k gui/$(id -u)/com.lawbot.web          # 재시작 (모델 서버 코드가 바뀌면 com.lawbot.model-server도)
    launchctl bootout gui/$(id -u)/com.lawbot.web               # 해제 (모델 서버도 같은 방식)
+   ```
+
+   `brew upgrade` 뒤에는 두 작업에 `needs LWCR` 표시가 없는지 확인합니다. `launchctl print` 자체가 오류 없이 끝나고 일치하는 줄이 없어야 정상입니다.
+
+   ```zsh
+   for label in com.lawbot.model-server com.lawbot.web; do
+     launchctl print gui/$(id -u)/"$label" | grep 'needs LWCR'
+   done
    ```
 
    새 커밋을 운영에 반영할 때 화면 코드(`services/chatbot/frontend`)가 바뀌었으면 웹앱 재시작 전에 운영 worktree에서 `npm ci && npm run build`를 다시 합니다. 빠뜨리면 웹앱이 시작을 거부하므로 `~/Library/Logs/lawbot/web.log`에서 확인합니다.

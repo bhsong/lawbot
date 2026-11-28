@@ -1,0 +1,9 @@
+#!/bin/sh
+# launchd records the code identity of ProgramArguments[0]. Homebrew re-signing
+# uv caused OS_REASON_CODESIGNING when launchd ran uv directly.
+if [ -z "${LAWBOT_UV:-}" ]; then
+    printf '%s\n' 'lawbot-uv: LAWBOT_UV is unset or empty; set it to the uv executable path.' >&2
+    exit 1
+fi
+
+exec "$LAWBOT_UV" "$@"
