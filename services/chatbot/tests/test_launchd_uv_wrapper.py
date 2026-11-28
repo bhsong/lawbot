@@ -98,7 +98,7 @@ def test_wrapper_exec_preserves_arguments_pid_and_exit_code(tmp_path, fake_uv):
     with subprocess.Popen(
         [WRAPPER, *args],
         cwd=tmp_path,
-        env={'PATH': str(fake_uv.parent), 'LAWBOT_UV': str(fake_uv)},
+        env={'PATH': str(tmp_path), 'LAWBOT_UV': str(fake_uv)},
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -112,8 +112,19 @@ def test_wrapper_exec_preserves_arguments_pid_and_exit_code(tmp_path, fake_uv):
     assert stdout.splitlines() == [str(process.pid), *args]
 
 
-@pytest.mark.parametrize('uv_env', [{}, {'LAWBOT_UV': ''}], ids=['unset', 'empty'])
-def test_wrapper_requires_uv_without_running_it(tmp_path, fake_uv, uv_env):
+@pytest.mark.parametrize(
+    'uv_path',
+    [None, '', 'uv', './uv', 'directory', 'non-executable'],
+    ids=['unset', 'empty', 'path-lookup', 'cwd-relative', 'directory', 'non-executable'],
+)
+def test_wrapper_rejects_invalid_uv_without_running_it(tmp_path, fake_uv, uv_path):
+    (tmp_path / 'uv').symlink_to(fake_uv)
+    if uv_path == 'directory':
+        uv_path = str(fake_uv.parent)
+    elif uv_path == 'non-executable':
+        fake_uv.chmod(0o644)
+        uv_path = str(fake_uv)
+    uv_env = {} if uv_path is None else {'LAWBOT_UV': uv_path}
     result = subprocess.run(
         [WRAPPER, 'run'],
         cwd=tmp_path,
@@ -122,7 +133,7 @@ def test_wrapper_requires_uv_without_running_it(tmp_path, fake_uv, uv_env):
         text=True,
         timeout=5,
     )
-    assert result.returncode != 0
+    assert result.returncode == 1
     assert 'LAWBOT_UV' in result.stderr
     assert not (tmp_path / 'uv-called').exists()
 
