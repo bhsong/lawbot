@@ -41,6 +41,7 @@ function server({ loggedIn = true, role, adminRoutes, logoutStatus = 200 }: {
     if (!session) return json(401, { detail: '로그인이 필요합니다.' })
     if (url === '/api/me') return json(200, { user: 'u', role })
     if (url === '/api/config') return json(200, config)
+    if (url === '/api/model-use') return new Response(null, { status: 204 })
     if (url === '/api/logout') {
       if (logoutStatus === 200 || logoutStatus === 401) session = false
       return json(logoutStatus, { detail: '로그아웃을 처리하지 못했습니다.' })
@@ -89,6 +90,25 @@ test('a session with an admin role still opens the chat', async () => {
   expect(await screen.findByRole('textbox', { name: '질문' })).toBeInTheDocument()
   expect(screen.getByRole('radio', { name: '채팅' })).toHaveAttribute('aria-checked', 'true')
   expect(screen.getByRole('radio', { name: '피드백 & 법령 관리' })).toBeVisible()
+})
+
+test('an open session reports use on load and when the page becomes visible again', async () => {
+  const s = server()
+  const calls = () => s.fetch.mock.calls.filter(([url]) => url === '/api/model-use')
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+  try {
+    render(<App />)
+    expect(await screen.findByRole('textbox', { name: '질문' })).toBeVisible()
+    expect(calls()).toHaveLength(1)
+    visibility.mockReturnValue('hidden')
+    fireEvent(document, new Event('visibilitychange'))
+    expect(calls()).toHaveLength(1)
+    visibility.mockReturnValue('visible')
+    fireEvent(document, new Event('visibilitychange'))
+    expect(calls()).toHaveLength(2)
+  } finally {
+    visibility.mockRestore()
+  }
 })
 
 test.each(['user', 'admin'] as const)('a failed %s logout keeps the session view and shows the error', async (role) => {
@@ -480,7 +500,9 @@ test('approving a held law opens its calendar month and refreshes holds', async 
   expect(await holds.findByText('현재 공개된 보류 항목이 없습니다.')).toBeVisible()
   expect(s.fetch.mock.calls.filter(([url]) => url.startsWith('/api/admin/calendar/law-events?')).at(-1)?.[0])
     .toContain('month=2030-05')
-  const [, decision] = s.fetch.mock.calls.find(([, init]) => init?.method === 'POST')!
+  const decisions = () => s.fetch.mock.calls.filter(([url, init]) =>
+    url === '/api/admin/calendar/law-holds/effective/law-id' && init?.method === 'POST')
+  const [, decision] = decisions()[0]!
   expect(JSON.parse(String(decision?.body))).toEqual({
     event_id: 'law-event', snapshot_id: 'law-snapshot', decision: 'approve', note: '공식 시행일을 확인했습니다.',
     source_url: hold.sourceUrl, dates_verified: true, promulgated_on: '2030-04-15',
@@ -495,5 +517,5 @@ test('approving a held law opens its calendar month and refreshes holds', async 
   const failures = within(await screen.findByRole('dialog', { name: '가져오기 실패' }))
   expect(await failures.findByText('시행일 누락')).toBeVisible()
   expect(failures.getByText('law-bad')).toBeVisible()
-  expect(s.fetch.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
+  expect(decisions()).toHaveLength(1)
 })

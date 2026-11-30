@@ -6,10 +6,12 @@ from pathlib import Path
 from lawbot.paths import ROOT
 from lawbot_common import envfile as common
 from lawbot_common.logs import logger
+from lawbot_common.model_use import KEY as MODEL_USE_KEY
 
 DEFAULT = ROOT / '.env'
 SECRETS = ('LAWBOT_PW', 'LAWBOT_MODEL_TOKEN', 'LAWBOT_ADMIN_PW_HASH', 'LAWBOT_CALENDAR_ADMIN_TOKEN')
 MODEL_HOURS_LINE = re.compile(r'^\s*(?:export\s+)?LAWBOT_MODEL_HOURS(?![A-Za-z0-9_])')
+MODEL_USE_LINE = re.compile(rf'^\s*(?:export\s+)?{MODEL_USE_KEY}(?![A-Za-z0-9_])')
 
 
 def parse(text, name='.env'):
@@ -25,6 +27,13 @@ def read_model_hours(path: Path) -> str | None:
     with path.open(encoding='utf-8') as file:
         lines = ''.join(line for line in file if MODEL_HOURS_LINE.match(line))
     return parse(lines, path.name).get('LAWBOT_MODEL_HOURS')
+
+
+def read_model_use_file(path: Path) -> str | None:
+    """Read only the scheduler's marker path, ignoring unrelated assignments."""
+    with path.open(encoding='utf-8') as file:
+        lines = ''.join(line for line in file if MODEL_USE_LINE.match(line))
+    return parse(lines, path.name).get(MODEL_USE_KEY)
 
 
 def load():

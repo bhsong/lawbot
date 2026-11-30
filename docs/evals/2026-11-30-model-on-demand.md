@@ -1,0 +1,33 @@
+# 모델 서버 사용 기반 기동·미사용 정지 검증
+
+[PR B 계획](../plans/model-on-demand.md#pr-나누기) · [운영 절차](../operations.md#launchd-모델-운영-시간)
+
+## Red
+
+기준 커밋 `9b9c6e0`의 임시 사본에 새 테스트를 적용했다. 실제 모델·launchd에는 접속하지 않았다.
+
+| 대상 | `pytest` 실패 원인 |
+| --- | --- |
+| 공통 사용 마커 | `test_model_use.py`의 3개 케이스에서 마커 모듈이 없음 |
+| 셸 스케줄러 | `test_apply_from_last_use`에서 3601초 된 마커로 두 서비스를 내려야 하지만 `bootout` 0회 |
+| 웹 인증 및 질문 | `test_only_authenticated_use_touches_model_marker`에서 인증된 전용 API가 없어 401 대신 405, `test_question_waits_once_without_replaying_search`에서 준비 상태 이벤트 0회 |
+| 조문 갱신 | `test_only_changed_articles_wake_models_before_build_and_restart`에서 첫 `/health` 시점에 마커가 없어 갱신 실패 |
+| 대역 브라우저 E2E | `test_cold_generation_shows_preparing_then_answers`에서 내려간 생성 대역에 질문했을 때 `모델 준비 중` 상태가 나타나지 않음 |
+
+## 검증 명령과 결과
+
+| 명령 | 결과 |
+| --- | --- |
+| `uv run --no-sync pytest --basetemp <임시 디렉터리> --junitxml=<임시 XML> --show-capture=no --tb=line` | 3,114개 통과, 기본 마커에서 10개 제외, 298.22초. 단위·계약·통합·대역 E2E 포함 |
+| `uv run --no-sync ruff check --output-format=github` | 통과 |
+| `uv run --no-sync ruff format --check` | 652개 파일 통과 |
+| `PYRIGHT_PYTHON_IGNORE_WARNINGS=1 uv run --no-sync pyright` 및 `services/law-calendar/src`, `services/erp-updates/src`, `services/source-hub/src` 지정 검사 | 네 범위 모두 오류·경고·정보 0건 |
+| `uv run --no-sync python -m law_calendar.schema --check` | 통과 |
+| 채팅 SPA: `npm run typecheck && npm test && npm run build` | 타입 검사 통과, 5개 파일·56개 테스트 통과, 빌드 성공. Vite의 기존 설정 로더 호환성 경고가 표시됨 |
+| `plutil -lint -- deploy/launchd/com.lawbot.model-hours.plist.example` 및 `sh -n deploy/model-hours/lawbot-model-hours` | 모두 통과. `RunAtLoad`, `WatchPaths`, `StartInterval=300`, 기존 정각·30분 항목은 기본 테스트에서 확인 |
+
+대역 브라우저에서 실제로 `모델 준비 중`이 보인 뒤 생성 대역을 복구했고, 답변이 표시되면서 안내가 사라졌다. 가짜 시계로 60초 한도, 두 서버의 한도 공유, 미사용·미래 시각·운영 시간 밖 정지, 조문 변경 때만 기동, 준비 실패 시 재시작하지 않음을 확인했다.
+
+첫 기본 전체 실행에서 계산 평가의 실행 후 모델 목록 조회에 불필요한 `timeout=None`을 넘겨 대역 검증 12건이 실패했다. 대기 한도가 있는 실행 전 경로에만 시간 제한을 넘기고, 실행 후에는 이전과 같이 한 번 조회한다.
+
+실제 모델 E2E·모델 스모크·품질 평가는 실행 안 함. 운영 트리·설정·launchd 작업과 실제 모델 서비스는 변경하지 않았다.

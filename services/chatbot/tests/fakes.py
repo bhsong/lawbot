@@ -71,10 +71,10 @@ class FakeServerClient:
         self.url, self.token, self.calls = url, token, []
         FakeServerClient.instances.append(self)
 
-    def ready(self):
+    def ready(self, *, timeout=5):
         return True
 
-    def models(self):
+    def models(self, *, timeout=None):
         if self.available is not None:
             return [dict(m) for m in self.available]
         from lawbot import deploy

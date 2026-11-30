@@ -36,6 +36,7 @@ export const api = {
   login: (user: string, password: string) => post('/api/login', { user, password }),
   logout: () => post('/api/logout', {}),
   config: async () => (await (await call('/api/config')).json()) as Config,
+  markModelUse: () => post('/api/model-use', {}),
   feedback: (turn_id: string, label: string, reason?: string) => post('/api/feedback', { turn_id, label, reason }),
 
   /** Stream one question; calls onEvent for each server event until the response ends. */

@@ -14,14 +14,16 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from openai import OpenAI
 
 import lawbot.service as service
 from admin_test_data import seed_qa
 from conftest import ADMIN_PW, ADMIN_USER, set_auth
 from fakes import HITS, FakeLLM, FakeRetriever
-from lawbot import envfile, feedback, feedback_store, settings, view, web
+from lawbot import api_client, envfile, feedback, feedback_store, settings, view, web
 from lawbot.api_client import ModelServerTimeout
 from lawbot.db import connection, migrate
+from lawbot.llm import LLM
 from lawbot.qa_rules import latest_rows
 
 USER, PW = 'tester', 'test-only-pw'  # 테스트 전용 가짜 값
@@ -82,6 +84,7 @@ def names(evs):
 PROTECTED = [
     ('GET', '/api/me'),
     ('GET', '/api/config'),
+    ('POST', '/api/model-use'),
     ('POST', '/api/chat'),
     ('POST', '/api/feedback'),
     ('POST', '/api/logout'),
@@ -97,6 +100,166 @@ def test_api_requires_login(client, env):
         assert r.headers.get('cache-control') == 'no-store'
         assert '노동법' not in r.text and 'Lawbot Pro' not in r.text  # 설정·모델 정보가 나가지 않음
     assert calls == []
+
+
+def test_only_authenticated_use_touches_model_marker(client, env, tmp_path):
+    marker = tmp_path / 'last-use'
+    env.setenv('LAWBOT_MODEL_USE_FILE', str(marker))
+    assert client.get('/').status_code in (200, 404)
+    assert client.post('/api/model-use', json={}).status_code == 401
+    assert chat(client).status_code == 401
+    assert login(client, pw='wrong').status_code == 401
+    assert not marker.exists()
+    assert login(client).status_code == 200
+    assert marker.read_bytes() == b''
+
+
+@pytest.mark.parametrize('use', ['page', 'question'])
+def test_authenticated_page_or_question_touches_model_marker(authed, env, tmp_path, use):
+    marker = tmp_path / 'last-use'
+    env.setenv('LAWBOT_MODEL_USE_FILE', str(marker))
+    if use == 'page':
+        assert authed.post('/api/model-use', json={}).status_code == 204
+    else:
+        assert events(chat(authed))[-1][0] == 'done'
+    assert marker.read_bytes() == b''
+
+
+@pytest.mark.parametrize(
+    ('mode', 'posts', 'slept', 'final'),
+    [
+        ('recover', 2, 1, 'done'),
+        ('refused', 2, 1, 'done'),
+        ('expires', 1, 60, 'error'),
+        ('router_expires', 1, 60, 'error'),
+        ('fails_again', 2, 1, 'error'),
+        ('router_fails_again', 2, 1, 'error'),
+        ('unauthorized', 1, 0, 'error'),
+        ('wrong_id', 1, 0, 'error'),
+        ('missing', 1, 1, 'error'),
+    ],
+)
+def test_question_waits_once_without_replaying_search(lawbot, env, mode, posts, slept, final):
+    clock = SimpleNamespace(now=0)
+    sleeps, calls = [], []
+    revision = 'stub-revision'
+
+    def sleep(seconds):
+        sleeps.append(seconds)
+        clock.now += seconds
+
+    def not_ready():
+        return httpx.Response(503, json={'error': {'type': 'server_not_ready', 'message': 'Loading'}})
+
+    def handle(request):
+        if request.url.path == '/v1/models':
+            if calls and (mode in ('expires', 'router_expires') or clock.now == 0):
+                return not_ready()
+            models = [{'id': lawbot.profile.model.model, 'revision': revision}]
+            if calls and mode == 'missing':
+                models = []
+            return httpx.Response(200, json={'object': 'list', 'data': models})
+        assert request.url.path == '/v1/chat/completions'
+        calls.append(clock.now)
+        if mode == 'unauthorized':
+            return httpx.Response(401, json={'error': {'message': 'Unauthorized'}})
+        if mode == 'wrong_id':
+            return httpx.Response(404, json={'error': {'message': 'Missing model'}})
+        if mode == 'refused' and len(calls) == 1:
+            raise httpx.ConnectError('Connection refused', request=request)
+        if len(calls) == 1 or mode in ('fails_again', 'router_fails_again'):
+            return not_ready()
+        chunk = {'choices': [{'index': 0, 'delta': {'content': ''.join(CHUNKS)}, 'finish_reason': 'stop'}]}
+        return httpx.Response(200, text=f'data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n')
+
+    search = []
+    original_search = FakeRetriever.search
+
+    def record_search(self, *args, **kw):
+        search.append(args[0])
+        return original_search(self, *args, **kw)
+
+    env.setattr(FakeRetriever, 'search', record_search)
+    env.setattr(service, 'LLM', LLM)
+    router = mode.startswith('router_')
+    env.setattr(web, 'is_calculation_question', lambda _: router)
+    with OpenAI(
+        base_url=lawbot.settings.llm_url,
+        api_key=lawbot.settings.llm_key,
+        max_retries=0,
+        http_client=httpx.Client(transport=httpx.MockTransport(handle)),
+    ) as generation:
+        env.setattr(service, 'OpenAI', lambda **kw: generation)
+        app = service.load_app()
+        env.setattr(api_client, 'time', SimpleNamespace(monotonic=lambda: clock.now, sleep=sleep))
+        with make_client(app) as c:
+            assert login(c).status_code == 200
+            evs = events(chat(c))
+
+    notices = [i for i, e in enumerate(evs) if e == ('status', {'text': '모델 준비 중'})]
+    assert len(notices) == (mode not in ('unauthorized', 'wrong_id'))
+    if notices:
+        assert notices[0] < len(evs) - 1
+    assert evs[-1][0] == final
+    if final == 'error':
+        assert evs[-1][1]['kind'] == ('config' if mode == 'wrong_id' else 'model_server')
+    else:
+        assert '예고해야 합니다' in evs[-1][1]['text']
+    assert len(search) == (0 if router else 1)
+    assert len(calls) == posts
+    assert sleeps == [1] * slept
+
+
+@pytest.mark.parametrize('path', ['/v1/embeddings', '/v1/rerank'])
+def test_search_resumes_only_the_unready_model_call(lawbot, env, path):
+    model_id = lawbot.profile.emb_model
+    posts, probes = [], []
+    clock = SimpleNamespace(now=0)
+
+    def sleep(seconds):
+        clock.now += seconds
+
+    def reply(request):
+        if request.url.path == '/health':
+            if posts:
+                probes.append(clock.now)
+            return httpx.Response(200, json={'ready': not posts or clock.now > 0})
+        if request.url.path == '/v1/models':
+            return httpx.Response(200, json={'data': [{'id': model_id, 'type': 'embedding', 'loaded': True}]})
+        assert request.method == 'POST' and request.url.path == path
+        posts.append(request.content)
+        if len(posts) == 1:
+            return httpx.Response(503, json={'error': {'code': 'server_not_ready', 'message': 'Loading'}})
+        data = (
+            {'data': [{'index': 0, 'embedding': 'AACAPw=='}]}
+            if path == '/v1/embeddings'
+            else {'results': [{'index': 0, 'relevance_score': 1}]}
+        )
+        return httpx.Response(200, json=data)
+
+    class Search(FakeRetriever):
+        def search(self, query, k=3):
+            client = self.args[0][0].client
+            if path == '/v1/embeddings':
+                client.embed(model_id, [query], input_type='query')
+            else:
+                client.rerank('synthetic-reranker', query, [HITS[0]['doc']])
+            return super().search(query, k)
+
+    env.setattr(service, 'Retriever', Search)
+    with httpx.Client(base_url=lawbot.settings.model_server, transport=httpx.MockTransport(reply)) as http:
+        env.setattr(
+            service, 'ModelServerClient', lambda url, token: api_client.ModelServerClient(url, token, http=http)
+        )
+        env.setattr(api_client, 'time', SimpleNamespace(monotonic=lambda: clock.now, sleep=sleep))
+        app = service.load_app()
+        with make_client(app) as c:
+            assert login(c).status_code == 200
+            evs = events(chat(c))
+    assert ('status', {'text': '모델 준비 중'}) in evs
+    assert evs[-1][0] == 'done'
+    assert len(posts) == 2 and posts[0] == posts[1]
+    assert probes == [0, 1]
 
 
 def test_authenticated_api_responses_are_not_stored(client):
@@ -783,8 +946,11 @@ def test_web_startup_keeps_process_model_hours_after_file_edit(lawbot, env, tmp_
     env.setenv('LAWBOT_MODEL_HOURS', hours)
     env.setattr(web, 'datetime', SimpleNamespace(now=lambda: datetime(2026, 1, 1, 12)))
     env.setattr(web, 'require_build', lambda _: None)
+    marker = tmp_path / 'last-use'
+    env.setenv('LAWBOT_MODEL_USE_FILE', str(marker))
 
     def load_app(cfg):
+        assert marker.read_bytes() == b''
         lawbot.settings = cfg
         return lawbot
 

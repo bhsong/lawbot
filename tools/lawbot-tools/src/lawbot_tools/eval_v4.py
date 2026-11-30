@@ -38,6 +38,7 @@ from lawbot.citation import LAW_ALIASES, NONEXISTENT, OUTSIDE, WRONG_LAW, check,
 from lawbot.citation import hit_key as key
 from lawbot.decree import is_decree
 from lawbot.paths import DATA, EVAL, RESULTS, ROOT, V4_QA, V4_SPLIT
+from lawbot_common.model_use import keep_models_in_use
 from lawbot_tools.score_answers import score_one
 
 OUT = RESULTS / 'v4'
@@ -1094,6 +1095,11 @@ def main():
         summarize(args.tag, test)
         classify(args.tag)
         return
+    with keep_models_in_use():
+        run_live(args, test, n_tax)
+
+
+def run_live(args, test, n_tax):
     from lawbot import settings
     from lawbot.service import load_app
 

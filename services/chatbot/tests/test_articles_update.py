@@ -4,12 +4,14 @@ import fcntl
 import io
 import json
 import shutil
+from types import SimpleNamespace
 from unittest.mock import Mock
 
+import httpx
 import pandas as pd
 import pytest
 
-from lawbot import manifest
+from lawbot import api_client, manifest, retriever
 from lawbot.paths import V4_ARTICLES
 from lawbot_tools import articles_update as au
 from lawbot_tools import build_articles as ba
@@ -149,6 +151,47 @@ def test_init_copies_v4_and_refuses_twice(tmp_path, capsys):
         assert (live / name).read_bytes() == (V4_ARTICLES.parent / name).read_bytes()
     assert au.main(['--init', '--live-dir', str(live)]) == 2
     assert '이미' in last_line(capsys)
+
+
+@pytest.mark.parametrize('ready', [True, False])
+def test_only_changed_articles_wake_models_before_build_and_restart(live, tmp_path, env, ready):
+    make_retriever = au.make_retriever
+    world = World(env, live, OLD)
+    env.setattr(au, 'make_retriever', make_retriever)
+    env.setenv('LAWBOT_V4_DECREE_ARTICLES', str(live / ba.DECREE_CSV))
+    marker = tmp_path / 'last-use'
+    env.setenv('LAWBOT_MODEL_USE_FILE', str(marker))
+    probes, sleeps = [], []
+    clock = SimpleNamespace(now=0)
+
+    def sleep(seconds):
+        sleeps.append(seconds)
+        clock.now += seconds
+
+    def handle(request):
+        assert request.url.path == '/health'
+        assert marker.read_bytes() == b''
+        probes.append(request.extensions['timeout']['read'])
+        return httpx.Response(200, json={'ready': ready and bool(sleeps)})
+
+    def build_index(embedder, csv, *args, **kw):
+        assert len(probes) == 2 and sleeps == [1]
+        return world.retriever(csv)
+
+    client_class = api_client.ModelServerClient
+    with httpx.Client(base_url='http://testserver', transport=httpx.MockTransport(handle)) as http:
+        env.setattr(api_client, 'ModelServerClient', lambda url, token: client_class(url, token, http=http))
+        env.setattr(api_client, 'time', SimpleNamespace(monotonic=lambda: clock.now, sleep=sleep))
+        env.setattr(retriever, 'Retriever', build_index)
+        assert run(live, tmp_path, '--restart') == 0
+        assert not marker.exists() and not probes
+        world.new_df = NEW
+        assert run(live, tmp_path, '--restart') == (1 if ready else 2)
+    if ready:
+        assert world.calls[-2] == 'restart'
+    else:
+        assert 'restart' not in world.calls and sum(sleeps) == 60
+    assert all(0 < timeout <= 60 for timeout in probes)
 
 
 def test_same_data_exit_0_and_nothing_written(live, tmp_path, monkeypatch, capsys):

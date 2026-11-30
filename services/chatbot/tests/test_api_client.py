@@ -244,7 +244,7 @@ def test_wait_ready(env):
     state = {'n': 0}
 
     class C:
-        def ready(self):
+        def ready(self, *, timeout=5):
             state['n'] += 1
             if state['n'] == 1:
                 raise ConnectionError('아직 안 뜸')
@@ -254,7 +254,7 @@ def test_wait_ready(env):
     assert state['n'] == 3
 
     class Never:
-        def ready(self):
+        def ready(self, *, timeout=5):
             return False
 
     with pytest.raises(RuntimeError, match='LAWBOT_MODEL_SERVER_WAIT'):
@@ -309,8 +309,8 @@ def test_load_app_waits_for_generation_ready(generation_startup, failure):
     assert app.llm_mode == 'api'
     assert [when for when, _ in state.requests] == [0, 1, 2]
     assert state.sleeps == [1, 1]
-    assert all(timeout['read'] == 5.0 for _, timeout in state.requests)
-    assert all(timeout['connect'] == 5.0 for _, timeout in state.requests)
+    assert [timeout['read'] for _, timeout in state.requests] == [2.5, 1.5, 0.5]
+    assert [timeout['connect'] for _, timeout in state.requests] == [2.5, 1.5, 0.5]
 
 
 @pytest.mark.parametrize('failure', [401, 'missing', 500])
@@ -334,11 +334,11 @@ def test_generation_zero_wait_checks_once(generation_startup, ready):
     state.failures = [] if ready else [503]
     client = service.OpenAI()
     if ready:
-        models = service._wait_generation_models(client, 0)
+        models = service.wait_generation_models(client, ac.ReadinessBudget(0))
         assert [{key: row[key] for key in state.models[0]} for row in models] == state.models
     else:
         with pytest.raises(RuntimeError, match='LAWBOT_MODEL_SERVER_WAIT'):
-            service._wait_generation_models(client, 0)
+            service.wait_generation_models(client, ac.ReadinessBudget(0))
     assert len(state.requests) == 1
     assert state.sleeps == []
 
@@ -350,18 +350,28 @@ def test_load_app_generation_wait_expires(generation_startup, failure):
     with pytest.raises(RuntimeError, match=r'생성 서버.*2.5초.*LAWBOT_MODEL_SERVER_WAIT'):
         service.load_app()
     assert state.now == 2.5
-    assert [when for when, _ in state.requests] == [0, 1, 2, 2.5]
+    assert [when for when, _ in state.requests] == [0, 1, 2]
     assert state.sleeps == [1, 1, 0.5]
 
 
-def test_load_app_generation_probe_uses_fixed_timeout(generation_startup):
+def test_load_app_generation_probe_respects_remaining_budget(generation_startup):
     state = generation_startup
     state.failures = ['timeout']
     with pytest.raises(RuntimeError, match=r'생성 서버.*2.5초.*LAWBOT_MODEL_SERVER_WAIT'):
         service.load_app()
-    assert state.now == 5.0
+    assert state.now == 2.5
     assert len(state.requests) == 1
     assert state.sleeps == []
+
+
+def test_load_app_shares_readiness_deadline_between_servers(generation_startup, env):
+    state = generation_startup
+    env.setattr(service.ModelServerClient, 'ready', lambda self, *, timeout: state.now >= 2)
+    state.failures = ['timeout']
+    with pytest.raises(ac.ReadinessTimeout, match='생성 서버'):
+        service.load_app()
+    assert state.now == 2.5
+    assert [(when, timeout['read']) for when, timeout in state.requests] == [(2, 0.5)]
 
 
 # ---- 생성 API 주소 ----

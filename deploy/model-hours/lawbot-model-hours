@@ -83,7 +83,7 @@ within_readiness_budget() {
 probe() {
     # macOS /bin/sh gives the background job its own process group, even without a tty.
     set -m
-    (cd "$prod_dir" && exec uv run --frozen --no-sync python -m lawbot.check_deploy) >/dev/null 2>&1 &
+    (cd "$prod_dir" && export LAWBOT_MODEL_USE_FILE= && exec uv run --frozen --no-sync python -m lawbot.check_deploy) >/dev/null 2>&1 &
     probe_pid=$!
     set +m
     while [ "$interrupted" -eq 0 ] && within_readiness_budget; do
@@ -158,9 +158,13 @@ case "$action" in
         started_at=${clock%% *}
         now=${now:-${clock#* }}
         schedule=$(read_schedule 2>/dev/null) || fail "${schedule:-Cannot resolve the model server schedule.}"
-        read -r operation budget repeat deadline <<EOF
+        read -r operation budget repeat warning deadline <<EOF
 $schedule
 EOF
+        case "$warning" in
+            unreadable) log_result 'Warning: Cannot read LAWBOT_MODEL_USE_FILE.' >&2 ;;
+            future) log_result 'Warning: LAWBOT_MODEL_USE_FILE mtime is in the future.' >&2 ;;
+        esac
         ;;
 esac
 

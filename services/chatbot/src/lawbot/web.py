@@ -28,10 +28,12 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Streamin
 from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.types import Send
 
 from lawbot import audit_store, consult_store, consult_trace, envfile, feedback, security, settings, view
 from lawbot import auth as auth_logic
 from lawbot.answer_format import calculator_evidence, concise, review_answer
+from lawbot.api_client import MODEL_RECOVERY, ModelRecoveryError, ModelServerError, ReadinessTimeout
 from lawbot.calc_gate import is_calculation_question
 from lawbot.decree import is_decree
 from lawbot.hits import Timing
@@ -40,6 +42,7 @@ from lawbot.paths import ROOT
 from lawbot.service import AskError, ask, load_app, log_request, request_timing
 from lawbot_common.edge import via_cloudflare
 from lawbot_common.logs import logger
+from lawbot_common.model_use import mark_use
 
 log = logger('lawbot', 'lawbot')
 
@@ -72,6 +75,7 @@ LOGIN_ATTEMPT_CAPACITY = 1024
 JSON_BODY_LIMIT = ADMIN_BODY_LIMIT = 64 * 1024
 CHAT_BUSY = '앞 질문을 처리 중입니다. 잠시 뒤 다시 질문해 주세요.'
 WAITING = '⏳ 앞 질문을 기다리는 중…'
+MODEL_PREPARING = '모델 준비 중'
 CONFIG_ERROR = '웹앱 설정 오류로 답하지 못했습니다. 서버 로그를 확인하세요.'
 TICK = 'tick'  # 화면에 보낼 것이 없는 생성 단계 (보내지 않고 연결 끊김만 확인)
 NO_BUILD = '화면 파일이 없습니다. services/chatbot/frontend에서 npm ci && npm run build를 실행하세요. (API는 /api/*)'
@@ -566,6 +570,7 @@ def create_app(
         response.set_cookie(
             COOKIE, sessions.create(user, role), httponly=True, samesite='strict', path='/', secure=secure
         )
+        await anyio.to_thread.run_sync(mark_use)
         return {'user': user}
 
     @api.post('/api/logout', dependencies=[Depends(require_json)])
@@ -582,10 +587,16 @@ def create_app(
     def config(who: Who):
         return config_data(app, fb)
 
+    @api.post('/api/model-use', status_code=204, dependencies=[Depends(require_json)])
+    def model_use(who: Who):
+        mark_use()
+        return Response(status_code=204)
+
     @api.post('/api/chat', dependencies=[Depends(require_json)])
     async def chat(request: Request, who: Who):
         body = await read_json(request)
         question = valid_chat(body)
+        await anyio.to_thread.run_sync(mark_use)
         hours = model_hours() if model_hours is not None else getattr(cfg, 'model_hours', None)
         closed_hours = hours if hours is not None and not hours.contains(datetime.now().time()) else None
         needs_slot = closed_hours is None
@@ -604,15 +615,26 @@ def create_app(
             )
         events = chat_events(app, question, remember, closed_hours=closed_hours)
         cookie = request.cookies.get(COOKIE) if trace is not None else None
-        return ChatResponse(stream(events, trace, needs_slot), trace, cookie, needs_slot)
+        return ChatResponse(events, trace, cookie, needs_slot)
 
     class ChatResponse(StreamingResponse):
-        def __init__(self, content, trace: consult_trace.Consultation | None, cookie: str | None, needs_slot: bool):
-            super().__init__(content, media_type='text/event-stream')
-            self.content = content
+        def __init__(self, events, trace: consult_trace.Consultation | None, cookie: str | None, needs_slot: bool):
+            self.send: Send
+            self.content = stream(events, trace, needs_slot, self.send_preparing)
+            super().__init__(self.content, media_type='text/event-stream')
             self.trace = trace
             self.cookie = cookie
             self.needs_slot = needs_slot
+
+        async def send_preparing(self):
+            # The response awaits the worker's next event, so no other body send is in progress.
+            await self.send(
+                {
+                    'type': 'http.response.body',
+                    'body': sse('status', {'text': MODEL_PREPARING}).encode(),
+                    'more_body': True,
+                }
+            )
 
         async def __call__(self, scope, receive, send):
             nonlocal chat_requests
@@ -631,6 +653,8 @@ def create_app(
                 ):
                     self.trace.delivery_status = 'sent'
 
+            self.send = send_event if self.trace is not None else send
+
             try:
                 async with anyio.create_task_group() as group:
 
@@ -640,7 +664,7 @@ def create_app(
 
                     group.start_soon(cancel_on_disconnect)
                     try:
-                        await self.stream_response(send_event if self.trace is not None else send)
+                        await self.stream_response(self.send)
                     finally:
                         group.cancel_scope.cancel()
             finally:
@@ -668,9 +692,34 @@ def create_app(
             trace.timing['trace_status'] = 'saved'
         log_request(app, trace.timing, trace.status, trace.error_type)
 
-    async def stream(events, trace, needs_slot):
+    async def stream(events, trace, needs_slot, send_preparing):
+        check_models = getattr(app, 'check_models', None)
+        waited = False
+
+        def recover(generation: bool) -> bool:
+            nonlocal waited
+            if check_models is None or (generation and app.llm_mode == 'external'):
+                return False
+            if waited:
+                raise ModelRecoveryError('모델 서버가 재기동 후에도 준비되지 않았습니다.', 503)
+            waited = True
+            check_cancelled = anyio.from_thread.check_cancelled
+            anyio.from_thread.run(send_preparing)
+            try:
+                check_models(check_cancelled)
+            except ReadinessTimeout as exc:
+                raise ModelRecoveryError(str(exc), 503) from exc
+            except ModelServerError as exc:
+                raise ModelRecoveryError(str(exc), exc.status, exc.kind, exc.code) from exc
+            check_cancelled()
+            return True
+
         # Each worker invocation inherits this scope, including after a generator yield.
-        with consult_trace.ACTIVE.set(trace), REQUEST_ID.set(trace.request_id if trace is not None else None):
+        with (
+            consult_trace.ACTIVE.set(trace),
+            REQUEST_ID.set(trace.request_id if trace is not None else None),
+            MODEL_RECOVERY.set(recover if check_models is not None else None),
+        ):
             if needs_slot and slots.locked():
                 yield sse('status', {'text': WAITING})
             async with slots if needs_slot else nullcontext():
@@ -764,6 +813,7 @@ def main(argv=None):
         from lawbot.admin import load_protected
 
         protected = load_protected(cfg.db)
+    mark_use()
     api = create_app(
         load_app(replace(cfg, port=port)),
         cfg.auth,

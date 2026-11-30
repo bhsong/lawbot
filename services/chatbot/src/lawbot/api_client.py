@@ -3,6 +3,8 @@
 # 프록시 환경 변수를 쓰지 않는다 (trust_env=False): 질문이 맥 밖(프록시)으로 나가지 않게 127.0.0.1에 직접 접속
 import base64
 import time
+from collections.abc import Callable
+from contextvars import ContextVar
 from typing import Any, Literal
 
 import httpx
@@ -13,6 +15,7 @@ from lawbot.consult_trace import TraceClient, capture_call
 from lawbot.inference import REQUEST_ID as REQUEST_ID
 from lawbot.inference import observe_inference
 from lawbot_common import api
+from lawbot_common.model_use import mark_use
 
 _INFERENCE_PATHS = {api.EMBEDDINGS_PATH: 'embedding', api.RERANK_PATH: 'rerank'}
 CONNECT_TIMEOUT = 5.0
@@ -40,6 +43,10 @@ class ModelServerError(RuntimeError):
     def __init__(self, message, status=None, kind=None, code=None):
         super().__init__(message)
         self.status, self.kind, self.code = status, kind, code
+
+
+class ModelRecoveryError(ModelServerError):
+    """A cold-start failure that must end the current question."""
 
 
 class ModelServerTimeout(TimeoutError):
@@ -79,8 +86,30 @@ def error_from_body(status, body):
     return ModelServerError(f'모델 서버 오류 {code or kind or status}: {msg}', status, kind, code)
 
 
+MODEL_RECOVERY: ContextVar[Callable[[bool], bool] | None] = ContextVar('model_recovery', default=None)
+
+
+def _not_ready(error: BaseException) -> bool:
+    return (
+        isinstance(error, ModelServerError) and error.status == 503 and api.SERVER_NOT_READY in (error.kind, error.code)
+    )
+
+
+def is_unready(error: BaseException | None) -> bool:
+    return error is not None and (
+        _not_ready(error) or isinstance(error, httpx.ConnectError) or isinstance(error.__cause__, httpx.ConnectError)
+    )
+
+
+def recover_if_unready(error: BaseException | None, *, generation: bool = False) -> bool:
+    """Only recover requests that could not connect or that the server rejected before inference."""
+    recover = MODEL_RECOVERY.get()
+    return recover is not None and is_unready(error) and recover(generation)
+
+
 class ModelServerClient:
     def __init__(self, url, token, http=None):
+        mark_use()
         self.url = url.rstrip('/')
         self.http = http or TraceClient(
             base_url=self.url, headers={'Authorization': f'Bearer {token}'}, timeout=TIMEOUT, trust_env=False
@@ -93,10 +122,16 @@ class ModelServerClient:
         stage = _INFERENCE_PATHS.get(path) if method == 'POST' else None
         if stage is not None:
             with observe_inference(stage):
-                return self._request(method, path, body, timeout)
+                try:
+                    return self._request(method, path, body, timeout)
+                except (ConnectionError, ModelServerError) as exc:
+                    if not recover_if_unready(exc):
+                        raise
+                    return self._request(method, path, body, timeout)
         return self._request(method, path, body, timeout)
 
     def _request(self, method, path, body, timeout):
+        mark_use()
         try:
             r = self.http.request(method, path, json=body, timeout=timeout, headers=request_headers())
         except httpx.ConnectTimeout:
@@ -109,7 +144,7 @@ class ModelServerClient:
         except httpx.TransportError as e:
             raise ConnectionError(
                 f'모델 서버에 연결할 수 없습니다: {self.url} (uv run lawbot-model-server 실행 여부 확인, {type(e).__name__})'
-            ) from None
+            ) from e
         if r.status_code >= 400:
             try:
                 body = r.json()
@@ -127,8 +162,8 @@ class ModelServerClient:
             loc = '.'.join(map(str, e.errors()[0].get('loc', ())))
             raise ModelServerError(f'모델 서버 응답 형식이 아닙니다 ({path}: {loc or "본문"})') from None
 
-    def ready(self):
-        return self._parsed(api.HealthResponse, 'GET', api.HEALTH_PATH, timeout=5).ready
+    def ready(self, *, timeout=5):
+        return self._parsed(api.HealthResponse, 'GET', api.HEALTH_PATH, timeout=timeout).ready
 
     def models(self, *, timeout=None):
         """[{id, type, loaded, …}] (/v1/models)"""
@@ -190,22 +225,54 @@ def embedding_revision(models, model):
     return next((row.get('revision') for row in models if row['id'] == model and row.get('type') == 'embedding'), None)
 
 
-WAIT_INTERVAL = 1.0  # 준비 확인 간격 (초)
+WAIT_INTERVAL = 1.0
+PROBE_TIMEOUT = 5.0
+MAX_SERVER_WAIT = 60.0
+
+
+class ReadinessTimeout(RuntimeError):
+    """The shared deadline ran out before the local servers were ready."""
+
+
+class ReadinessBudget:
+    """One deadline shared by readiness probes, with an immediate check at zero."""
+
+    def __init__(self, seconds: float, check_cancelled: Callable[[], None] | None = None):
+        self.seconds = seconds
+        self.deadline = time.monotonic() + seconds
+        self.check_cancelled = check_cancelled
+
+    def timeout(self) -> float:
+        if self.seconds == 0:
+            return PROBE_TIMEOUT
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            raise ReadinessTimeout('LAWBOT_MODEL_SERVER_WAIT: 준비 확인 시간 초과')
+        return min(PROBE_TIMEOUT, remaining)
+
+    def poll[T](self, probe: Callable[[float], T | None], server: str) -> T:
+        last = '모델을 불러오는 중'
+        while self.seconds == 0 or time.monotonic() < self.deadline:
+            if self.check_cancelled is not None:
+                self.check_cancelled()
+            try:
+                result = probe(self.timeout())
+                if result is not None and (self.seconds == 0 or time.monotonic() <= self.deadline):
+                    return result
+            except (ConnectionError, ModelServerError, ModelServerTimeout) as exc:
+                if isinstance(exc, ModelServerError) and not _not_ready(exc):
+                    raise
+                last = str(exc)
+            remaining = self.deadline - time.monotonic()
+            if self.seconds == 0 or remaining <= 0:
+                break
+            time.sleep(min(WAIT_INTERVAL, remaining))
+        raise ReadinessTimeout(
+            f'{server}가 {self.seconds:g}초 안에 준비되지 않았습니다 ({last}). '
+            'LAWBOT_MODEL_SERVER_WAIT와 모델 서버 로그를 확인하세요.'
+        )
 
 
 def wait_ready(client, wait_s):
-    """서버가 ready가 될 때까지 최대 wait_s초 (27B 로딩 대기). 넘기면 RuntimeError"""
-    deadline, last = time.monotonic() + wait_s, None
-    while True:
-        try:
-            if client.ready():
-                return
-            last = '모델을 불러오는 중'
-        except ConnectionError as e:  # 서버가 아직 안 떴을 수 있음 (launchd로 동시에 시작)
-            last = str(e)
-        if time.monotonic() >= deadline:
-            raise RuntimeError(
-                f'모델 서버가 {wait_s:g}초 안에 준비되지 않았습니다 ({last}). '
-                'LAWBOT_MODEL_SERVER_WAIT로 대기 시간을 늘리거나 모델 서버 로그를 확인하세요.'
-            )
-        time.sleep(WAIT_INTERVAL)
+    """Wait for the embedding/rerank server before building an article index."""
+    ReadinessBudget(wait_s).poll(lambda timeout: client.ready(timeout=timeout) or None, '모델 서버')
