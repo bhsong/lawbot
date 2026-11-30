@@ -25,7 +25,7 @@ def isolated_monitor_credentials(tmp_path, monkeypatch):
     """Keep CLI tests independent of workstation credentials."""
     monkeypatch.setattr(secrets, 'ENV_FILE', tmp_path / 'monitor.env')
     monkeypatch.setattr(secrets, 'ROOT_ENV_FILE', tmp_path / 'root.env')
-    for key in (*secrets.ROOT_KEYS, 'LAW_OC', 'DATA_GO_KR_KEY', 'LAW_MONITOR_SUMMARY_MODEL'):
+    for key in (*secrets.ROOT_KEYS, 'LAW_OC', 'DATA_GO_KR_KEY', 'LAW_MONITOR_SUMMARY_MODEL', 'LAW_MONITOR_SUMMARY'):
         monkeypatch.delenv(key, raising=False)
 
 

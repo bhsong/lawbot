@@ -84,7 +84,7 @@ class State:
         return self.conn.execute('select 1 from events where event_id = ?', (event_id,)).fetchone() is not None
 
     def pending_events(self) -> list[tuple[str, str | None]]:
-        """요약하지 않은 이벤트 (event_id, json_path), 저장 순서대로 (2단계 입력)."""
+        """Return unprocessed event IDs and JSON paths in storage order."""
         rows = self.conn.execute(
             'select event_id, json_path from events where processed_at is null order by created_at, rowid'
         )

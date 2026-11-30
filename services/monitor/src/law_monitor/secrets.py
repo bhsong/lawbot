@@ -15,12 +15,14 @@ def monitor_keys(key):
     return key.startswith(('LAW_', 'DATA_GO_KR_')) or key in ROOT_KEYS
 
 
-def get(key: str, *, root: bool = False) -> str | None:
-    """Read a nonempty setting; only generation settings may fall back to the root file."""
-    value = os.environ.get(key) or (envfile.read(ENV_FILE, monitor_keys) or {}).get(key)
-    if not value and root and key in ROOT_KEYS:
+def get(key: str, *, root: bool = False, keep_empty: bool = False) -> str | None:
+    """Read a setting with environment precedence; only generation keys can use the root file."""
+    value = os.environ.get(key)
+    if value is None or (not keep_empty and not value):
+        value = (envfile.read(ENV_FILE, monitor_keys) or {}).get(key)
+    if (value is None or (not keep_empty and not value)) and root and key in ROOT_KEYS:
         value = (envfile.read(ROOT_ENV_FILE, envfile.lawbot_keys) or {}).get(key)
-    return value or None
+    return value if keep_empty else value or None
 
 
 def law_oc() -> str | None:

@@ -4,6 +4,7 @@
 
 ## 기록 목록
 
+- **모니터 모델 요약 끄기 (2026-11-30)** — 생성 서버 없는 관리형 daily·대기 이벤트 처리 확인. #216 반영 후 기본 테스트 3,082개와 Ruff·Pyright 통과 → [기록](2026-11-30-monitor-summary-off.md)
 - **캘린더 화면 테스트 월말 실패 (2026-11-30)** — 11월 30일에 실패 재현. 대상 시계를 11월 15일로 고정한 뒤 날짜 4종과 기본 테스트 3,069개, Ruff·Pyright 통과 → [기록](2026-11-30-calendar-test-month-end.md)
 - **운영 반영 v6.8.3 (2026-11-29)** — 11-29 06:30 daily 미실행(launchd `OS_REASON_CODESIGNING`) 복구 후 web·model-server·monitor를 uv 셸 래퍼로 실행(PR #213, `106f496`), LWCR 표시 없음, 웹 200 → [기록](2026-11-29-deploy-v6.8.3.md)
 - **launchd uv 래퍼 (2026-11-29)** — 웹·모델 서버·모니터의 uv 인자, PID, 종료 코드를 유지. 리뷰 반영 후 실행 가능한 절대 경로만 허용하며 기본 테스트 3,069개와 Ruff·Pyright 통과 → [기록](2026-11-29-launchd-uv-wrapper.md)

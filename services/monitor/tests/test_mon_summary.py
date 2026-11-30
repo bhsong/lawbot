@@ -2,12 +2,14 @@
 
 import hashlib
 import json
+import sys
+from dataclasses import replace
 
 import httpx
 import pytest
 
-from law_monitor import cli, secrets, summarize
-from law_monitor.app import MissingSecret
+from law_monitor import checks, cli, secrets, summarize
+from law_monitor.app import MissingSecret, RunSummary
 from law_monitor.llm import ChatClient, LLMConfig
 from law_monitor.utils.http import HttpClient
 from mon_helpers import FIXED_NOW, FakeLawGo, SourceRepo, fixture, law_md, make_config, make_monitor
@@ -138,6 +140,161 @@ def test_managed_summary_reuses_model_reply_and_records_all_prompt_events(tmp_pa
     assert {e['eventId']: e['revision'] for e in entry['events']} == expected
     assert entry['text'] in result.path.read_text(encoding='utf-8')
     assert 'data/events/' not in sidecar.read_text()
+
+
+@pytest.fixture
+def forbid_generation(monkeypatch):
+    def forbidden(*args, **kwargs):
+        pytest.fail('Disabled model summaries must not load generation settings or construct ChatClient')
+
+    monkeypatch.setattr(cli, 'load_config', forbidden)
+    monkeypatch.setattr(cli, 'ChatClient', forbidden)
+
+
+@pytest.mark.parametrize('managed_writable', [True, False], ids=['writable', 'unwritable'])
+def test_managed_daily_with_summary_off(tmp_path, legalize, monkeypatch, capsys, forbid_generation, managed_writable):
+    mon = monitor_with_events(tmp_path, legalize)
+    mon.config = replace(
+        mon.config, checks=(checks.Check('챗봇 조문 데이터', (sys.executable, '-c', 'print("articles updated=no")')),)
+    )
+    monkeypatch.setattr(cli, 'Monitor', lambda *args, **kwargs: mon)
+    secrets.ENV_FILE.write_text('LAW_MONITOR_SUMMARY=off\n', encoding='utf-8')
+    plan = tmp_path / 'plan.json'
+    plan.write_text(
+        json.dumps(
+            {
+                'run_id': 'daily-summary-off',
+                'collectors': ['legalize_law'],
+                'law_paths': None,
+                'articles_enabled': True,
+            }
+        ),
+        encoding='utf-8',
+    )
+    assert secrets.get('LAWBOT_LLM_BASE_URL', root=True) is None
+    summaries = mon.paths.data / 'summaries'
+    managed = summaries / 'managed' / 'daily-summary-off.json'
+    managed.parent.mkdir(parents=True)
+    stale = {'runId': 'daily-summary-off', 'entries': [{'text': '이전 모델 요약'}]}
+    managed.write_text(json.dumps(stale), encoding='utf-8')
+    pending = mon.state.pending_events()
+    if not managed_writable:
+        managed.parent.chmod(0o500)
+    try:
+        code = cli.main(['--home', str(mon.paths.home), 'daily', '--source-plan', str(plan)])
+    finally:
+        if not managed_writable:
+            managed.parent.chmod(0o700)
+
+    output = capsys.readouterr()
+    [run] = mon.state.conn.execute("SELECT status, summary_json FROM runs WHERE mode='summarize'").fetchall()
+    summary = json.loads(run['summary_json'])['summarize']
+    assert summary['calls'] == 0
+    if not managed_writable:
+        assert code == 1
+        assert '요약 실패' in output.err
+        assert run['status'] == 'failed'
+        assert summary['pending'] == len(pending)
+        assert mon.state.pending_events() == pending
+        assert json.loads(managed.read_bytes()) == stale
+        return
+
+    assert code == 0
+    md = (summaries / '2026-11-02.md').read_text(encoding='utf-8')
+    assert '- 실행: 2026-11-02' in md and 'collectors=1 ok=1 failed=0 events=0' in md
+    assert '모델 요약을 끔' in md and '자동 요약입니다' not in md
+    assert '## 점검' in md and '챗봇 조문 데이터 — 이상 없음: `articles updated=no`' in md
+    assert '### 소득세법 시행규칙' in md and '바뀐 별표·서식 2개' in md and '[법제처](' in md
+    assert mon.state.pending_events() == []
+    assert run['status'] == 'ok'
+    assert json.loads(managed.read_bytes()) == {'runId': 'daily-summary-off', 'entries': []}
+    [line] = [line for line in output.out.splitlines() if line.startswith('summarize ')]
+    assert 'calls=0' in line and 'off' in line.split()
+
+
+def test_summarize_reenabled_skips_processed_events(tmp_path, legalize, monkeypatch, capsys, forbid_generation):
+    mon = monitor_with_events(tmp_path, legalize)
+    monkeypatch.setattr(cli, 'Monitor', lambda *args, **kwargs: mon)
+    command = ['--home', str(mon.paths.home), 'summarize']
+    secrets.ENV_FILE.write_text('LAW_MONITOR_SUMMARY=on\n', encoding='utf-8')
+    monkeypatch.setenv('LAW_MONITOR_SUMMARY', 'off')
+    assert cli.main(command) == 0
+    assert 'calls=0 pending=0 off →' in capsys.readouterr().out
+    summaries = mon.paths.data / 'summaries'
+    first = (summaries / '2026-11-02.md').read_text(encoding='utf-8')
+    assert '모델 요약을 끔' in first and '## 점검\n\n- 이번 실행에서는 점검하지 않음' in first
+    assert '### 소득세법 시행규칙' in first and '[법제처](' in first
+    assert mon.state.pending_events() == []
+
+    llm = FakeLLM()
+    client = llm.client()
+    monkeypatch.setattr(cli, 'load_config', lambda: client.config)
+    monkeypatch.setattr(cli, 'ChatClient', lambda config: client)
+    monkeypatch.delenv('LAW_MONITOR_SUMMARY')
+    assert cli.main(command) == 0
+    assert not llm.bodies
+    assert '새 변경 없음' in (summaries / '2026-11-02-063000.md').read_text(encoding='utf-8')
+    assert 'calls=0 pending=0 →' in capsys.readouterr().out
+    assert (summaries / '2026-11-02.md').read_text(encoding='utf-8') == first
+
+
+def test_summary_off_markdown_write_failure_keeps_events_pending(
+    tmp_path, legalize, monkeypatch, capsys, forbid_generation
+):
+    mon = monitor_with_events(tmp_path, legalize)
+    pending = mon.state.pending_events()
+    monkeypatch.setattr(cli, 'Monitor', lambda *args, **kwargs: mon)
+    monkeypatch.setenv('LAW_MONITOR_SUMMARY', 'off')
+    summaries = mon.paths.data / 'summaries'
+    summaries.mkdir()
+    summaries.chmod(0o500)
+    try:
+        assert cli.main(['--home', str(mon.paths.home), 'summarize']) != 0
+    finally:
+        summaries.chmod(0o700)
+    assert '2026-11-02.md' in capsys.readouterr().err
+    assert mon.state.pending_events() == pending
+
+
+def test_summary_off_events_dir_leaves_matching_db_rows_unchanged(tmp_path, legalize, monkeypatch, forbid_generation):
+    llm = FakeLLM()
+    mon = monitor_with_events(tmp_path, legalize, llm.client())
+    folder = tmp_path / 'replay'
+    folder.mkdir()
+    for event_id, path in mon.state.pending_events():
+        (folder / f'{event_id}.json').write_bytes((mon.paths.home / path).read_bytes())
+    before = mon.state.conn.execute('SELECT * FROM events ORDER BY event_id').fetchall()
+    assert len(before) == 3 and all(row['processed_at'] is None for row in before)
+    monkeypatch.setattr(cli, 'Monitor', lambda *args, **kwargs: mon)
+    monkeypatch.setenv('LAW_MONITOR_SUMMARY', 'off')
+
+    assert cli.main(['--home', str(mon.paths.home), 'summarize', '--events-dir', str(folder)]) == 0
+    md = (folder / 'summary.md').read_text(encoding='utf-8')
+    assert '모델 요약을 끔' in md and '이벤트 3건' in md
+    assert mon.state.conn.execute('SELECT * FROM events ORDER BY event_id').fetchall() == before
+    assert mon.state.conn.execute("SELECT 1 FROM runs WHERE mode='summarize'").fetchone() is None
+    assert not llm.bodies
+
+
+@pytest.mark.parametrize(('command', 'value'), [('daily', 'disabled'), ('summarize', 'OFF'), ('summarize', '')])
+@pytest.mark.parametrize('from_file', [False, True], ids=['environment', 'monitor-file'])
+def test_invalid_summary_setting_exits_with_config_error(tmp_path, monkeypatch, capsys, command, value, from_file):
+    if from_file:
+        secrets.ENV_FILE.write_text(f'LAW_MONITOR_SUMMARY={value}\n', encoding='utf-8')
+    else:
+        monkeypatch.setenv('LAW_MONITOR_SUMMARY', value)
+    mon = make_monitor(tmp_path, make_config(), collectors=[], llm=FakeLLM().client())
+    monkeypatch.setattr(cli, 'Monitor', lambda *args, **kwargs: mon)
+    monkeypatch.setattr(
+        mon, 'collect', lambda **kwargs: RunSummary('fake-run', 'normal', line='fake collection result')
+    )
+    monkeypatch.setattr(mon, 'check', lambda: [checks.Result('fake check', 0, 'fake check result')])
+    assert cli.main(['--home', str(mon.paths.home), command]) == 2
+    output = capsys.readouterr()
+    assert 'LAW_MONITOR_SUMMARY' in output.err
+    if command == 'daily':
+        assert output.out.splitlines() == ['fake collection result', 'check fake check — 이상 없음: fake check result']
+    assert mon.state.conn.execute("SELECT 1 FROM runs WHERE mode='summarize'").fetchone() is None
 
 
 @pytest.mark.parametrize('missing_all', [False, True])
@@ -310,6 +467,43 @@ def _event(tmp_path, eid, *, source='legalize_law', parent=None, diff='', title=
         },
         'context': {'parent_event_id': parent, 'amendment_reason': '이유', 'lawgo': {}},
     }
+
+
+@pytest.mark.parametrize('use_model', [False, True], ids=['off', 'on'])
+def test_summary_form_list_limit_only_applies_with_model(tmp_path, use_model):
+    mon = make_monitor(tmp_path, make_config(), collectors=[], llm=FakeLLM().client())
+    folder = mon.paths.home / 'replay'
+    folder.mkdir()
+    parent = _event(mon.paths.home, 'p')
+    kids = [
+        _event(
+            mon.paths.home,
+            f'form-{i:02}',
+            source='lawgo_forms',
+            parent='p',
+            title=f'{i:02}번 서식 고유 제목' + (' 상세 명칭' * 12 if i == 16 else ''),
+        )
+        for i in range(1, 17)
+    ]
+    for event in [parent, *kids]:
+        eid = event['event_id']
+        if eid != 'form-01':
+            event['context']['source_url'] = f'https://www.law.go.kr/{eid}'
+        (folder / f'{eid}.json').write_text(json.dumps(event), encoding='utf-8')
+
+    md = mon.summarize(events_dir=folder, use_model=use_model).path.read_text(encoding='utf-8')
+    assert '바뀐 별표·서식 16개' in md
+    if use_model:
+        assert '15번 서식 고유 제목' in md
+        assert '외 1개' in md and '16번 서식 고유 제목' not in md
+        return
+    assert '외 1개' not in md
+    for event in kids:
+        eid = event['event_id']
+        [line] = [line for line in md.splitlines() if event['target']['item_name'] in line]
+        assert f'`replay/{eid}.json`' in line
+        if source := event['context'].get('source_url'):
+            assert f'[법제처]({source})' in line
 
 
 def test_prompt_is_capped_and_lists_extra_forms(tmp_path):

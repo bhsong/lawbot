@@ -69,7 +69,7 @@ def test_daily_bad_generation_config_preserves_collection_and_checks(tmp_path, m
         'LAWBOT_LLM_BASE_URL': '' if credentials == 'no-url' else 'http://127.0.0.1:9999/v1',
         'LAWBOT_LLM_API_KEY': '' if credentials == 'no-key' else 'short',
     }
-    monkeypatch.setattr(cli.secrets, 'get', lambda key, **kwargs: values.get(key, ''))
+    monkeypatch.setattr(cli.secrets, 'get', lambda key, **kwargs: values.get(key))
 
     def run(command, **kwargs):
         calls.append('calendar' if 'law_calendar.sync' in command else 'articles')
