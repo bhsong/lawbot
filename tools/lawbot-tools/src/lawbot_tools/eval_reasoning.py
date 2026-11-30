@@ -1,6 +1,7 @@
 """Run the fixed legal reasoning validation set separately from the standard eval."""
 
 import argparse
+import asyncio
 import csv
 import fcntl
 import hashlib
@@ -25,6 +26,7 @@ from lawbot.citation import citations, hit_key, refused
 from lawbot.inference import failure_fields
 from lawbot.paths import DATA, ROOT
 from lawbot_common.llm_endpoint import generation_model
+from lawbot_common.model_use import keep_models_in_use
 
 QUESTIONS = DATA / 'v5' / 'qa_reasoning_val.csv'
 CONNECTION_KEYS = (
@@ -43,6 +45,8 @@ def evaluation_env(output):
     env = envfile.parse(example.read_text(encoding='utf-8'), example.name)
     connection = {key: os.environ.get(key, '') for key in CONNECTION_KEYS}
     env.update(connection)
+    if 'LAWBOT_MODEL_SERVER_WAIT' in os.environ:
+        env['LAWBOT_MODEL_SERVER_WAIT'] = os.environ['LAWBOT_MODEL_SERVER_WAIT']
     env.update(LAWBOT_REQUEST_LOG=str(output / 'requests.jsonl'), LAWBOT_MODEL_READ_TIMEOUT='300')
     return env, tuple(connection[key] for key in CONNECTION_KEYS if key != 'LAWBOT_LLM_ALLOW_EXTERNAL')
 
@@ -108,24 +112,30 @@ def snapshot(cfg, client, *, preflight=False, extra_files=None):
     """Read runtime metadata without issuing an inference request."""
     if preflight and time(6, 20) <= datetime.now(ZoneInfo('Asia/Seoul')).time() <= time(6, 50):
         raise RuntimeError('조문 자동 갱신 시간대입니다.')
-    health = client.get('/health?runtime=1')
-    health.raise_for_status()
-    health = health.json()
+    if preflight:
+        health, available, chat = asyncio.run(service.probe_runtime_models(cfg))
+    else:
+        health = client.get('/health?runtime=1', timeout=10)
+        health.raise_for_status()
+        health = health.json()
+        listing = client.get('/v1/models', timeout=10)
+        listing.raise_for_status()
+        available = listing.json()['data']
+        chat = None
+        if not cfg.llm_external:
+            with OpenAI(
+                base_url=cfg.llm_url,
+                api_key=cfg.llm_key,
+                max_retries=0,
+                timeout=10,
+                http_client=httpx.Client(trust_env=False),
+            ) as generation:
+                chat = service.generation_models(generation)
     if not health.get('ready') or not health.get('commit'):
         raise RuntimeError('임베딩 모델 서버 준비 상태와 커밋을 확인하세요.')
-    listing = client.get('/v1/models')
-    listing.raise_for_status()
-    models = {model['id']: model for model in listing.json()['data']}
+    models = {model['id']: model for model in available}
     profile, rr, dc = cfg.profile, cfg.reranker, cfg.decree
     spec = profile.model
-    with OpenAI(
-        base_url=cfg.llm_url,
-        api_key=cfg.llm_key,
-        max_retries=0,
-        timeout=10,
-        http_client=httpx.Client(trust_env=False),
-    ) as generation:
-        chat = None if cfg.llm_external else service.generation_models(generation)
     missing = service.missing_models(models.values(), profile, rr, chat_available=chat)
     if missing:
         raise RuntimeError('평가에 필요한 모델 id와 종류를 확인하세요.')
@@ -210,7 +220,7 @@ def main():
     log.setLevel(logging.WARNING)
     stage, output = '평가 설정 확인', None
     try:
-        cfg = replace(settings.load(env), embed_cache=args.output / 'embeddings', server_wait=0)
+        cfg = replace(settings.load(env), embed_cache=args.output / 'embeddings')
         if cfg.profile.name != 'v5' or cfg.reranker is None or cfg.decree is None:
             raise RuntimeError('개발 설정 예시의 v5 프로필, 리랭커, 하위법령 첨부를 확인하세요.')
         stage = '실행 폴더 준비'
@@ -222,6 +232,7 @@ def main():
                 timeout=10,
                 trust_env=False,
             ) as client,
+            keep_models_in_use(),
         ):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             args.output.mkdir()

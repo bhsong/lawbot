@@ -311,7 +311,7 @@ def test_check_deploy_reports_models_and_server(env, model_server):
     text = '\n'.join(f'{lv} {m}' for lv, m in out)
     assert 'OK 비삭제 조문 415개 (기대 415)' in text
     assert 'INFO 임베딩 lawbot-emb-v4' in text and 'INFO Lawbot Pro: 모델 qwen3.8-27b-4bit' in text
-    assert 'OK 생성 API: http://127.0.0.1:65534/v1' in text and 'OK 필요한 모델이 각 서버에 모두 있음' in text
+    assert 'OK 생성 API: 로컬' in text and 'OK 필요한 모델이 각 서버에 모두 있음' in text
     model_server.available = []
     fails = [m for lv, m in check_deploy.run() if lv == 'FAIL']
     assert '모델 서버에 embedding 모델 lawbot-emb-v4 없음' in fails

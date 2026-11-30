@@ -7,6 +7,7 @@ authors = [
 ]
 requires-python = ">=3.14"
 dependencies = [
+    "httpx>=0.28.1",   # Cancellable, deadline-bound model readiness probes.
     "pydantic>=2.0",   # api.py (계약 모델). 웹앱·모델 서버 모두 이미 씀
 ]
 

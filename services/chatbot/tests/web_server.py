@@ -8,7 +8,7 @@ import types
 from pathlib import Path
 
 import lawbot.service as service
-from fakes import FakeLLM, FakeOpenAI, FakeRetriever, FakeServerClient
+from fakes import FakeLLM, FakeOpenAI, FakeRetriever, FakeServerClient, fake_generation_probe
 
 port, call_log, delay = sys.argv[1], Path(sys.argv[2]), float(sys.argv[3])
 
@@ -35,6 +35,7 @@ class SlowLLM(FakeLLM):
 
 service.Retriever, service.LLM = FakeRetriever, SlowLLM
 service.ModelServerClient, service.OpenAI = FakeServerClient, FakeOpenAI
+service.probe_generation = fake_generation_probe
 if '--module' in sys.argv[4:]:
     sys.argv[1:] = ['--port', port]
     runpy.run_module('lawbot.web', run_name='__main__', alter_sys=True)

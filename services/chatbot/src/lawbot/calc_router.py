@@ -12,7 +12,7 @@ from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 from lawbot.answer_format import sections
-from lawbot.api_client import ModelLoadError, ModelServerError, ModelServerTimeout, RouterTimeout
+from lawbot.api_client import ModelLoadError, ModelRecoveryError, ModelServerError, ModelServerTimeout, RouterTimeout
 from lawbot.calc_numbers import (
     AmbiguousQuantity,
     amount_spans,
@@ -240,7 +240,7 @@ def route_calculation(
     except ModelServerTimeout:
         error = 'timeout'
     except ModelServerError as exc:
-        if exc.status == 503 and exc.kind == 'server_busy':
+        if isinstance(exc, ModelRecoveryError) or (exc.status == 503 and exc.kind == 'server_busy'):
             raise
         error = 'model_error'
     except ModelLoadError, ConnectionError:

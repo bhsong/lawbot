@@ -132,7 +132,7 @@ uv run mlx_lm.convert --hf-path Qwen/Qwen3-Reranker-4B --mlx-path models/v4/rera
 
 ```bash
 uv run python -m lawbot_model_server.check  # 모델 서버: .env의 LAWBOT_SERVE_* 모델 폴더 (양자화·어댑터·토크나이저·query 프롬프트)
-uv run python -m lawbot.check_deploy        # 웹앱: 조문 CSV·system·검색 설정 + 모델 서버 접속·필요 모델 확인
+uv run python -m lawbot.check_deploy --wake # 조문·설정 점검, 모델 사용 기록 및 준비 확인
 uv run python -m lawbot_tools.versions            # 설치된 패키지 버전·맥 사양
 ```
 
@@ -168,7 +168,7 @@ LAWBOT_PW="$(security find-generic-password -a lawbot -s lawbot -w)" uv run lawb
 
 v4·v5의 답변 모델은 Lawbot Pro 하나입니다. v4는 `data/v4/system_v4_concise.txt`, v5는 `data/v5/system_v5_concise.txt`를 기본 프롬프트로 씁니다. 화면은 결론과 실제 인용 조문을 표시합니다. [형식 비교](evals/2026-11-19-reasoning-format-definitions.md)
 
-화면 아래 측정 줄에 검색·첫 토큰·첫 글자·생성 속도·완료 시간이 표시됩니다. 시작 시 로컬 생성 서버의 연결 실패·503 `server_not_ready`는 `LAWBOT_MODEL_SERVER_WAIT` 한도 안에서 1초 간격으로 다시 확인합니다. 토큰 오류나 `/v1/models`의 필요한 모델 id 누락은 즉시 시작을 거부합니다. 외부 생성 API는 준비 확인을 생략하고, `check_deploy`는 한 번만 조회합니다. 생성 서버는 모델 교체 요청을 받지 않습니다.
+화면 아래 측정 줄에 검색·첫 토큰·첫 글자·생성 속도·완료 시간이 표시됩니다. 웹앱 시작과 `check_deploy --wake`는 임베딩·리랭크 서버와 로컬 생성 서버의 준비를 `LAWBOT_MODEL_SERVER_WAIT` 한도 하나 안에서 확인합니다. 토큰 오류나 `/v1/models`의 필요한 모델 id 누락에는 재시도하지 않습니다. 외부 생성 API의 준비 확인은 생략합니다. 예약 내부에서 쓰는 `check_deploy`(플래그 없음)는 사용을 표시하지 않고 한 번만 확인합니다. 생성 서버는 모델 교체 요청을 받지 않습니다.
 
 웹앱은 모델을 폴더가 아니라 모델 id로 고릅니다(`LAWBOT_*_MODEL`). 임베딩·리랭크 폴더는 모델 서버의 `LAWBOT_SERVE_*`, 생성 모델은 저장소 밖 생성 서버가 관리합니다. 아래 표가 전체 변수입니다(상대 경로는 저장소 최상위 기준).
 
@@ -184,7 +184,8 @@ v4·v5의 답변 모델은 Lawbot Pro 하나입니다. v4는 `data/v4/system_v4_
 | `LAWBOT_ADMIN_PW_HASH` | 관리자 사용 시 | `python -m lawbot.auth hash`가 출력한 scrypt 해시. `.env`에서 작은따옴표로 감쌈 |
 | `LAWBOT_MODEL_SERVER` | 예 | 모델 서버 주소 `http://127.0.0.1:<모델 서버 포트>` (이 맥만 허용) |
 | `LAWBOT_MODEL_TOKEN` | 예 | 모델 서버 토큰 (16자 이상, `openssl rand -hex 32`). 웹앱과 모델 서버가 같은 값 |
-| `LAWBOT_MODEL_SERVER_WAIT` | 아니요 | 시작할 때 임베딩·리랭크 모델 서버와 로컬 생성 서버 각각의 준비를 기다리는 최대 초 (기본 `300`) |
+| `LAWBOT_MODEL_SERVER_WAIT` | 아니요 | 웹앱 시작·질문·조문 갱신·평가 시 모델 준비 대기 (초, 기본·상한 `60`; `0`이면 대기 없이 1회 확인) |
+| `LAWBOT_MODEL_USE_FILE` | 아니요 | 공유 모델 마지막 사용을 기록할 저장소 밖 절대 파일 경로. 미설정·빈 값이면 기록하지 않음 |
 | `LAWBOT_MODEL_HOURS` | 아니요 | 모델 서버와 웹앱 답변 운영 시간(로컬 시각 `HH:MM-HH:MM`, 시작 포함·종료 제외, 자정을 넘는 구간 허용). 미설정·빈 값이면 항상 운영 |
 | `LAWBOT_MODEL_READ_TIMEOUT` | 아니요 | 질문 처리 중(질문 임베딩·리랭크·생성) 응답 조각 사이 최대 대기 초 (기본 `300`). 넘으면 "모델 서버 응답이 없습니다", 요청 로그 `model_server_timeout`. 시작할 때 조문 인덱스 인코딩에는 걸지 않음 |
 | `LAWBOT_PROFILE` | 아니요 | `v4` (생략 시 기본값) 또는 `v5` (노동·소득세법 전체와 세금·4대보험 선택 범위) |
@@ -325,7 +326,7 @@ Colab 실험(transformers fp16)과의 순위 일치는 리랭커 도입 때 val�
    ```zsh
    uv run python -m lawbot_model_server.check   # 운영 worktree: 모델 폴더
    uv run lawbot-model-server                   # 포트를 먼저 열고 모델을 올린 뒤 'ready'
-   uv run python -m lawbot.check_deploy         # 조문·설정 + 모델 서버 접속·토큰·필요 모델
+   uv run python -m lawbot.check_deploy --wake  # 모델 사용 기록 및 준비 확인, 조문·설정 점검
    uv run lawbot-app                            # 모델 서버가 준비될 때까지 최대 LAWBOT_MODEL_SERVER_WAIT초 대기
    ```
 
@@ -430,25 +431,34 @@ Colab 실험(transformers fp16)과의 순위 일치는 리랭커 도입 때 val�
 
 ### launchd: 모델 운영 시간
 
-운영 `.env`의 `LAWBOT_MODEL_HOURS` 한 줄만 수정합니다(예: `LAWBOT_MODEL_HOURS=06:00-21:30`). 모델 서버는 다음 정각·30분에, 웹앱 안내는 다음 질문부터 반영합니다. 시간 변경마다 plist를 수정하거나 웹앱을 재시작할 필요가 없습니다. 키를 지우거나 비우면 항상 운영합니다. 형식이 틀리면 예약 스크립트는 모델 상태를 바꾸지 않고, 웹앱은 직전 운영 시간을 유지합니다. 웹앱 시작 환경에 이 변수를 직접 지정한 경우(빈 값 포함) 웹앱은 파일의 시간 변경을 반영하지 않습니다.
+**사용 기반 기동.** 운영과 개발 `.env`에 `LAWBOT_MODEL_USE_FILE="~/Library/Application Support/lawbot/model-last-use"`처럼 같은 경로를 지정합니다. 같은 서버를 쓰는 실제 모델 검증·평가에도 이 값을 전달합니다. 로그인 성공, 로그인 상태에서 화면 열기·다시 보기, 질문, 웹앱 시작, 조문 변경일의 갱신, 개발 웹앱과 실제 모델 평가를 사용으로 셉니다. 화면 열기·다시 보기는 준비를 기다리지 않습니다. 파일은 내용 없이 수정 시각만 기록하며 쓰기 실패는 경고만 남깁니다. 웹 질문(스트리밍 포함), 조문 갱신(재시작 포함)과 실제 모델 평가는 작업 중 60초마다 갱신합니다.
 
-운영 시간 밖 질문에는 모델을 호출하지 않고 운영 시간을 안내합니다(`error_type=off_hours`). 예약은 임베딩·리랭크 모델 서버와 단독 생성 서버만 시작·정지합니다. **06:30 `daily` 전에 모델이 준비됐는지는 설정 시각이 아니라 실제 첫 기동으로 판단합니다.** 예를 들어 06:20이나 06:26을 설정해도 첫 예약 기동은 06:30으로 `daily`와 겹치고, 06:30보다 늦게 설정하면 첫 기동은 `daily` 뒤입니다. 변경된 조문을 갱신할 때는 임베딩 서버가 필요합니다.
+예약은 로드 시, 파일 변경 시(`WatchPaths`), 5분마다(`StartInterval`) 실행합니다. 마지막 기록에서 3600초보다 오래되었거나 파일이 없으면 웹앱은 둔 채 두 모델 서버를 내립니다. 정지 직전에 다시 읽어 최근 사용이 있으면 정지하지 않습니다. 정상 동작 시 마지막 **기록** 후 약 60–65분에 정지합니다. 파일이 읽히지 않거나 미래 시각을 가리키거나, 심볼릭 링크·일반 파일이 아닌 경로·현재 사용자 소유가 아닌 파일이면 경고를 남기고 미사용으로 봅니다. 사용 때문에 시작한 경우 준비 확인은 최대 60초입니다. 예약의 준비 확인은 사용으로 세지 않습니다.
 
-06:30 `source-hub daily` → `law-monitor daily`에서 `LAW_MONITOR_SUMMARY=off`는 monitor 요약 단계의 생성 서버 사용만 끕니다(환경변수 또는 `services/monitor/.env`, 미설정은 `on`). 조문이 바뀐 날 기본 점검인 `lawbot-articles-update --restart`는 생성 URL·키를 검증하고 웹앱을 재시작합니다. 웹앱은 시작할 때 생성 서버 준비를 기다립니다.
+**질문 중 서버 준비.** 연결이 거부되거나 `503 server_not_ready`이면 화면에 **모델 준비 중**을 표시합니다. 절대 기한 안에 준비되면 실패한 요청만 한 번 다시 보냅니다. 연결을 끊으면 준비 대기를 취소하고 해당 요청을 다시 보내지 않습니다. 준비 대기 뒤와 마지막 모델 확인에서 60초가 지난 다음 질문 전에 모델 id·revision을 확인합니다. 시작 때와 다르면 이전 인덱스를 쓰지 않고 웹앱을 재시작할 때까지 기존 모델 서버 오류로 거절합니다.
+
+**운영 시간 상한.** 운영 `.env`의 `LAWBOT_MODEL_HOURS`(예: `06:00-21:30`)가 설정되어 있으면 파일이 최근이어도 운영 시간 밖에는 두 서버를 내리고, 질문에는 기존 `off_hours`를 표시합니다. 비우면 시간 제한 없이 사용에 따라 기동합니다. 실제 모델 평가도 이 상한을 넘기지 않도록 실행 시간을 잡습니다. 시간 변경은 예약의 다음 실행 및 웹앱의 다음 질문부터 반영합니다. 형식이 틀리면 예약은 기존 상태를 바꾸지 않고, 웹앱은 직전 운영 시간을 유지합니다. 웹앱 프로세스 환경에 명시한 값(빈 값 포함)은 파일의 시간 변경보다 우선합니다.
+
+06:30 `source-hub daily` → `law-monitor daily`에서 `LAW_MONITOR_SUMMARY=off`는 monitor 요약 단계의 생성 서버 사용만 끕니다(환경변수 또는 `services/monitor/.env`, 미설정은 `on`). 조문이 바뀐 날 기본 점검인 `lawbot-articles-update --restart`는 사용을 기록한 뒤 임베딩 서버를 기다리고, 생성 URL·키를 검증한 뒤 웹앱을 재시작합니다. 재시작한 웹앱도 준비 대기 전에 사용을 기록합니다. 조문이 바뀌지 않으면 갱신 과정에서 모델을 켜지 않습니다.
+
+요약이 켜져 있고 요약할 이벤트가 있으면 로컬 생성 서버에 사용을 표시하고 준비를 최대 60초 기다립니다. 요약이 꺼져 있거나 요약할 이벤트가 없으면 모델을 깨우지 않습니다.
 
 수집 결과는 collector 로그, 조문 갱신은 `services/monitor/data/articles/<날짜>.md`, 일일 상태(`status`)와 캘린더 게시(`calendarPublish`)는 `monitor.log`의 JSON에서 확인합니다.
 
-기존 두 모델 서비스의 plist를 `~/Library/LaunchAgents/`에 유지합니다. 운영 worktree에서 아래 순서로 설치합니다. 기존 예약을 교체할 때는 먼저 `bootout` 하고, 새 plist를 생성한 뒤 `bootstrap` 합니다. 첫 설치라면 `bootout` 줄은 생략합니다.
+기존 두 모델 서비스의 plist를 `~/Library/LaunchAgents/`에 유지합니다. 운영 worktree에서 아래 순서로 설치합니다. `USE_FILE`은 운영 `.env`의 경로를 풀어 쓴 값과 일치해야 합니다. 파일을 준비한 직후 첫 `apply`는 그 기록을 사용으로 셉니다. 시간 전용 설치라면 `.env` 설정을 비우고 생성할 plist에서 `WatchPaths` 절을 생략합니다. 첫 설치라면 `bootout` 줄은 생략합니다.
 
 ```zsh
 P="$HOME/Library/LaunchAgents/com.lawbot.model-hours.plist"
 model_hours="$PWD/deploy/model-hours/lawbot-model-hours"
+USE_FILE="$HOME/Library/Application Support/lawbot/model-last-use"
+mkdir -p -m 700 "$(dirname "$USE_FILE")"
+LAWBOT_MODEL_USE_FILE="$USE_FILE" uv run python -c 'from lawbot_common.model_use import mark_use; mark_use()'
 launchctl bootout "gui/$(id -u)/com.lawbot.model-hours"     # 기존 예약 교체 시에만 실행
 sed -e "s|__UV_DIR__|$(dirname "$(command -v uv)")|g" -e "s|__PROD_DIR__|$PWD|g" \
-  -e "s|__LOG_DIR__|$HOME/Library/Logs/lawbot|g" \
+  -e "s|__LOG_DIR__|$HOME/Library/Logs/lawbot|g" -e "s|__USE_FILE__|$USE_FILE|g" \
   deploy/launchd/com.lawbot.model-hours.plist.example > "$P"
 plutil -lint "$P"
-launchctl bootstrap "gui/$(id -u)" "$P"                    # 예약 등록 및 현재 시각 적용
+launchctl bootstrap "gui/$(id -u)" "$P"                    # 예약 등록 및 현재 사용 상태 적용
 launchctl print "gui/$(id -u)/com.lawbot.model-hours"       # 예약 등록 확인
 "$model_hours" status                                     # 두 모델의 등록·실행 상태
 tail -n 20 ~/Library/Logs/lawbot/model-hours.log            # 상태 변경과 오류만 확인
@@ -460,7 +470,7 @@ tail -n 20 ~/Library/Logs/lawbot/model-hours.log            # 상태 변경과 �
 launchctl bootout "gui/$(id -u)/com.lawbot.model-hours"     # 예약만 해제, 모델 상태는 유지
 ```
 
-예약은 등록·로그인 시와 매시 정각·30분에 `apply`를 실행합니다. 이미 목표 상태면 준비 검사나 로그를 남기지 않습니다. 모델을 처음 켜는 정각·30분 예약에서는 `uv run --frozen --no-sync python -m lawbot.check_deploy`로 준비를 반복 확인합니다. 마감은 설정한 운영 시작 + 25분과 다음 정각·30분 직전(프로세스 정리 시간 3초 확보) 중 이른 시각입니다. 예를 들어 시작을 06:20으로 설정하면 첫 예약 기동은 06:30, 준비 마감은 06:45입니다. 첫 예약 분이 아닌 때나 자동 마감이 이미 지난 때는 한 번만 최대 30초 확인합니다. 등록·로그인이 첫 예약 분과 겹치면 같은 실행으로 처리됩니다. 진행 중에는 `.env`를 다시 읽지 않고 다음 예약에서 새 값을 적용합니다. `apply --hours HH:MM-HH:MM`과 `--deadline HH:MM`은 각각 파일 값과 자동 마감을 덮어쓰지만 `apply`는 다음 예약 직전까지만 확인합니다. 자정을 넘는 운영 구간에서 시작보다 이른 마감은 다음 날로 해석합니다.
+`lawbot-model-hours status`는 두 서버의 등록·실행 상태만 보여 줍니다. `apply`는 이미 목표 상태면 준비 검사나 전환 로그를 남기지 않습니다. 사용 파일을 설정하지 않은 시간 전용 설치를 위해 정각·30분 예약도 유지합니다. 이 설치에서 정각·30분에 첫 기동하면 기존처럼 `check_deploy`를 반복하며, 준비 마감은 운영 시작 + 25분과 다음 정각·30분 직전 중 이른 시각입니다. 그 외 시각의 첫 기동은 한 번만 최대 30초 확인합니다. 5분 주기 실행이 정각·30분보다 먼저 기동할 수 있으므로 `daily` 전 준비 여부는 실제 기동 로그로 확인합니다. 시간 전용 `apply --hours HH:MM-HH:MM`과 `--deadline HH:MM`은 각각 파일 값과 자동 마감을 덮어씁니다. 사용 기반 `apply`에서는 `--hours`가 시간 상한을 덮어쓰고 준비 한도는 60초로 고정합니다.
 
 밤에 두 모델만 수동으로 켜거나 다시 내릴 때:
 
@@ -469,7 +479,7 @@ launchctl bootout "gui/$(id -u)/com.lawbot.model-hours"     # 예약만 해제, 
 "$model_hours" stop
 ```
 
-수동 시작은 `--deadline`을 지정하지 않거나 마감이 이미 지났으면 준비 상태를 한 번만 최대 30초 확인합니다. 수동 시작은 웹앱의 운영 시간 안내를 해제하지 않습니다. 예약은 다음 실행에서 운영 시간에 맞춰 모델을 다시 내릴 수 있습니다.
+수동 시작은 `--deadline`을 지정하지 않거나 마감이 이미 지났으면 준비 상태를 한 번만 최대 30초 확인합니다. 수동 시작은 웹앱의 운영 시간 안내를 해제하거나 사용을 기록하지 않습니다. 다음 예약이 현재 사용 기록과 운영 시간에 따라 모델을 다시 내릴 수 있습니다.
 
 운영 시간 밖의 `apply`는 적어도 한 서비스가 등록돼 있을 때만 두 서비스 모두에 `bootout`을 보냅니다. 둘 다 미등록이면 `bootout`을 보내지 않고 로그 없이 종료합니다. 수동 `stop`은 등록 여부와 관계없이 두 서비스에 `bootout`을 보냅니다.
 

@@ -28,7 +28,7 @@ def test_load_reads_given_mapping_only(env):
     assert s.profile.name == 'v4' and s.profile.model.key == 'pro'
     assert s.reranker.candidates == 10 and s.decree.tau == 0.9
     assert (s.llm_url, s.llm_key, s.llm_external) == ('http://127.0.0.1:65534/v1', TEST_LLM_TOKEN, False)
-    assert (s.server_wait, s.read_timeout, s.chat_concurrency, s.instance) == (300.0, 300.0, 1, None)
+    assert (s.server_wait, s.read_timeout, s.chat_concurrency, s.instance) == (60.0, 300.0, 1, None)
     assert s.feedback is None and s.request_log is not None
 
 

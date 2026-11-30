@@ -2,16 +2,18 @@
 # Embedding and reranking use the model server; chat uses a dedicated generation API.
 # 조문 인덱스·검색·하위법령 필터·프롬프트 조립은 여기(웹앱)에서 한다
 # 이 모듈은 웹 서버(fastapi)를 import하지 않는다 (tests/test_pipeline.py가 검사)
+import asyncio
 import json
 import os
 import sys
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass
 from functools import cached_property, partial
 from pathlib import Path
+from time import monotonic
 from typing import Any, cast
 
 import httpx
@@ -22,7 +24,6 @@ from lawbot import decree as decree_filter
 from lawbot.answer_format import calculator_evidence, mark_unverified, review_answer
 from lawbot.api_client import (
     REQUEST_ID,
-    WAIT_INTERVAL,
     Embedder,
     ModelLoadError,
     ModelServerClient,
@@ -30,7 +31,6 @@ from lawbot.api_client import (
     ModelServerTimeout,
     embedding_revision,
     request_timeout,
-    wait_ready,
 )
 from lawbot.calc_corpus import calculator_compatibility, database_calculator_compatibility
 from lawbot.calc_router import check_conclusion, prompt_suffix, route_calculation
@@ -42,11 +42,16 @@ from lawbot.llm import LLM, convert_error
 from lawbot.paths import ROOT
 from lawbot.reranker import Reranker
 from lawbot.retriever import Retriever
+from lawbot_common import api
 from lawbot_common.logs import logger
+from lawbot_common.model_use import mark_use
+from lawbot_common.readiness import Readiness, ReadinessError
+from lawbot_common.readiness import server_wait as server_wait
 
 log = logger('lawbot', 'lawbot')
 
 TOP_K = 3  # Number of statutory articles passed to the answer model, excluding decree attachments.
+REVISION_CHECK_INTERVAL = 60.0
 # 테스트는 Retriever·Reranker·LLM·ModelServerClient·OpenAI를 이 모듈의 속성으로 바꿔 끼운다 (load_app이 호출 때 읽음)
 
 
@@ -72,6 +77,7 @@ class LawbotApp:
     corpus_manifest: dict | None = None
     articles_sha256: str | None = None
     calculator_dependencies: dict[str, tuple[str, ...]] | None = None
+    check_models: Callable[..., Awaitable[None]] | None = None
 
     @cached_property
     def llm(self) -> LLM:
@@ -97,14 +103,6 @@ def check_profile_files(p, corpus=None):
     if metadata is None and p.name == 'v5':
         raise RuntimeError(f'매니페스트 없음: {p.articles.name}')
     return metadata
-
-
-def server_wait(env=None):
-    env = os.environ if env is None else env
-    try:
-        return float(env.get('LAWBOT_MODEL_SERVER_WAIT') or 300)
-    except ValueError:
-        raise ValueError(f'LAWBOT_MODEL_SERVER_WAIT는 초(숫자): {env["LAWBOT_MODEL_SERVER_WAIT"]!r}') from None
 
 
 READ_TIMEOUT = 300.0  # Maximum wait between response chunks during a question.
@@ -136,6 +134,7 @@ def missing_models(available, p, rr, *, chat_available=None):
 
 def generation_models(client, *, timeout=None):
     """Read generation model IDs and revisions without requiring residency fields."""
+    mark_use()
     import openai
 
     try:
@@ -145,30 +144,56 @@ def generation_models(client, *, timeout=None):
         raise convert_error(exc) from exc
 
 
-PROBE_TIMEOUT = 5.0
+def wait_generation_models(client, seconds: float):
+    """Read local generation metadata as soon as the server is ready."""
 
-
-def _wait_generation_models(client, wait_s):
-    """Wait for local generation discovery; authentication and model errors stay fatal."""
-    deadline, last = time.monotonic() + wait_s, '모델을 불러오는 중'
-    while True:
-        try:
-            return generation_models(client, timeout=PROBE_TIMEOUT)
-        except ConnectionError as exc:
-            last = str(exc)
-        except ModelServerError as exc:
-            if exc.status != 503 or 'server_not_ready' not in (exc.kind, exc.code):
-                raise
-            last = str(exc)
-        except ModelServerTimeout as exc:
-            last = str(exc)
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise RuntimeError(
-                f'생성 서버가 {wait_s:g}초 안에 준비되지 않았습니다 ({last}). '
-                'LAWBOT_MODEL_SERVER_WAIT로 대기 시간을 늘리거나 생성 서버 로그를 확인하세요.'
+    async def probe():
+        async with httpx.AsyncClient(trust_env=False) as http:
+            return await Readiness(http, seconds).models(
+                f'{str(client.base_url).rstrip("/")}/models', client.api_key, '생성 서버'
             )
-        time.sleep(min(WAIT_INTERVAL, remaining))
+
+    return asyncio.run(probe())
+
+
+async def wait_for_models(client, generation, seconds: float, on_wait=None):
+    """Discover both local servers under one readiness deadline; skip external generation."""
+    async with httpx.AsyncClient(trust_env=False) as http:
+        readiness = Readiness(http, seconds, on_wait)
+        available = await client.probe_models(readiness)
+        chat = None if generation is None else await probe_generation(readiness, *generation)
+        return available, chat
+
+
+async def probe_generation(readiness: Readiness, url: str, token: str):
+    return await readiness.models(f'{url}/models', token, '생성 서버')
+
+
+async def probe_runtime_models(cfg):
+    """Capture the evaluation preflight snapshot under one readiness deadline."""
+    async with httpx.AsyncClient(trust_env=False) as http:
+        readiness = Readiness(http, cfg.server_wait)
+        url, token = cfg.model_server, cfg.model_token
+        health = await readiness.get(
+            f'{url}{api.HEALTH_PATH}?runtime=true', token, '모델 서버', ready=lambda data: data.get('ready') is True
+        )
+        available = await readiness.models(f'{url}{api.MODELS_PATH}', token, '모델 서버')
+        chat = None if cfg.llm_external else await readiness.models(f'{cfg.llm_url}/models', cfg.llm_key, '생성 서버')
+        return health, available, chat
+
+
+def _required_revisions(available, chat, profile, reranker):
+    required = {('embedding', profile.emb_model)}
+    if reranker:
+        required.add(('rerank', reranker.model))
+    revisions = {
+        (row['type'], row['id']): row.get('revision') for row in available if (row.get('type'), row['id']) in required
+    }
+    if chat is not None:
+        revisions[('chat', profile.model.model)] = next(
+            row.get('revision') for row in chat if row['id'] == profile.model.model
+        )
+    return revisions
 
 
 def _record_embeddings(db, release_id, retriever, profile, decree, revision):
@@ -206,8 +231,24 @@ def load_app(settings=None, *, cached_index_only=False):
     url, llm_url, llm_key, external = cfg.model_server, cfg.llm_url, cfg.llm_key, cfg.llm_external
     client = ModelServerClient(url, cfg.model_token)
     wait, limit = cfg.server_wait, request_timeout(cfg.read_timeout)
-    log.info(f'모델 서버 {url} 준비 대기 (최대 {wait:g}초)')
-    wait_ready(client, wait)
+    mark_use()
+    log.info(f'모델 서버 준비 대기 (최대 {wait:g}초)')
+    local_generation = None if external else (llm_url, llm_key)
+    try:
+        available, chat_available = asyncio.run(wait_for_models(client, local_generation, wait))
+    except ReadinessError as exc:
+        raise ModelServerError(str(exc), exc.status) from None
+    last_checked = monotonic()
+    model_http = getattr(client, 'http', None)
+    if isinstance(model_http, consult_trace.TraceClient):
+        model_http.revisions = {row['id']: row.get('revision') for row in available}
+    missing = missing_models(available, p, rr, chat_available=chat_available)
+    if missing:
+        raise RuntimeError(
+            '서버에 필요한 모델이 없습니다: '
+            + ', '.join(f'{kind} {mid}' for kind, mid in missing)
+            + ' (임베딩·리랭크는 모델 서버, chat은 생성 API의 모델 id를 확인하세요)'
+        )
     generation_http = (consult_trace.TraceClient if cfg.consult_trace else httpx.Client)(trust_env=external)
     oa = OpenAI(
         base_url=llm_url,
@@ -216,21 +257,24 @@ def load_app(settings=None, *, cached_index_only=False):
         timeout=limit,  # pyright: ignore[reportArgumentType]
         http_client=generation_http,  # pyright: ignore[reportArgumentType]
     )
-    chat_available = None if external else _wait_generation_models(oa, wait)
-    available = client.models()
-    model_http = getattr(client, 'http', None)
-    if isinstance(model_http, consult_trace.TraceClient):
-        model_http.revisions = {row['id']: row.get('revision') for row in available}
     if isinstance(generation_http, consult_trace.TraceClient):
         generation_http.revisions = {row['id']: row.get('revision') for row in chat_available or ()}
-    missing = missing_models(available, p, rr, chat_available=chat_available)
-    if missing:
-        raise RuntimeError(
-            '서버에 필요한 모델이 없습니다: '
-            + ', '.join(f'{kind} {mid}' for kind, mid in missing)
-            + ' (임베딩·리랭크는 모델 서버, chat은 생성 API의 모델 id를 확인하세요)'
-        )
     revision = embedding_revision(available, p.emb_model)
+    expected_revisions = _required_revisions(available, chat_available, p, rr)
+
+    revision_changed = False
+
+    async def check_models(*, force=False, on_wait=None):
+        nonlocal last_checked, revision_changed
+        if not revision_changed and (force or monotonic() - last_checked >= REVISION_CHECK_INTERVAL):
+            advertised, chat = await wait_for_models(client, local_generation, wait, on_wait)
+            revision_changed |= bool(missing_models(advertised, p, rr, chat_available=chat)) or (
+                _required_revisions(advertised, chat, p, rr) != expected_revisions
+            )
+            last_checked = monotonic()
+        if revision_changed:
+            raise ModelServerError('모델 또는 revision이 변경되었습니다. 웹앱을 다시 시작하세요.', 503)
+
     t0 = time.perf_counter()
     retriever = Retriever(
         Embedder(client, p.emb_model, query_timeout=limit),
@@ -257,8 +301,7 @@ def load_app(settings=None, *, cached_index_only=False):
 
     log.info(
         f'프로필 {p.name} · 조문 {len(retriever.ids)}개 · 리랭커 {rr.model if rr else "꺼짐"} · '
-        f'하위법령 {decree_text(dc)} · 생성 {"외부 " if external else ""}{llm_url} '
-        f'({p.model.model})'
+        f'하위법령 {decree_text(dc)} · 생성 {"외부" if external else "로컬"} ({p.model.model})'
     )
     return LawbotApp(
         p,
@@ -273,6 +316,7 @@ def load_app(settings=None, *, cached_index_only=False):
         corpus_manifest=metadata if release else None,
         articles_sha256=getattr(retriever, 'articles_sha256', None),
         calculator_dependencies=calculator_compatibility(release.combined.data if release else p.articles),
+        check_models=check_models,
     )
 
 

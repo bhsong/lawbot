@@ -4,6 +4,7 @@
 import json
 import re
 import types
+from collections.abc import Callable
 from functools import cached_property
 
 import httpx
@@ -11,16 +12,20 @@ import openai
 
 from lawbot.api_client import (
     ModelLoadError,
+    ModelRecoveryError,
     ModelServerError,
     ModelServerTimeout,
     RouterTimeout,
     error_from_body,
+    is_unready,
+    recover_if_unready,
     request_headers,
 )
 from lawbot.consult_trace import call_purpose, capture_call
 from lawbot.hits import Clarification, ClarifyAttempt, Hit
 from lawbot.inference import failure_fields, observe_inference
 from lawbot.paths import DATA
+from lawbot_common.model_use import mark_use
 
 CLARIFY_SYSTEM_FILE = DATA / 'v5' / 'system_clarify.txt'
 CLARIFY_MAX_TOKENS = 256
@@ -80,6 +85,14 @@ def convert_error(e):
     return e
 
 
+def _startup_error(exc: openai.OpenAIError):
+    if isinstance(exc, openai.APIConnectionError):
+        return exc.__cause__
+    if isinstance(exc, openai.APIStatusError) and exc.status_code == 503:
+        return convert_error(exc)
+    return None
+
+
 def responses(chunks):
     """Yield token responses immediately, then final metrics; require an explicit finish reason."""
     stats = {}
@@ -137,6 +150,7 @@ class LLM:
     """model: API 모델 id, client: openai.OpenAI, system: 이 모델의 기본 system (deploy 프로필·모델의 system 파일)"""
 
     def __init__(self, model, client, system):
+        mark_use()
         self.model, self.client, self.system = model, client, system
 
     def build_messages(self, question, hits, system=None):
@@ -238,16 +252,32 @@ class LLM:
         )
         return None if labels is None else compose_route(question, selection, labels)
 
+    def _create[T](self, request: Callable[[], T]) -> T:
+        mark_use()
+        try:
+            return request()
+        except openai.OpenAIError as exc:
+            if not recover_if_unready(_startup_error(exc), generation=True):
+                raise
+        try:
+            return request()
+        except openai.OpenAIError as exc:
+            if is_unready(_startup_error(exc)):
+                raise ModelRecoveryError('생성 서버가 재기동 후에도 준비되지 않았습니다.', 503) from exc
+            raise
+
     def _plain_completion(self, messages, max_tokens: int, stage: str, purpose: str):
         with call_purpose(purpose), observe_inference(stage):
-            return self.client.chat.completions.create(
-                model=self.model,
-                messages=messages,
-                max_tokens=max_tokens,
-                temperature=TEMPERATURE,
-                stream=False,
-                extra_body={'chat_template_kwargs': {'enable_thinking': False}},
-                **({'extra_headers': h} if (h := request_headers()) else {}),
+            return self._create(
+                lambda: self.client.chat.completions.create(
+                    model=self.model,
+                    messages=messages,
+                    max_tokens=max_tokens,
+                    temperature=TEMPERATURE,
+                    stream=False,
+                    extra_body={'chat_template_kwargs': {'enable_thinking': False}},
+                    **({'extra_headers': h} if (h := request_headers()) else {}),
+                )
             )
 
     def _router_completion(
@@ -300,14 +330,16 @@ class LLM:
     def _stream(self, messages, max_tokens):
         try:
             with capture_call(openai.OpenAIError, ValueError, httpx.DecodingError) as capture:
-                s = self.client.chat.completions.create(
-                    model=self.model,
-                    messages=messages,
-                    max_tokens=max_tokens,
-                    temperature=TEMPERATURE,
-                    stream=True,
-                    stream_options={'include_usage': True},
-                    **({'extra_headers': h} if (h := request_headers()) else {}),
+                s = self._create(
+                    lambda: self.client.chat.completions.create(
+                        model=self.model,
+                        messages=messages,
+                        max_tokens=max_tokens,
+                        temperature=TEMPERATURE,
+                        stream=True,
+                        stream_options={'include_usage': True},
+                        **({'extra_headers': h} if (h := request_headers()) else {}),
+                    )
                 )
         except openai.OpenAIError as e:
             raise convert_error(e) from e

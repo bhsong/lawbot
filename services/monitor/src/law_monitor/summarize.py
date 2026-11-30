@@ -10,6 +10,7 @@ import html
 import json
 import logging
 import time
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -247,41 +248,49 @@ def write_summary(
     rendered: list[tuple[int, str]] = []
     done = [e['event_id'] for e in warnings]
     calls, failed = 0, None
-    for g in groups:
-        if client is None:
-            rendered.append((_section(g), _render(g, None, paths, all_forms=True)))
-            done.extend(e['event_id'] for e in g.events)
-            continue
-        try:
-            started = time.monotonic()
-            reply = client.complete(SYSTEM, build_prompt(g, home), max_tokens=max_tokens_for(g))
-        except LLMError as e:
-            failed = str(e)
-            log.error('요약 실패 (%s): %s', (g.head.get('target') or {}).get('law_name'), e)
-            break
-        calls += 1
-        tm, us = reply.timings, reply.usage
-        log.info(
-            '요약 %s: %.1fs prompt=%s gen=%s peak=%sGB finish=%s',
-            (g.head.get('target') or {}).get('law_name'),
-            time.monotonic() - started,
-            us.get('prompt_tokens'),
-            us.get('completion_tokens'),
-            tm.get('peak_memory_gb'),
-            reply.finish_reason,
-        )
-        rendered.append((_section(g), _render(g, reply.text, paths, truncated=reply.finish_reason == 'length')))
-        if capture is not None and reply.finish_reason == 'stop':
-            capture.entries.append(
-                {
-                    'text': reply.text,
-                    'events': [
-                        {'eventId': event['event_id'], 'revision': capture.revisions[event['event_id']]}
-                        for event in g.events
-                    ],
-                }
+    with ExitStack() as stack:
+        if groups and client is not None:
+            try:
+                stack.enter_context(client.summary_session())
+            except LLMError as exc:
+                failed = str(exc)
+        for g in groups:
+            if failed is not None:
+                break
+            if client is None:
+                rendered.append((_section(g), _render(g, None, paths, all_forms=True)))
+                done.extend(e['event_id'] for e in g.events)
+                continue
+            try:
+                started = time.monotonic()
+                reply = client.complete(SYSTEM, build_prompt(g, home), max_tokens=max_tokens_for(g))
+            except LLMError as e:
+                failed = str(e)
+                log.error('요약 실패 (%s): %s', (g.head.get('target') or {}).get('law_name'), e)
+                break
+            calls += 1
+            tm, us = reply.timings, reply.usage
+            log.info(
+                '요약 %s: %.1fs prompt=%s gen=%s peak=%sGB finish=%s',
+                (g.head.get('target') or {}).get('law_name'),
+                time.monotonic() - started,
+                us.get('prompt_tokens'),
+                us.get('completion_tokens'),
+                tm.get('peak_memory_gb'),
+                reply.finish_reason,
             )
-        done += [e['event_id'] for e in g.events]
+            rendered.append((_section(g), _render(g, reply.text, paths, truncated=reply.finish_reason == 'length')))
+            if capture is not None and reply.finish_reason == 'stop':
+                capture.entries.append(
+                    {
+                        'text': reply.text,
+                        'events': [
+                            {'eventId': event['event_id'], 'revision': capture.revisions[event['event_id']]}
+                            for event in g.events
+                        ],
+                    }
+                )
+            done += [e['event_id'] for e in g.events]
 
     if unavailable:
         file_error = f'읽을 수 없는 이벤트 파일 {len(unavailable)}건: {", ".join(unavailable)}'

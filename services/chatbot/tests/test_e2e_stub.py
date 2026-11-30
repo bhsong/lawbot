@@ -44,6 +44,7 @@ def stack(tmp_path_factory, feedback_db):
         read_timeout=READ_TIMEOUT_S,
         LAWBOT_FEEDBACK='1',
         LAWBOT_DB=str(feedback_db),
+        LAWBOT_MODEL_SERVER_WAIT='5',
     )
     yield s
     s.stop()
@@ -615,6 +616,16 @@ def test_question_streams_answer(stack, ui):
     assert any(FAKE_ANSWER not in t and t.strip() for t in seen)  # 끝나기 전 중간 상태가 화면에 보였음
 
 
+def test_cold_generation_shows_preparing_then_answers(stack, ui):
+    stack.stop_chat_server()
+    e2e.ask(ui, QUESTION)
+    status = e2e.answer(ui).get_by_role('status').filter(has_text='모델 준비 중')
+    expect(status).to_be_visible(timeout=3000)
+    stack.ensure('normal')
+    expect(e2e.answer_body(ui)).to_contain_text(FAKE_ANSWER, timeout=e2e.ANSWER_TIMEOUT)
+    expect(status).to_have_count(0)
+
+
 def test_unverified_draft_is_replaced_at_completion(stack, ui):
     stack.ensure('stream')
     before = len(e2e.request_log(stack.request_log))
@@ -822,6 +833,7 @@ def test_error_server_down(stack, ui):
     stack.stop_chat_server()
     before = len(e2e.request_log(stack.request_log))
     e2e.ask(ui, QUESTION)
+    expect(e2e.answer(ui).get_by_role('status').filter(has_text='모델 준비 중')).to_be_visible(timeout=3000)
     alert(ui, '모델 서버가 준비되지 않았습니다')
     assert e2e.wait_request_log(ui, stack.request_log, before)['error_type'] == 'model_server'
 

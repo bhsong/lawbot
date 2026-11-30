@@ -1,12 +1,16 @@
 # services/model-server/tests/test_ms_real_models.py  →  uv run pytest -m models services/model-server
 # Explicit-only smoke tests: local embedding/rerank weights and the standalone generation server.
 # Generation requires LAWBOT_LLM_BASE_URL, LAWBOT_LLM_API_KEY and LAWBOT_PRO_MODEL.
+import asyncio
 import csv
 import os
 
 import pytest
 
 from lawbot_common.llm_endpoint import endpoint
+from lawbot_common.model_use import KEY as MODEL_USE_KEY
+from lawbot_common.model_use import keep_models_in_use
+from lawbot_common.readiness import ReadinessError, require_generation, server_wait
 from lawbot_model_server.config import parse_models
 from lawbot_model_server.envfile import ROOT
 
@@ -22,7 +26,14 @@ def first(kind, default):
 
 GENERATION_ENV = {
     key: os.environ.get(key, '')
-    for key in ('LAWBOT_LLM_BASE_URL', 'LAWBOT_LLM_API_KEY', 'LAWBOT_LLM_ALLOW_EXTERNAL', 'LAWBOT_PRO_MODEL')
+    for key in (
+        'LAWBOT_LLM_BASE_URL',
+        'LAWBOT_LLM_API_KEY',
+        'LAWBOT_LLM_ALLOW_EXTERNAL',
+        'LAWBOT_PRO_MODEL',
+        MODEL_USE_KEY,
+        'LAWBOT_MODEL_SERVER_WAIT',
+    )
 }
 EMB = first('embedding', 'models/v4/emb_v4_fp16')
 RERANK = first('rerank', 'models/v4/reranker_4b_mlx_4bit')
@@ -97,18 +108,25 @@ def test_chat_answers_in_format():
     import httpx
     import openai
 
-    base_url, api_key, _ = endpoint(GENERATION_ENV)
+    base_url, api_key, external = endpoint(GENERATION_ENV)
     model = GENERATION_ENV['LAWBOT_PRO_MODEL'].strip()
     assert model, 'LAWBOT_PRO_MODEL must name the standalone generation model'
-    with httpx.Client(trust_env=False, timeout=300) as transport:
-        with openai.OpenAI(base_url=base_url, api_key=api_key, http_client=transport, max_retries=0) as client:
-            response = client.chat.completions.create(
-                model=model,
-                messages=answer_messages('근로기준법 제26조', QUESTION),
-                max_tokens=256,
-                temperature=0,
-                extra_body={'chat_template_kwargs': {'enable_thinking': False}},
-            )
+    wait = server_wait(GENERATION_ENV)
+    with keep_models_in_use('' if external else GENERATION_ENV.get(MODEL_USE_KEY, '')):
+        if not external:
+            try:
+                asyncio.run(require_generation(base_url, api_key, model, wait))
+            except ReadinessError as exc:
+                pytest.fail(str(exc), pytrace=False)
+        with httpx.Client(trust_env=False, timeout=300) as transport:
+            with openai.OpenAI(base_url=base_url, api_key=api_key, http_client=transport, max_retries=0) as client:
+                response = client.chat.completions.create(
+                    model=model,
+                    messages=answer_messages('근로기준법 제26조', QUESTION),
+                    max_tokens=256,
+                    temperature=0,
+                    extra_body={'chat_template_kwargs': {'enable_thinking': False}},
+                )
     answer = response.choices[0].message.content or ''
     assert '【결론】' in answer and '제26조' in answer
     assert response.choices[0].finish_reason in ('stop', 'length')

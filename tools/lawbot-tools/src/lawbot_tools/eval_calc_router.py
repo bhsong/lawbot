@@ -1,6 +1,7 @@
 """Evaluate the calculation gate offline and, when requested, the Pro router on synthetic val."""
 
 import argparse
+import asyncio
 import json
 import os
 import subprocess
@@ -28,6 +29,8 @@ from lawbot.paths import ROOT
 from lawbot_common.api import HEALTH_PATH
 from lawbot_common.llm_endpoint import endpoint as llm_endpoint
 from lawbot_common.llm_endpoint import generation_model
+from lawbot_common.model_use import keep_models_in_use
+from lawbot_common.readiness import ReadinessError
 
 VAL = ROOT / 'services/chatbot/tests/fixtures/calc_router_val.json'
 FIXTURES = VAL.parent
@@ -119,26 +122,32 @@ def _time_guard():
         raise SystemExit('06:20–06:50 KST에는 계산 평가를 실행할 수 없습니다.')
 
 
-def _configuration(cfg, client):
+def _configuration(cfg, client, *, preflight=False):
     _time_guard()
-    try:
-        response = client.http.get(f'{HEALTH_PATH}?runtime=true', timeout=5)
-        response.raise_for_status()
-        health = response.json()
-    except httpx.HTTPError, ValueError:
-        raise SystemExit('임베딩·리랭크 모델 서버의 준비 상태를 확인할 수 없습니다.') from None
+    pro = cfg.profile.model
+    if preflight:
+        health, available, chat = asyncio.run(service.probe_runtime_models(cfg))
+    else:
+        try:
+            response = client.http.get(f'{HEALTH_PATH}?runtime=true', timeout=5)
+            response.raise_for_status()
+            health = response.json()
+        except httpx.HTTPError, ValueError:
+            raise SystemExit('임베딩·리랭크 모델 서버의 준비 상태를 확인할 수 없습니다.') from None
+        available = client.models()
+        chat = None
+        if not cfg.llm_external:
+            with OpenAI(
+                base_url=cfg.llm_url,
+                api_key=cfg.llm_key,
+                max_retries=0,
+                timeout=5,
+                http_client=httpx.Client(trust_env=False),
+            ) as generation:
+                chat = service.generation_models(generation)
     if not health.get('ready'):
         raise SystemExit('임베딩 모델 서버가 준비되어야 합니다.')
-    pro = cfg.profile.model
-    advertised = {m['id']: m for m in client.models()}
-    with OpenAI(
-        base_url=cfg.llm_url,
-        api_key=cfg.llm_key,
-        max_retries=0,
-        timeout=5,
-        http_client=httpx.Client(trust_env=False),
-    ) as generation:
-        chat = None if cfg.llm_external else service.generation_models(generation)
+    advertised = {m['id']: m for m in available}
     missing = service.missing_models(list(advertised.values()), cfg.profile, cfg.reranker, chat_available=chat)
     model_ids = (cfg.profile.emb_model,) + ((cfg.reranker.model,) if cfg.reranker else ())
     if missing or any(not advertised[model]['loaded'] for model in model_ids):
@@ -345,8 +354,8 @@ def _live(groups, samples, output, post_limit):
             posts += 1
         return original_send(session, request, *args, **kwargs)
 
-    with patch.object(httpx.Client, 'send', send):
-        before = _configuration(cfg, client)
+    with keep_models_in_use(), patch.object(httpx.Client, 'send', send):
+        before = _configuration(cfg, client, preflight=True)
         app = service.load_app(cfg)
         pro = app.llm
         routes = [_route_case(case, pro, compatibility, name) for name, cases in groups.items() for case in cases]
@@ -412,11 +421,15 @@ def _webapp_commit():
     return subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True, timeout=5).strip()
 
 
-def _heldout_configuration(client, model, fixture_sha256, articles_sha256, *, external=False):
+def _heldout_configuration(client, model, fixture_sha256, articles_sha256, *, external=False, preflight=False):
     try:
         revision = concurrent = mlx_lm_version = None
         if not external:
-            cards = service.generation_models(client)
+            cards = (
+                service.wait_generation_models(client, service.server_wait())
+                if preflight
+                else service.generation_models(client)
+            )
             pro = next((card for card in cards if card['id'] == model), None)
             if pro is None or not pro.get('revision') or not pro.get('mlx_lm_version'):
                 raise _HeldoutStop('pro_not_ready')
@@ -424,7 +437,7 @@ def _heldout_configuration(client, model, fixture_sha256, articles_sha256, *, ex
             revision = pro['revision']
             mlx_lm_version = pro['mlx_lm_version']
         webapp_commit = _webapp_commit()
-    except ModelServerError, httpx.HTTPError, OSError, ValueError, subprocess.SubprocessError:
+    except ModelServerError, ReadinessError, httpx.HTTPError, OSError, ValueError, subprocess.SubprocessError:
         raise _HeldoutStop('configuration_probe_failed') from None
     return {
         'webapp_commit': webapp_commit,
@@ -576,15 +589,18 @@ def _live_heldout(fixture, expected_hash, output, *, suite=HELDOUT_SUITE, count=
         compatibility = calculator_compatibility(articles)
         if not compatibility or any(compatibility.values()):
             raise _HeldoutStop('corpus_mismatch')
-        with OpenAI(
-            base_url=base_url,
-            api_key=token,
-            max_retries=0,
-            timeout=5,
-            http_client=httpx.Client(trust_env=False),
-        ) as checks:
+        with (
+            keep_models_in_use(),
+            OpenAI(
+                base_url=base_url,
+                api_key=token,
+                max_retries=0,
+                timeout=5,
+                http_client=httpx.Client(trust_env=False),
+            ) as checks,
+        ):
             report['before'] = _heldout_configuration(
-                checks, model, expected_hash, sha256(articles).hexdigest(), external=external
+                checks, model, expected_hash, sha256(articles).hexdigest(), external=external, preflight=True
             )
             transport = httpx.Client(trust_env=False, event_hooks={'request': [on_request], 'response': [on_response]})
             with OpenAI(

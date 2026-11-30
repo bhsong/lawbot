@@ -119,11 +119,15 @@ name = "lawbot-common"
 version = "0.1.0"
 source = { editable = "../../packages/lawbot-common" }
 dependencies = [
+    { name = "httpx" },
     { name = "pydantic" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "pydantic", specifier = ">=2.0" }]
+requires-dist = [
+    { name = "httpx", specifier = ">=0.28.1" },
+    { name = "pydantic", specifier = ">=2.0" },
+]
 
 [[package]]
 name = "opentelemetry-api"

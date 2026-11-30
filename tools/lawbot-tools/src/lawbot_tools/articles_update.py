@@ -30,6 +30,7 @@ from lawbot.calc_corpus import calculator_report
 from lawbot.db.corpus_import import prepare_corpus
 from lawbot.db.migrate import startup_path
 from lawbot_common.logs import logger
+from lawbot_common.model_use import keep_models_in_use
 from lawbot_tools import articles_check as ac
 from lawbot_tools import build_articles as ba
 from lawbot_tools import reindex
@@ -235,41 +236,44 @@ def update(repo: str, asof: str, live: Path, report_dir: Path | None, restart: b
         print('articles updated=no ' + ac.summary_line(r).removeprefix('articles '))
         return 0
 
-    with tempfile.TemporaryDirectory(prefix='.staging-', dir=live) as folder:
-        stage = Path(folder)
-        for name, data in files.items():
-            (stage / name).write_bytes(data)
-        for name, man in dataset.manifests.items():
-            errors, live_df = reindex.validate(stage / name)
-            if errors:
-                raise UpdateError(f'{name} 검사 실패: {"; ".join(errors)}')
-            old = json.loads((live / man).read_text(encoding='utf-8'))
-            args = Namespace(dataset_version=version, reference_date=asof, collected_date=ac.today(), source_ref=r.head)
-            m = reindex.new_manifest(stage / name, live_df, old, args)
-            (stage / man).write_text(json.dumps(m, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-        missing = gate(make_retriever(stage / Path(web).name), r.diff.answer, stage / Path(web).name)
-        if missing:
-            raise UpdateError(f'바뀐 조문이 자기 본문으로 상위 {GATE_K}개 안에 검색되지 않음: {", ".join(missing)}')
-        tag, moved = switch(live, stage, dataset)
+    with keep_models_in_use():
+        with tempfile.TemporaryDirectory(prefix='.staging-', dir=live) as folder:
+            stage = Path(folder)
+            for name, data in files.items():
+                (stage / name).write_bytes(data)
+            for name, man in dataset.manifests.items():
+                errors, live_df = reindex.validate(stage / name)
+                if errors:
+                    raise UpdateError(f'{name} 검사 실패: {"; ".join(errors)}')
+                old = json.loads((live / man).read_text(encoding='utf-8'))
+                args = Namespace(
+                    dataset_version=version, reference_date=asof, collected_date=ac.today(), source_ref=r.head
+                )
+                m = reindex.new_manifest(stage / name, live_df, old, args)
+                (stage / man).write_text(json.dumps(m, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+            missing = gate(make_retriever(stage / Path(web).name), r.diff.answer, stage / Path(web).name)
+            if missing:
+                raise UpdateError(f'바뀐 조문이 자기 본문으로 상위 {GATE_K}개 안에 검색되지 않음: {", ".join(missing)}')
+            tag, moved = switch(live, stage, dataset)
 
-    restarted = 'failed'
-    try:
-        restarted = do_restart(moved) if restart else 'no'
-    finally:
-        md = (ac.render(r, next_steps=False) if report else '') + '\n'.join(
-            [
-                '',
-                '## 갱신',
-                '',
-                f'- 새 데이터: `{live}` (데이터 {version} · 기준일 {asof} · 원문 {r.head[:8]})',
-                '- 보관: ' + ', '.join(f'`archive/{dst.name}`' for _, dst in moved),
-                f'- 확인: 바뀐 조문이 모두 자기 본문으로 상위 {GATE_K}개 안에 검색됨',
-                f'- 재시작: {restarted}',
-                '- 되돌리기: `uv run lawbot-articles-update --rollback --restart`',
-                '',
-            ]
-        )
-        _report_assessment(report, md, _calculator_notes(web))
+        restarted = 'failed'
+        try:
+            restarted = do_restart(moved) if restart else 'no'
+        finally:
+            md = (ac.render(r, next_steps=False) if report else '') + '\n'.join(
+                [
+                    '',
+                    '## 갱신',
+                    '',
+                    f'- 새 데이터: `{live}` (데이터 {version} · 기준일 {asof} · 원문 {r.head[:8]})',
+                    '- 보관: ' + ', '.join(f'`archive/{dst.name}`' for _, dst in moved),
+                    f'- 확인: 바뀐 조문이 모두 자기 본문으로 상위 {GATE_K}개 안에 검색됨',
+                    f'- 재시작: {restarted}',
+                    '- 되돌리기: `uv run lawbot-articles-update --rollback --restart`',
+                    '',
+                ]
+            )
+            _report_assessment(report, md, _calculator_notes(web))
     print(
         f'articles updated=yes asof={asof} changed={len(r.diff.answer)} archive={tag} restart={restarted}'
         + (f' → {report}' if report else '')
@@ -318,7 +322,11 @@ def rollback(live: Path, restart: bool, dataset: ac.Dataset, report_dir: Path | 
         current, moved = switch(live, stage, dataset)
     restarted = 'failed'
     try:
-        restarted = do_restart(moved) if restart else 'no'
+        if restart:
+            with keep_models_in_use():
+                restarted = do_restart(moved)
+        else:
+            restarted = 'no'
     finally:
         report = report_dir / f'{ac.today()}-rollback.md' if report_dir else None
         _report_assessment(
@@ -431,25 +439,26 @@ def _update_db(args, dataset, db, current):
         print('articles updated=no ' + ac.summary_line(result).removeprefix('articles '))
         return 0
 
-    release_id = _publish_release(db, dataset, current, result, files)
-    restarted = 'failed'
-    try:
-        restarted = _restart_db(db, profile, release_id, previous) if args.restart else 'no'
-    finally:
-        md = (ac.render(result, next_steps=False) if report else '') + '\n'.join(
-            [
-                '',
-                '## 갱신',
-                '',
-                f'- 새 데이터: 릴리스 `{release_id}` (데이터 {profile}-live-{asof} · 기준일 {asof} · 원문 {result.head[:8]})',
-                f'- 보관: 이전 릴리스 `{previous}`',
-                f'- 확인: 바뀐 조문이 모두 자기 본문으로 상위 {GATE_K}개 안에 검색됨',
-                f'- 재시작: {restarted}',
-                '- 되돌리기: `uv run lawbot-articles-update --rollback --restart`',
-                '',
-            ]
-        )
-        _report_assessment(report, md, _active_calculator_notes(db, profile))
+    with keep_models_in_use():
+        release_id = _publish_release(db, dataset, current, result, files)
+        restarted = 'failed'
+        try:
+            restarted = _restart_db(db, profile, release_id, previous) if args.restart else 'no'
+        finally:
+            md = (ac.render(result, next_steps=False) if report else '') + '\n'.join(
+                [
+                    '',
+                    '## 갱신',
+                    '',
+                    f'- 새 데이터: 릴리스 `{release_id}` (데이터 {profile}-live-{asof} · 기준일 {asof} · 원문 {result.head[:8]})',
+                    f'- 보관: 이전 릴리스 `{previous}`',
+                    f'- 확인: 바뀐 조문이 모두 자기 본문으로 상위 {GATE_K}개 안에 검색됨',
+                    f'- 재시작: {restarted}',
+                    '- 되돌리기: `uv run lawbot-articles-update --rollback --restart`',
+                    '',
+                ]
+            )
+            _report_assessment(report, md, _active_calculator_notes(db, profile))
     print(
         f'articles updated=yes asof={asof} changed={len(result.diff.answer)} archive={previous} restart={restarted}'
         + (f' → {report}' if report else '')
@@ -475,7 +484,11 @@ def _run_db(args, dataset):
             corpus_store.rollback_release(db, profile, current.release_id, previous)
             restarted = 'failed'
             try:
-                restarted = _restart_db(db, profile, previous, current.release_id) if args.restart else 'no'
+                if args.restart:
+                    with keep_models_in_use():
+                        restarted = _restart_db(db, profile, previous, current.release_id)
+                else:
+                    restarted = 'no'
             finally:
                 report = args.report_dir / f'{ac.today()}-rollback.md' if args.report_dir else None
                 _report_assessment(

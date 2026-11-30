@@ -73,6 +73,15 @@ export default function App() {
     return () => { current = false }
   }, [state, signedOut])
 
+  useEffect(() => {
+    if (state !== 'in') return
+    const markUse = () => { void api.markModelUse().catch(() => undefined) }
+    const onVisibility = () => { if (document.visibilityState === 'visible') markUse() }
+    markUse()
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => document.removeEventListener('visibilitychange', onVisibility)
+  }, [state])
+
   if (state === 'out') return <Login onDone={() => setState('checking')} />
   if (error) return <p className="error page-error" role="alert">{error}</p>
   if (state === 'checking' || !config) return null

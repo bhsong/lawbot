@@ -9,7 +9,6 @@ import os
 import signal
 import subprocess
 from contextlib import closing, contextmanager
-from dataclasses import replace
 from datetime import datetime, time, timedelta
 from functools import partial
 from pathlib import Path
@@ -28,6 +27,7 @@ from lawbot.inference import OBSERVER, InferenceControlError, InferenceStopped, 
 from lawbot.llm import CLARIFY_MAX_TOKENS, CLARIFY_SYSTEM_FILE
 from lawbot.paths import DATA
 from lawbot.web import answer_display
+from lawbot_common.model_use import keep_models_in_use
 from lawbot_tools import eval_m5_score as scoring
 from lawbot_tools.eval_reasoning import QUESTIONS, comparable, evaluation_env, redact, report_failure, snapshot
 
@@ -450,7 +450,7 @@ def run(args, rows, replies):
         stop_at = deadline(datetime.now(KST), args.stop)
         stage = '평가 설정 확인'
         env, sensitive = evaluation_env(args.output)
-        cfg = replace(settings.load(env), server_wait=0)
+        cfg = settings.load(env)
         sensitive += tuple(value for url in (cfg.model_server, cfg.llm_url) for value in (url, urlsplit(url).netloc))
         sensitive += (cfg.model_token, cfg.llm_key)
         if cfg.profile.name != 'v5' or cfg.reranker is None or cfg.decree is None or cfg.llm_external:
@@ -466,6 +466,7 @@ def run(args, rows, replies):
                 timeout=10,
                 trust_env=False,
             ) as client,
+            keep_models_in_use(),
         ):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             if args.resume:

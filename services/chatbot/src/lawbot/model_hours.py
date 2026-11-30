@@ -1,15 +1,20 @@
 """Resolve the launchd scheduler's action and readiness budget without loading app settings."""
 
 import argparse
+import os
+import stat
 from contextlib import suppress
 from datetime import datetime, time
 from pathlib import Path
 
 from lawbot import envfile, settings
+from lawbot_common.model_use import KEY as MODEL_USE_KEY
 
 CALENDAR_SECONDS = 30 * 60
 WARMUP_SECONDS = 25 * 60
 DAY_SECONDS = 24 * 60 * 60
+IDLE_SECONDS = 3600
+USE_START_SECONDS = 60
 
 
 def _clock(value: str, *, seconds: bool = False) -> time:
@@ -63,12 +68,33 @@ def _schedule(
     return 'start', budget, int(repeat), label
 
 
+def _use_schedule(value: str, epoch: float | None, *, outside_hours: bool) -> tuple[str, int, int, str]:
+    try:
+        path = Path(value).expanduser()
+        if not path.is_absolute():
+            raise ValueError
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or not os.access(path, os.R_OK):
+            return 'stop', 0, 0, 'unreadable'
+    except FileNotFoundError:
+        return 'stop', 0, 0, '-'
+    except OSError, RuntimeError, ValueError:
+        return 'stop', 0, 0, 'unreadable'
+    age = (datetime.now().timestamp() if epoch is None else epoch) - info.st_mtime
+    if age < 0:
+        return 'stop', 0, 0, 'future'
+    if outside_hours or age > IDLE_SECONDS:
+        return 'stop', 0, 0, '-'
+    return 'start', USE_START_SECONDS, 1, '-'
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=('apply', 'start'))
     parser.add_argument('--hours')
     parser.add_argument('--deadline')
     parser.add_argument('--now')
+    parser.add_argument('--epoch', type=float)
     args = parser.parse_args()
 
     try:
@@ -97,7 +123,20 @@ def main() -> int:
             print('Cannot read LAWBOT_MODEL_HOURS from .env.')
             return 1
 
-    print(*_schedule(args.action, now, hours, deadline))
+        try:
+            marker = os.environ.get(MODEL_USE_KEY)
+            if marker is None:
+                with suppress(FileNotFoundError):
+                    marker = envfile.read_model_use_file(Path('.env'))
+        except OSError, ValueError:
+            print('stop', 0, 0, 'unreadable')
+            return 0
+        if marker:
+            print(*_use_schedule(marker, args.epoch, outside_hours=hours is not None and not hours.contains(now)))
+            return 0
+
+    operation, budget, repeat, label = _schedule(args.action, now, hours, deadline)
+    print(operation, budget, repeat, '-', label)
     return 0
 
 

@@ -4,6 +4,8 @@
 # 실패 항목이 있으면 종료 코드 1
 # pyright: reportAttributeAccessIssue=false, reportCallIssue=false, reportArgumentType=false, reportOptionalMemberAccess=false
 # ↑ 배포 점검: pandas 필터 결과를 ndarray로 잘못 추론 (pandas 타입 선언 한계). 이 파일의 다른 검사는 그대로
+import argparse
+import asyncio
 import hashlib
 import os
 import sys
@@ -16,6 +18,8 @@ from lawbot.calc_corpus import calculator_report
 from lawbot.db.migrate import startup_path
 from lawbot.deploy import get_profile
 from lawbot_common.llm_endpoint import endpoint
+from lawbot_common.model_use import mark_use
+from lawbot_common.readiness import ReadinessError
 
 EXPECTED_ARTICLES = 415  # 법률 조문 수 (매니페스트가 없을 때 기준. 있으면 매니페스트의 법률 수: lawbot-reindex로 바뀜)
 EXPECTED_DECREE = {'시행령': 273, '시행규칙': 124}  # 하위법령을 켰을 때 812조문 CSV의 하위법령 수
@@ -194,59 +198,45 @@ def check_models(p, out):
 
 def check_ports(out):
     try:
-        out.append(
-            (
-                'OK',
-                f'웹앱 주소 {security.SERVER_NAME}:{security.server_port()} '
-                f'({"LAWBOT_PORT" if (os.environ.get("LAWBOT_PORT") or "").strip() else "기본값"})',
-            )
-        )
+        security.server_port()
     except ValueError as e:
         out.append(('FAIL', f'웹앱 포트 설정: {e}'))
+    else:
+        out.append(('OK', '웹앱 주소 설정 확인'))
 
 
-def check_model_server(p, out):
-    """모델 서버 접속·토큰·준비, 필요한 모델 id (모델 서버가 떠 있어야 PASS). 생성 API 주소 설정도 확인"""
+def check_model_server(p, out, *, wake=False):
+    """Check both endpoints without inference. Only an explicit deploy wake marks use."""
     try:
         url = security.model_server_url()
-    except ValueError as e:
-        return out.append(('FAIL', f'모델 서버 주소: {e}'))
+    except ValueError:
+        return out.append(('FAIL', '모델 서버 주소: LAWBOT_MODEL_SERVER 형식 오류'))
     if url is None:
         return out.append(('FAIL', '모델 서버 주소 없음: .env에 LAWBOT_MODEL_SERVER와 LAWBOT_MODEL_TOKEN을 적으세요'))
     try:
         llm_url, llm_key, external = endpoint()
-        out.append(('OK', f'생성 API: {"외부 " if external else ""}{llm_url}'))
     except (ValueError, RuntimeError) as e:
         return out.append(('FAIL', f'생성 API 설정: {e}'))
     try:
-        client = service.ModelServerClient(url, security.model_token(min_len=16))
-        ready = client.ready()
-    except (RuntimeError, ConnectionError) as e:  # 토큰 없음·불일치·접속 실패 (토큰 값은 출력하지 않음)
-        return out.append(('FAIL', f'모델 서버 {url}: {e}'))
-    out.append(('OK', f'모델 서버 {url} 접속·토큰 확인'))
-    if not ready:
-        return out.append(('FAIL', '모델 서버가 아직 모델을 불러오는 중입니다. 잠시 뒤 다시 확인하세요.'))
-    available = client.models()
+        token = security.model_token(min_len=16)
+        wait = service.server_wait() if wake else 0
+    except (RuntimeError, ValueError) as exc:
+        return out.append(('FAIL', str(exc)))
+    if wake:
+        mark_use()
+    client = service.ModelServerClient(url, token)
+    try:
+        available, chat_available = asyncio.run(
+            service.wait_for_models(client, None if external else (llm_url, llm_key), wait)
+        )
+    except ReadinessError as exc:
+        return out.append(('FAIL', str(exc)))
+    out.append(('OK', '모델 서버 접속·토큰 확인'))
+    out.append(('OK', f'생성 API: {"외부" if external else "로컬"}'))
     try:
         rr = deploy.reranker(p)
     except ValueError:  # check_reranker가 FAIL로 알림
         rr = None
-    chat_available = None
-    if not external:
-        try:
-            oa = service.OpenAI(
-                base_url=llm_url,
-                api_key=llm_key,
-                max_retries=0,
-                timeout=service.request_timeout(service.read_timeout()),
-                http_client=service.httpx.Client(trust_env=False),
-            )
-            try:
-                chat_available = service.generation_models(oa)
-            finally:
-                oa.close()
-        except (RuntimeError, OSError, TimeoutError, ValueError) as exc:
-            out.append(('FAIL', f'생성 API {llm_url}: {exc}'))
     missing = service.missing_models(available, p, rr, chat_available=chat_available)
     out.extend(
         ('FAIL', f'{"생성 API" if kind == "chat" else "모델 서버"}에 {kind} 모델 {mid} 없음') for kind, mid in missing
@@ -262,9 +252,12 @@ def check_model_server(p, out):
     )
 
 
-def run():
+def run(*, wake=False):
     p = get_profile()
     out = [('INFO', f'프로필 {p.name}: {p.title}')]
+    model_checks = []
+    if wake:
+        check_model_server(p, model_checks, wake=True)
     release = part = db = None
     corpus_unavailable = False
     try:
@@ -296,13 +289,18 @@ def run():
         )
     out.extend(calculator_report(None if corpus_unavailable else (release.combined.data if release else p.articles)))
     check_ports(out)
-    check_model_server(p, out)
+    if not wake:
+        check_model_server(p, model_checks)
+    out.extend(model_checks)
     return out
 
 
-def main():
-    envfile.load()  # 웹앱과 같은 .env 설정으로 검사
-    out = run()
+def main(argv=None):
+    parser = argparse.ArgumentParser(description='조문·웹앱 설정과 모델 서버 준비 점검')
+    parser.add_argument('--wake', action='store_true', help='사용을 표시하고 모델 서버 준비를 기다림')
+    args = parser.parse_args(argv)
+    envfile.load()
+    out = run(wake=args.wake)
     for level, msg in out:
         print(f'[{level:4}] {msg}')
     sys.exit(1 if any(level == 'FAIL' for level, _ in out) else 0)
