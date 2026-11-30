@@ -132,7 +132,7 @@ uv run mlx_lm.convert --hf-path Qwen/Qwen3-Reranker-4B --mlx-path models/v4/rera
 
 ```bash
 uv run python -m lawbot_model_server.check  # 모델 서버: .env의 LAWBOT_SERVE_* 모델 폴더 (양자화·어댑터·토크나이저·query 프롬프트)
-uv run python -m lawbot.check_deploy        # 웹앱: 조문 CSV·system·검색 설정 + 모델 서버 접속·필요 모델 확인
+uv run python -m lawbot.check_deploy --wake # 조문·설정 점검, 모델 사용 기록 및 준비 확인
 uv run python -m lawbot_tools.versions            # 설치된 패키지 버전·맥 사양
 ```
 
@@ -168,7 +168,7 @@ LAWBOT_PW="$(security find-generic-password -a lawbot -s lawbot -w)" uv run lawb
 
 v4·v5의 답변 모델은 Lawbot Pro 하나입니다. v4는 `data/v4/system_v4_concise.txt`, v5는 `data/v5/system_v5_concise.txt`를 기본 프롬프트로 씁니다. 화면은 결론과 실제 인용 조문을 표시합니다. [형식 비교](evals/2026-11-19-reasoning-format-definitions.md)
 
-화면 아래 측정 줄에 검색·첫 토큰·첫 글자·생성 속도·완료 시간이 표시됩니다. 웹앱은 시작할 때 임베딩·리랭크 서버와 로컬 생성 서버의 준비를 `LAWBOT_MODEL_SERVER_WAIT` 한도 하나 안에서 1초 간격으로 확인합니다. 토큰 오류나 `/v1/models`의 필요한 모델 id 누락에는 재시도하지 않습니다. 외부 생성 API의 준비 확인은 생략하고, `check_deploy`는 한 번만 조회합니다. 생성 서버는 모델 교체 요청을 받지 않습니다.
+화면 아래 측정 줄에 검색·첫 토큰·첫 글자·생성 속도·완료 시간이 표시됩니다. 웹앱 시작과 `check_deploy --wake`는 임베딩·리랭크 서버와 로컬 생성 서버의 준비를 `LAWBOT_MODEL_SERVER_WAIT` 한도 하나 안에서 확인합니다. 토큰 오류나 `/v1/models`의 필요한 모델 id 누락에는 재시도하지 않습니다. 외부 생성 API의 준비 확인은 생략합니다. 예약 내부에서 쓰는 `check_deploy`(플래그 없음)는 사용을 표시하지 않고 한 번만 확인합니다. 생성 서버는 모델 교체 요청을 받지 않습니다.
 
 웹앱은 모델을 폴더가 아니라 모델 id로 고릅니다(`LAWBOT_*_MODEL`). 임베딩·리랭크 폴더는 모델 서버의 `LAWBOT_SERVE_*`, 생성 모델은 저장소 밖 생성 서버가 관리합니다. 아래 표가 전체 변수입니다(상대 경로는 저장소 최상위 기준).
 
@@ -326,7 +326,7 @@ Colab 실험(transformers fp16)과의 순위 일치는 리랭커 도입 때 val�
    ```zsh
    uv run python -m lawbot_model_server.check   # 운영 worktree: 모델 폴더
    uv run lawbot-model-server                   # 포트를 먼저 열고 모델을 올린 뒤 'ready'
-   uv run python -m lawbot.check_deploy         # 조문·설정 + 모델 서버 접속·토큰·필요 모델
+   uv run python -m lawbot.check_deploy --wake  # 모델 사용 기록 및 준비 확인, 조문·설정 점검
    uv run lawbot-app                            # 모델 서버가 준비될 때까지 최대 LAWBOT_MODEL_SERVER_WAIT초 대기
    ```
 
@@ -431,15 +431,17 @@ Colab 실험(transformers fp16)과의 순위 일치는 리랭커 도입 때 val�
 
 ### launchd: 모델 운영 시간
 
-**사용 기반 기동.** 운영과 개발 `.env`에 `LAWBOT_MODEL_USE_FILE="~/Library/Application Support/lawbot/model-last-use"`처럼 같은 경로를 지정합니다. 같은 서버를 쓰는 실제 모델 평가에도 이 값을 전달합니다. 로그인 성공, 로그인 상태에서 화면 열기·다시 보기, 질문, 웹앱 시작, 조문 변경일의 갱신, 개발 웹앱과 실제 모델 평가를 사용으로 셉니다. 화면 열기·다시 보기는 준비를 기다리지 않습니다. 파일은 내용 없이 수정 시각만 기록하며, 쓰기 실패는 경고만 남깁니다. 프로세스마다 최대 60초에 한 번 갱신합니다. 실제 모델 평가는 요청 사이에도 실행 중 60초마다 갱신하므로 미사용으로 정지하지 않습니다.
+**사용 기반 기동.** 운영과 개발 `.env`에 `LAWBOT_MODEL_USE_FILE="~/Library/Application Support/lawbot/model-last-use"`처럼 같은 경로를 지정합니다. 같은 서버를 쓰는 실제 모델 검증·평가에도 이 값을 전달합니다. 로그인 성공, 로그인 상태에서 화면 열기·다시 보기, 질문, 웹앱 시작, 조문 변경일의 갱신, 개발 웹앱과 실제 모델 평가를 사용으로 셉니다. 화면 열기·다시 보기는 준비를 기다리지 않습니다. 파일은 내용 없이 수정 시각만 기록하며 쓰기 실패는 경고만 남깁니다. 웹 질문(스트리밍 포함), 조문 갱신(재시작 포함)과 실제 모델 평가는 작업 중 60초마다 갱신합니다.
 
-예약은 로드 시, 파일 변경 시(`WatchPaths`), 5분마다(`StartInterval`) 실행합니다. 마지막 기록에서 3600초보다 오래되었거나 파일이 없으면 웹앱은 둔 채 두 모델 서버를 내립니다. 정상 동작 시 마지막 **기록** 후 약 60–65분에 정지합니다(기록은 쓰기 제한으로 실제 사용보다 최대 약 1분 앞설 수 있음). 파일이 읽히지 않거나 미래 시각을 가리키면 경고를 남기고 미사용으로 봅니다. 사용 때문에 시작한 경우 준비 확인은 최대 60초입니다. 예약의 준비 확인은 사용으로 세지 않습니다.
+예약은 로드 시, 파일 변경 시(`WatchPaths`), 5분마다(`StartInterval`) 실행합니다. 마지막 기록에서 3600초보다 오래되었거나 파일이 없으면 웹앱은 둔 채 두 모델 서버를 내립니다. 정지 직전에 다시 읽어 최근 사용이 있으면 정지하지 않습니다. 정상 동작 시 마지막 **기록** 후 약 60–65분에 정지합니다. 파일이 읽히지 않거나 미래 시각을 가리키거나, 심볼릭 링크·일반 파일이 아닌 경로·현재 사용자 소유가 아닌 파일이면 경고를 남기고 미사용으로 봅니다. 사용 때문에 시작한 경우 준비 확인은 최대 60초입니다. 예약의 준비 확인은 사용으로 세지 않습니다.
 
-**질문 중 서버 준비.** 모델 서버 연결이 거부되거나 `503 server_not_ready`이면 화면에 **모델 준비 중**을 표시합니다. 준비되면 실패한 요청만 한 번 다시 보내고 답변을 이어갑니다. 준비 대기 한도를 넘기거나 재개에 실패하면 기존 모델 서버 오류를 표시합니다. 받은 답변 조각은 재생성하지 않습니다. 웹앱 시작·조문 갱신·평가는 준비 뒤에 모델을 사용합니다.
+**질문 중 서버 준비.** 연결이 거부되거나 `503 server_not_ready`이면 화면에 **모델 준비 중**을 표시합니다. 절대 기한 안에 준비되면 실패한 요청만 한 번 다시 보냅니다. 연결을 끊으면 준비 대기를 취소하고 해당 요청을 다시 보내지 않습니다. 준비 대기 뒤와 마지막 모델 확인에서 60초가 지난 다음 질문 전에 모델 id·revision을 확인합니다. 시작 때와 다르면 이전 인덱스를 쓰지 않고 웹앱을 재시작할 때까지 기존 모델 서버 오류로 거절합니다.
 
 **운영 시간 상한.** 운영 `.env`의 `LAWBOT_MODEL_HOURS`(예: `06:00-21:30`)가 설정되어 있으면 파일이 최근이어도 운영 시간 밖에는 두 서버를 내리고, 질문에는 기존 `off_hours`를 표시합니다. 비우면 시간 제한 없이 사용에 따라 기동합니다. 실제 모델 평가도 이 상한을 넘기지 않도록 실행 시간을 잡습니다. 시간 변경은 예약의 다음 실행 및 웹앱의 다음 질문부터 반영합니다. 형식이 틀리면 예약은 기존 상태를 바꾸지 않고, 웹앱은 직전 운영 시간을 유지합니다. 웹앱 프로세스 환경에 명시한 값(빈 값 포함)은 파일의 시간 변경보다 우선합니다.
 
 06:30 `source-hub daily` → `law-monitor daily`에서 `LAW_MONITOR_SUMMARY=off`는 monitor 요약 단계의 생성 서버 사용만 끕니다(환경변수 또는 `services/monitor/.env`, 미설정은 `on`). 조문이 바뀐 날 기본 점검인 `lawbot-articles-update --restart`는 사용을 기록한 뒤 임베딩 서버를 기다리고, 생성 URL·키를 검증한 뒤 웹앱을 재시작합니다. 재시작한 웹앱도 준비 대기 전에 사용을 기록합니다. 조문이 바뀌지 않으면 갱신 과정에서 모델을 켜지 않습니다.
+
+요약이 켜져 있고 요약할 이벤트가 있으면 로컬 생성 서버에 사용을 표시하고 준비를 최대 60초 기다립니다. 요약이 꺼져 있거나 요약할 이벤트가 없으면 모델을 깨우지 않습니다.
 
 수집 결과는 collector 로그, 조문 갱신은 `services/monitor/data/articles/<날짜>.md`, 일일 상태(`status`)와 캘린더 게시(`calendarPublish`)는 `monitor.log`의 JSON에서 확인합니다.
 
@@ -449,8 +451,8 @@ Colab 실험(transformers fp16)과의 순위 일치는 리랭커 도입 때 val�
 P="$HOME/Library/LaunchAgents/com.lawbot.model-hours.plist"
 model_hours="$PWD/deploy/model-hours/lawbot-model-hours"
 USE_FILE="$HOME/Library/Application Support/lawbot/model-last-use"
-mkdir -p "$(dirname "$USE_FILE")"
-touch "$USE_FILE"
+mkdir -p -m 700 "$(dirname "$USE_FILE")"
+LAWBOT_MODEL_USE_FILE="$USE_FILE" uv run python -c 'from lawbot_common.model_use import mark_use; mark_use()'
 launchctl bootout "gui/$(id -u)/com.lawbot.model-hours"     # 기존 예약 교체 시에만 실행
 sed -e "s|__UV_DIR__|$(dirname "$(command -v uv)")|g" -e "s|__PROD_DIR__|$PWD|g" \
   -e "s|__LOG_DIR__|$HOME/Library/Logs/lawbot|g" -e "s|__USE_FILE__|$USE_FILE|g" \

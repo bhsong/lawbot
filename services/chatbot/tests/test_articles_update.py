@@ -4,6 +4,7 @@ import fcntl
 import io
 import json
 import shutil
+from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -11,8 +12,10 @@ import httpx
 import pandas as pd
 import pytest
 
+from fakes import intercept_probes
 from lawbot import api_client, manifest, retriever
 from lawbot.paths import V4_ARTICLES
+from lawbot_common import readiness
 from lawbot_tools import articles_update as au
 from lawbot_tools import build_articles as ba
 from test_build_articles import commit
@@ -164,7 +167,7 @@ def test_only_changed_articles_wake_models_before_build_and_restart(live, tmp_pa
     probes, sleeps = [], []
     clock = SimpleNamespace(now=0)
 
-    def sleep(seconds):
+    async def sleep(seconds):
         sleeps.append(seconds)
         clock.now += seconds
 
@@ -181,7 +184,9 @@ def test_only_changed_articles_wake_models_before_build_and_restart(live, tmp_pa
     client_class = api_client.ModelServerClient
     with httpx.Client(base_url='http://testserver', transport=httpx.MockTransport(handle)) as http:
         env.setattr(api_client, 'ModelServerClient', lambda url, token: client_class(url, token, http=http))
-        env.setattr(api_client, 'time', SimpleNamespace(monotonic=lambda: clock.now, sleep=sleep))
+        intercept_probes(env, handle)
+        env.setattr(readiness, 'monotonic', lambda: clock.now)
+        env.setattr(readiness, 'sleep', sleep)
         env.setattr(retriever, 'Retriever', build_index)
         assert run(live, tmp_path, '--restart') == 0
         assert not marker.exists() and not probes
@@ -192,6 +197,37 @@ def test_only_changed_articles_wake_models_before_build_and_restart(live, tmp_pa
     else:
         assert 'restart' not in world.calls and sum(sleeps) == 60
     assert all(0 < timeout <= 60 for timeout in probes)
+
+
+@pytest.mark.parametrize('fail_index', [False, True])
+def test_changed_articles_hold_model_use_until_restart(live, tmp_path, env, fail_index):
+    world = World(env, live, NEW)
+    active = []
+
+    @contextmanager
+    def keep():
+        active.append(True)
+        try:
+            yield
+        finally:
+            active.pop()
+
+    def index(csv):
+        assert active == [True]
+        if fail_index:
+            raise au.UpdateError('synthetic index failure')
+        return world.retriever(csv)
+
+    def restart():
+        assert active == [True]
+        return world.restart()
+
+    env.setattr(au, 'keep_models_in_use', keep, raising=False)
+    env.setattr(au, 'make_retriever', index)
+    env.setattr(au, 'restart_web', restart)
+    assert run(live, tmp_path, '--restart') == (2 if fail_index else 1)
+    assert not active
+    assert ('restart' in world.calls) is not fail_index
 
 
 def test_same_data_exit_0_and_nothing_written(live, tmp_path, monkeypatch, capsys):

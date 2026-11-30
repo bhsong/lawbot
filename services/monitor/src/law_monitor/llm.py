@@ -3,11 +3,16 @@
 Credentials use the same validation as the web app and are sent only in headers.
 """
 
+import asyncio
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 from law_monitor import secrets
 from law_monitor.utils.http import HttpClient, HttpError
 from lawbot_common.llm_endpoint import endpoint
+from lawbot_common.model_use import KEY as MODEL_USE_KEY
+from lawbot_common.model_use import mark_use
+from lawbot_common.readiness import ReadinessError, require_generation, server_wait
 
 DEFAULT_MODEL = 'qwen3.8-27b-4bit'
 
@@ -51,6 +56,17 @@ class ChatClient:
     @property
     def model(self) -> str:
         return self.config.model
+
+    def prepare(self):
+        """Wake and wait once before summarizing local generation work."""
+        if urlsplit(self.config.url).hostname != '127.0.0.1':
+            return
+        wait = server_wait({'LAWBOT_MODEL_SERVER_WAIT': secrets.get('LAWBOT_MODEL_SERVER_WAIT', root=True)})
+        mark_use(secrets.get(MODEL_USE_KEY, root=True, keep_empty=True))
+        try:
+            asyncio.run(require_generation(self.config.url, self.config.token, self.model, wait))
+        except ReadinessError as exc:
+            raise LLMError(str(exc)) from None
 
     def complete(self, system: str, user: str, *, max_tokens: int = 800) -> Completion:
         body = {

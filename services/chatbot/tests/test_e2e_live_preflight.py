@@ -5,6 +5,7 @@ import datetime
 import httpx
 import pytest
 
+from fakes import intercept_probes
 from test_e2e_live import Live, comparable
 
 ENV = {
@@ -16,6 +17,7 @@ ENV = {
     'LAWBOT_RERANK_MODEL': 'rr',
     'LAWBOT_RERANKER_ENABLED': '1',
     'LAWBOT_PRO_MODEL': 'chat',
+    'LAWBOT_MODEL_SERVER_WAIT': '0',
 }
 NOON = datetime.time(12, 0)
 
@@ -52,10 +54,21 @@ def server(ready=True, missing=(), error=None, chat_revision='sha256:c', concurr
     return get
 
 
+def install_server(env, get):
+    env.setattr(Live, 'get', get)
+
+    def handle(request):
+        generation = request.headers['Authorization'] == f'Bearer {ENV["LAWBOT_LLM_API_KEY"]}'
+        path = request.url.path.removeprefix('/v1') if generation else request.url.path
+        return httpx.Response(200, json=get(None, path, generation=generation))
+
+    intercept_probes(env, handle)
+
+
 @pytest.fixture
 def live(tmp_path, env):
     def make(**kw):
-        env.setattr(Live, 'get', server(**kw))
+        install_server(env, server(**kw))
         return Live(tmp_path, dict(ENV))
 
     return make
@@ -75,11 +88,28 @@ def test_preflight_no_server_config(tmp_path):
 
 
 def test_preflight_not_ready(live):
-    assert live(ready=False).preflight(NOON) == ['서버 미준비: /health ready가 아님']
+    assert 'NotReady' in live(ready=False).preflight(NOON)[0]
 
 
 def test_preflight_unreachable(live):
-    assert live(error=httpx.ConnectError('x')).preflight(NOON) == ['서버 미준비: ConnectError']
+    assert 'ConnectError' in live(error=httpx.ConnectError('x')).preflight(NOON)[0]
+
+
+def test_preflight_marks_and_waits_when_servers_are_down(tmp_path, env):
+    marker = tmp_path / 'last-use'
+    stack = Live(tmp_path, dict(ENV, LAWBOT_MODEL_USE_FILE=str(marker), LAWBOT_MODEL_SERVER_WAIT='0'))
+    requests = []
+
+    async def request(self, method, url, **kwargs):
+        assert marker.is_file()
+        requests.append(method)
+        raise httpx.ConnectError(f'fake down {url}')
+
+    env.setattr(httpx.AsyncClient, 'request', request)
+    reasons = stack.preflight(NOON)
+    assert requests == ['GET']
+    assert 'ConnectError' in reasons[0]
+    assert ENV['LAWBOT_MODEL_SERVER'] not in reasons[0]
 
 
 def test_preflight_missing_model(live):
@@ -157,7 +187,7 @@ def test_external_generation_skips_metadata_probe(tmp_path, env):
         assert not generation
         return original(self, path)
 
-    env.setattr(Live, 'get', get)
+    install_server(env, get)
     config = ENV | {'LAWBOT_LLM_BASE_URL': 'https://generation.example/v1', 'LAWBOT_LLM_ALLOW_EXTERNAL': '1'}
     stack = Live(tmp_path, config)
     assert stack.preflight(NOON) == []

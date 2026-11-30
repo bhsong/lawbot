@@ -127,7 +127,7 @@ TEST_LLM_TOKEN = 'test-only-generation-token-0123'
 def model_server(env):
     """Provide separate embedding/rerank and generation client fakes."""
     import lawbot.service as service
-    from fakes import FakeOpenAI, FakeServerClient
+    from fakes import FakeOpenAI, FakeServerClient, fake_generation_probe
 
     env.setenv('LAWBOT_MODEL_SERVER', 'http://127.0.0.1:65535')  # 의미 없는 경계값 (가짜라 접속하지 않음)
     env.setenv('LAWBOT_MODEL_TOKEN', TEST_TOKEN)
@@ -137,6 +137,7 @@ def model_server(env):
     FakeOpenAI.available = None
     env.setattr(service, 'ModelServerClient', FakeServerClient)
     env.setattr(service, 'OpenAI', FakeOpenAI)
+    env.setattr(service, 'probe_generation', fake_generation_probe)
     return FakeServerClient
 
 

@@ -73,8 +73,8 @@ def _use_schedule(value: str, epoch: float | None, *, outside_hours: bool) -> tu
         path = Path(value).expanduser()
         if not path.is_absolute():
             raise ValueError
-        info = path.stat()
-        if not stat.S_ISREG(info.st_mode) or not os.access(path, os.R_OK):
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or not os.access(path, os.R_OK):
             return 'stop', 0, 0, 'unreadable'
     except FileNotFoundError:
         return 'stop', 0, 0, '-'

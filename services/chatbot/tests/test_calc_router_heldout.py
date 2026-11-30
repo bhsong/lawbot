@@ -5,6 +5,7 @@ from hashlib import sha256
 import httpx
 import pytest
 
+from fakes import intercept_probes
 from lawbot_tools import eval_calc_router as evaluator
 
 CASE = {
@@ -83,6 +84,7 @@ def install_transport(monkeypatch, on_post=None, concurrency=(1, 1), versions=('
             super().__init__(**kwargs, transport=httpx.MockTransport(reply))
 
     monkeypatch.setattr(evaluator.httpx, 'Client', MockClient)
+    intercept_probes(monkeypatch, reply)
     monkeypatch.setattr(
         evaluator, '_heldout_settings', lambda: ('http://127.0.0.1:19/v1', 'fixture-token', 'pro', False)
     )

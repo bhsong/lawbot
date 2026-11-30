@@ -38,7 +38,7 @@ case "$1" in
             gui/*/*)
                 label=${2##*/}
                 [ -f "$STATE/$label" ] && printf 'state = running\n' ;;
-            gui/*) exit 0 ;;
+            gui/*) if [ -n "${REFRESH_MARKER:-}" ]; then touch -t "$REFRESH_MARKER" "$LAWBOT_MODEL_USE_FILE"; fi; exit 0 ;;
             *) exit 2 ;;
         esac ;;
     bootstrap)
@@ -67,6 +67,8 @@ if [ "${6:-}" = lawbot.model_hours ]; then
     if [ -n "$CLOCK" ]; then set -- "$@" --epoch "$CLOCK"; fi
     exec "$TEST_PYTHON" "$@"
 fi
+[ -z "${LAWBOT_MODEL_USE_FILE:-}" ] || exit 2
+case " $* " in *" --wake "*) exit 2 ;; esac
 printf 'private deploy check output\n' >&2
 case "$UV_EXIT" in
     hang|leave-child)
@@ -523,6 +525,7 @@ def test_status_only_reports_registration_and_running_state(schedule):
         (-1, True, '', 'stop', 'future'),
         (-0.5, True, '', 'stop', 'future'),
         ('directory', True, '', 'stop', 'read'),
+        ('symlink', True, '', 'stop', 'read'),
         (0, True, '08:00-21:30', 'stop', None),
     ],
 )
@@ -533,6 +536,11 @@ def test_apply_from_last_use(schedule, age, registered, hours, changes, warning)
     use_file.parent.mkdir()
     if age == 'directory':
         use_file.mkdir()
+    elif age == 'symlink':
+        target = use_file.parent / 'target'
+        target.touch()
+        os.utime(target, (clock, clock))
+        use_file.symlink_to(target)
     elif age is not None:
         use_file.touch()
         os.utime(use_file, (clock - age, clock - age))
@@ -554,6 +562,30 @@ def test_apply_from_last_use(schedule, age, registered, hours, changes, warning)
         assert result.stderr == ''
     else:
         assert 'LAWBOT_MODEL_USE_FILE' in result.stderr and warning in result.stderr.lower()
+
+
+def test_apply_rechecks_marker_immediately_before_bootout(schedule):
+    spawn, state, calls = schedule
+    clock = int(datetime.now().replace(hour=12, minute=0, second=0, microsecond=0).timestamp())
+    marker = state.parent / 'last-use'
+    marker.touch()
+    os.utime(marker, (clock - 3601, clock - 3601))
+    for label in (MODEL, GENERATION):
+        (state / label).touch()
+    result = run(
+        spawn,
+        'apply',
+        '--hours',
+        '',
+        clock=clock,
+        extra_env={
+            'LAWBOT_MODEL_USE_FILE': str(marker),
+            'REFRESH_MARKER': datetime.fromtimestamp(clock).strftime('%Y%m%d%H%M.%S'),
+        },
+    )
+    assert result.returncode == 0, result.stderr
+    assert marker.stat().st_mtime == clock
+    assert not any(line.startswith('bootout ') for line in calls.read_text().splitlines())
 
 
 def test_use_triggered_start_does_not_run_past_sixty_seconds(schedule):

@@ -31,3 +31,29 @@
 첫 기본 전체 실행에서 계산 평가의 실행 후 모델 목록 조회에 불필요한 `timeout=None`을 넘겨 대역 검증 12건이 실패했다. 대기 한도가 있는 실행 전 경로에만 시간 제한을 넘기고, 실행 후에는 이전과 같이 한 번 조회한다.
 
 실제 모델 E2E·모델 스모크·품질 평가는 실행 안 함. 운영 트리·설정·launchd 작업과 실제 모델 서비스는 변경하지 않았다.
+
+## PR B 리뷰 보완
+
+기준 `be0d7a0`. 준비가 끝났거나 화면 열기로 미리 기동한 서버도 임베딩·리랭크·로컬 생성 모델의 id와 revision을 다시 비교한다. 마지막 확인 후 60초가 지나면 질문 전에 확인하고, 불일치를 한 번 감지하면 웹앱을 다시 시작할 때까지 검색을 거절한다. 화면 열기는 여전히 준비를 기다리지 않는다.
+
+- 스케줄러는 `bootout` 직전에 마커를 다시 읽고, 웹 질문과 조문 갱신은 스트리밍·재시작이 끝날 때까지 하트비트를 유지한다. 마커 작성·읽기는 심볼릭 링크, 일반 파일이 아닌 경로, 다른 사용자의 파일을 거절한다.
+- 준비 probe는 하나의 절대 기한을 공유한다. 응답 본문이 계속 조금씩 도착해도 기한을 넘기지 않는다. 대기 중 브라우저 연결이 끊기면 재개 요청을 보내지 않고 다음 질문에 슬롯을 넘긴다.
+- 요약할 이벤트가 있는 로컬 monitor, `check_deploy --wake`, 승인된 실제 모델 검증은 사용을 표시한 다음 준비를 확인한다. 요약이 꺼져 있거나 이벤트가 없을 때, 그리고 스케줄러 내부 probe는 사용을 표시하지 않는다. 평가 요청 경로에는 `LAWBOT_MODEL_HOURS` 제한을 추가하지 않았다.
+- 접속 오류·HTTP 오류에서 준비 로그와 CLI 오류에 서버 주소가 포함되지 않는다. 역할, 오류 유형, 해당하는 경우 HTTP 상태만 진단에 사용한다.
+
+### 리뷰 Red → Green
+
+- Red: 모델이 같은 id로 바뀐 뒤 질문이 검색까지 진행됐다. 느린 준비 응답이 질문 슬롯을 놓지 않았고, 스케줄러는 중간에 갱신된 마커를 무시했다. 하트비트, 준비 게이트, 주소 비노출 및 마커 파일 안전 대역도 수정 전 실패를 확인했다.
+- Green: 관련 테스트 111개가 통과했다. 느리게 응답하는 대역과 다운 대역만 사용했다. 실제 모델 E2E와 모델 스모크의 준비 실패 경로에서 추론 요청을 보내지 않았다.
+
+### 리뷰 최종 검증
+
+| 명령 | 결과 |
+| --- | --- |
+| `uv run --no-sync pytest -q --basetemp <임시 디렉터리> --junitxml=<임시 XML> --show-capture=no --tb=line` | 3,136개 통과, 기본 마커에서 10개 제외, 348.39초. 단위·계약·통합·대역 브라우저 E2E 포함 |
+| `uv run --no-sync ruff check --output-format=github` · `uv run --no-sync ruff format --check` | 통과. 포맷 655개 파일 확인 |
+| `PYRIGHT_PYTHON_IGNORE_WARNINGS=1 uv run --no-sync pyright` · CI의 `services/law-calendar/src`, `services/erp-updates/src`, `services/source-hub/src` 타입 검사 | 네 범위 모두 오류·경고·정보 0건 |
+| `uv run --no-sync python -m law_calendar.schema --check` · `uv lock --check --offline` | 통과 |
+| `plutil -lint -- deploy/launchd/com.lawbot.model-hours.plist.example` · `sh -n deploy/model-hours/lawbot-model-hours` | 통과 |
+
+SPA 소스는 변경하지 않아 프런트엔드 전용 검사는 실행하지 않았다. 실제 모델 E2E·모델 스모크·품질 평가는 실행 안 함. 운영 트리·설정·LaunchAgents·실행 중인 서비스는 변경하지 않았다.

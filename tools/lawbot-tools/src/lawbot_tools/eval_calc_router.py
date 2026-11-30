@@ -1,6 +1,7 @@
 """Evaluate the calculation gate offline and, when requested, the Pro router on synthetic val."""
 
 import argparse
+import asyncio
 import json
 import os
 import subprocess
@@ -18,7 +19,7 @@ import httpx
 from openai import OpenAI
 
 from lawbot import deploy, envfile, manifest, service, settings
-from lawbot.api_client import ModelServerClient, ModelServerError, ReadinessBudget, ReadinessTimeout, request_timeout
+from lawbot.api_client import ModelServerClient, ModelServerError, request_timeout
 from lawbot.calc_corpus import calculator_compatibility
 from lawbot.calc_extract import FIELD_DESCRIPTIONS, SELECT_MAX_TOKENS, SELECT_SYSTEM, label_system
 from lawbot.calc_gate import is_calculation_question
@@ -29,6 +30,7 @@ from lawbot_common.api import HEALTH_PATH
 from lawbot_common.llm_endpoint import endpoint as llm_endpoint
 from lawbot_common.llm_endpoint import generation_model
 from lawbot_common.model_use import keep_models_in_use
+from lawbot_common.readiness import ReadinessError
 
 VAL = ROOT / 'services/chatbot/tests/fixtures/calc_router_val.json'
 FIXTURES = VAL.parent
@@ -122,34 +124,30 @@ def _time_guard():
 
 def _configuration(cfg, client, *, preflight=False):
     _time_guard()
-    budget = ReadinessBudget(cfg.server_wait) if preflight else None
-    if budget is not None:
-        budget.poll(lambda timeout: client.ready(timeout=timeout) or None, '모델 서버')
-    try:
-        response = client.http.get(f'{HEALTH_PATH}?runtime=true', timeout=5 if budget is None else budget.timeout())
-        response.raise_for_status()
-        health = response.json()
-    except httpx.HTTPError, ValueError:
-        raise SystemExit('임베딩·리랭크 모델 서버의 준비 상태를 확인할 수 없습니다.') from None
-    if not health.get('ready'):
-        raise SystemExit('임베딩 모델 서버가 준비되어야 합니다.')
     pro = cfg.profile.model
-    available = client.models() if budget is None else client.models(timeout=budget.timeout())
-    advertised = {m['id']: m for m in available}
-    with OpenAI(
-        base_url=cfg.llm_url,
-        api_key=cfg.llm_key,
-        max_retries=0,
-        timeout=5,
-        http_client=httpx.Client(trust_env=False),
-    ) as generation:
+    if preflight:
+        health, available, chat = asyncio.run(service.probe_runtime_models(cfg))
+    else:
+        try:
+            response = client.http.get(f'{HEALTH_PATH}?runtime=true', timeout=5)
+            response.raise_for_status()
+            health = response.json()
+        except httpx.HTTPError, ValueError:
+            raise SystemExit('임베딩·리랭크 모델 서버의 준비 상태를 확인할 수 없습니다.') from None
+        available = client.models()
         chat = None
         if not cfg.llm_external:
-            chat = (
-                service.generation_models(generation)
-                if budget is None
-                else service.wait_generation_models(generation, budget)
-            )
+            with OpenAI(
+                base_url=cfg.llm_url,
+                api_key=cfg.llm_key,
+                max_retries=0,
+                timeout=5,
+                http_client=httpx.Client(trust_env=False),
+            ) as generation:
+                chat = service.generation_models(generation)
+    if not health.get('ready'):
+        raise SystemExit('임베딩 모델 서버가 준비되어야 합니다.')
+    advertised = {m['id']: m for m in available}
     missing = service.missing_models(list(advertised.values()), cfg.profile, cfg.reranker, chat_available=chat)
     model_ids = (cfg.profile.emb_model,) + ((cfg.reranker.model,) if cfg.reranker else ())
     if missing or any(not advertised[model]['loaded'] for model in model_ids):
@@ -428,7 +426,7 @@ def _heldout_configuration(client, model, fixture_sha256, articles_sha256, *, ex
         revision = concurrent = mlx_lm_version = None
         if not external:
             cards = (
-                service.wait_generation_models(client, ReadinessBudget(service.server_wait()))
+                service.wait_generation_models(client, service.server_wait())
                 if preflight
                 else service.generation_models(client)
             )
@@ -439,7 +437,7 @@ def _heldout_configuration(client, model, fixture_sha256, articles_sha256, *, ex
             revision = pro['revision']
             mlx_lm_version = pro['mlx_lm_version']
         webapp_commit = _webapp_commit()
-    except ModelServerError, ReadinessTimeout, httpx.HTTPError, OSError, ValueError, subprocess.SubprocessError:
+    except ModelServerError, ReadinessError, httpx.HTTPError, OSError, ValueError, subprocess.SubprocessError:
         raise _HeldoutStop('configuration_probe_failed') from None
     return {
         'webapp_commit': webapp_commit,

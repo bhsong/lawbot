@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+from contextlib import contextmanager, suppress
 from dataclasses import replace
 from datetime import datetime, time
 from pathlib import Path
@@ -19,12 +20,13 @@ from openai import OpenAI
 import lawbot.service as service
 from admin_test_data import seed_qa
 from conftest import ADMIN_PW, ADMIN_USER, set_auth
-from fakes import HITS, FakeLLM, FakeRetriever
+from fakes import HITS, FakeLLM, FakeRetriever, intercept_probes
 from lawbot import api_client, envfile, feedback, feedback_store, settings, view, web
 from lawbot.api_client import ModelServerTimeout
 from lawbot.db import connection, migrate
 from lawbot.llm import LLM
 from lawbot.qa_rules import latest_rows
+from lawbot_common import readiness
 
 USER, PW = 'tester', 'test-only-pw'  # 테스트 전용 가짜 값
 QUESTION = view.EXAMPLES[0]
@@ -125,6 +127,198 @@ def test_authenticated_page_or_question_touches_model_marker(authed, env, tmp_pa
     assert marker.read_bytes() == b''
 
 
+@pytest.mark.parametrize('role', ['embedding', 'rerank', 'chat'])
+def test_page_warm_does_not_bypass_revision_check(lawbot, env, model_server, role):
+    from fakes import FakeOpenAI
+
+    clock = [0]
+    env.setattr(service, 'monotonic', lambda: clock[0], raising=False)
+    env.setenv('LAWBOT_RERANKER_ENABLED', '1')
+    app = service.load_app()
+    source = FakeOpenAI if role == 'chat' else model_server
+    cards = service.generation_models(app.llm.client) if role == 'chat' else model_server.instances[-1].models()
+    card = next(row for row in cards if role == 'chat' or row['type'] == role)
+    revision = card.get('revision')
+
+    with make_client(app) as client:
+        assert login(client).status_code == 200
+        clock[0] = 61
+        card['revision'] = 'swapped-revision'
+        source.available = cards
+        assert client.post('/api/model-use', json={}).status_code == 204
+        searches = []
+        original = FakeRetriever.search
+
+        def search(self, *args, **kwargs):
+            searches.append(args[0])
+            return original(self, *args, **kwargs)
+
+        env.setattr(FakeRetriever, 'search', search)
+        for turn in range(2):
+            event, data = events(chat(client))[-1]
+            assert event == 'error' and data['kind'] == 'model_server'
+            if turn == 0:
+                card['revision'] = revision  # A mismatch stays latched even if the server changes back.
+        assert not searches
+
+
+@pytest.mark.parametrize('fail', [False, True])
+def test_question_holds_model_use_through_streaming(authed, env, fail):
+    active = []
+
+    @contextmanager
+    def keep():
+        active.append(True)
+        try:
+            yield
+        finally:
+            active.pop()
+
+    original = FakeLLM.stream
+
+    def stream(*args, **kwargs):
+        for chunk in original(*args, **kwargs):
+            assert active == [True]
+            yield chunk
+            if fail:
+                raise api_client.ModelServerError('fake generation failure')
+
+    env.setattr(web, 'keep_models_in_use', keep, raising=False)
+    env.setattr(FakeLLM, 'stream', stream)
+    assert events(chat(authed))[-1][0] == ('error' if fail else 'done')
+    assert active == []
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize('disconnect', [False, True])
+def test_trickling_readiness_does_not_keep_chat_slot(lawbot, env, disconnect):
+    async def exercise():
+        metadata_started, disconnected, release_trickle = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        posts = 0
+        trickle = False
+        active = 0
+
+        @contextmanager
+        def keep():
+            nonlocal active
+            active += 1
+            try:
+                yield
+            finally:
+                active -= 1
+
+        async def fake_generation(reader, writer):
+            nonlocal posts
+            try:
+                header = (await reader.readuntil(b'\r\n\r\n')).decode()
+                method, path, _ = header.splitlines()[0].split()
+                model = lawbot.profile.model.model
+                if method == 'GET':
+                    assert path == '/v1/models'
+                    payload = json.dumps({'object': 'list', 'data': [{'id': model, 'revision': 'stable'}]}).encode()
+                    status = b'200 OK'
+                else:
+                    assert method == 'POST' and path == '/v1/chat/completions'
+                    headers = dict(line.lower().split(': ', 1) for line in header.splitlines()[1:] if ': ' in line)
+                    await reader.readexactly(int(headers['content-length']))
+                    posts += 1
+                    if posts == 1:
+                        status = b'503 Service Unavailable'
+                        payload = b'{"error":{"type":"server_not_ready"}}'
+                    else:
+                        status = b'200 OK'
+                        chunk = {
+                            'choices': [{'index': 0, 'delta': {'content': ''.join(CHUNKS)}, 'finish_reason': 'stop'}]
+                        }
+                        payload = f'data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n'.encode()
+                content_type = b'text/event-stream' if method == 'POST' and posts > 1 else b'application/json'
+                writer.write(
+                    b'HTTP/1.1 '
+                    + status
+                    + b'\r\nConnection: close\r\nContent-Type: '
+                    + content_type
+                    + f'\r\nContent-Length: {len(payload)}\r\n\r\n'.encode()
+                )
+                if method == 'GET' and trickle:
+                    metadata_started.set()
+                    for octet in payload:
+                        if release_trickle.is_set():
+                            break
+                        writer.write(bytes([octet]))
+                        await writer.drain()
+                        await asyncio.sleep(0.02)
+                else:
+                    writer.write(payload)
+                    await writer.drain()
+            except ConnectionError, asyncio.IncompleteReadError:
+                pass
+            finally:
+                writer.close()
+                with suppress(ConnectionError):
+                    await writer.wait_closed()
+
+        env.setattr(web, 'keep_models_in_use', keep, raising=False)
+        env.setattr(service, 'LLM', LLM)
+        env.setattr(service, 'OpenAI', OpenAI)
+
+        async def generation_probe(budget, url, token):
+            return await budget.models(f'{url}/models', token, '생성 서버')
+
+        env.setattr(service, 'probe_generation', generation_probe)
+        async with await asyncio.start_server(fake_generation, '127.0.0.1', 0) as server:
+            port = server.sockets[0].getsockname()[1]
+            cfg = replace(lawbot.settings, llm_url=f'http://127.0.0.1:{port}/v1', server_wait=2 if disconnect else 0.2)
+            app = await asyncio.to_thread(service.load_app, cfg)
+            api = web.create_app(app, (USER, PW), dist=None)
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api), base_url='http://test') as client:
+                assert (await client.post('/api/login', json={'user': USER, 'password': PW})).status_code == 200
+                body = json.dumps({'question': QUESTION}).encode()
+                received, output = False, []
+
+                async def receive():
+                    nonlocal received
+                    if not received:
+                        received = True
+                        return {'type': 'http.request', 'body': body}
+                    await disconnected.wait()
+                    return {'type': 'http.disconnect'}
+
+                async def send(message):
+                    output.append(message.get('body', b''))
+
+                scope = {
+                    'type': 'http',
+                    'method': 'POST',
+                    'path': '/api/chat',
+                    'query_string': b'',
+                    'headers': [
+                        (b'content-type', b'application/json'),
+                        (b'cookie', f'{web.COOKIE}={client.cookies.get(web.COOKIE)}'.encode()),
+                    ],
+                }
+                trickle = True
+                first = asyncio.create_task(api(scope, receive, send))
+                try:
+                    await asyncio.wait_for(metadata_started.wait(), 1)
+                    if disconnect:
+                        assert active == 1
+                        disconnected.set()
+                    await asyncio.wait_for(first, 0.5)
+                    assert active == 0 and posts == 1
+                    if not disconnect:
+                        assert b'event: error' in b''.join(output)
+                    trickle = False
+                    second = await asyncio.wait_for(client.post('/api/chat', json={'question': QUESTION}), 1)
+                    assert events(second)[-1][0] == 'done' and posts == 2
+                finally:
+                    disconnected.set()
+                    release_trickle.set()
+                    with suppress(asyncio.CancelledError):
+                        await first
+
+    asyncio.run(exercise())
+
+
 @pytest.mark.parametrize(
     ('mode', 'posts', 'slept', 'final'),
     [
@@ -137,6 +331,7 @@ def test_authenticated_page_or_question_touches_model_marker(authed, env, tmp_pa
         ('unauthorized', 1, 0, 'error'),
         ('wrong_id', 1, 0, 'error'),
         ('missing', 1, 1, 'error'),
+        ('swapped', 1, 1, 'error'),
     ],
 )
 def test_question_waits_once_without_replaying_search(lawbot, env, mode, posts, slept, final):
@@ -144,7 +339,7 @@ def test_question_waits_once_without_replaying_search(lawbot, env, mode, posts, 
     sleeps, calls = [], []
     revision = 'stub-revision'
 
-    def sleep(seconds):
+    async def sleep(seconds):
         sleeps.append(seconds)
         clock.now += seconds
 
@@ -156,6 +351,8 @@ def test_question_waits_once_without_replaying_search(lawbot, env, mode, posts, 
             if calls and (mode in ('expires', 'router_expires') or clock.now == 0):
                 return not_ready()
             models = [{'id': lawbot.profile.model.model, 'revision': revision}]
+            if calls and mode == 'swapped':
+                models[0]['revision'] = 'changed'
             if calls and mode == 'missing':
                 models = []
             return httpx.Response(200, json={'object': 'list', 'data': models})
@@ -183,6 +380,14 @@ def test_question_waits_once_without_replaying_search(lawbot, env, mode, posts, 
     env.setattr(service, 'LLM', LLM)
     router = mode.startswith('router_')
     env.setattr(web, 'is_calculation_question', lambda _: router)
+
+    async def generation_probe(budget, url, token):
+        return await budget.models(f'{url}/models', token, '생성 서버')
+
+    intercept_probes(env, handle)
+    env.setattr(service, 'probe_generation', generation_probe)
+    env.setattr(readiness, 'monotonic', lambda: clock.now)
+    env.setattr(readiness, 'sleep', sleep)
     with OpenAI(
         base_url=lawbot.settings.llm_url,
         api_key=lawbot.settings.llm_key,
@@ -191,10 +396,11 @@ def test_question_waits_once_without_replaying_search(lawbot, env, mode, posts, 
     ) as generation:
         env.setattr(service, 'OpenAI', lambda **kw: generation)
         app = service.load_app()
-        env.setattr(api_client, 'time', SimpleNamespace(monotonic=lambda: clock.now, sleep=sleep))
         with make_client(app) as c:
             assert login(c).status_code == 200
             evs = events(chat(c))
+            if mode == 'swapped':
+                assert events(chat(c))[-1][1]['kind'] == 'model_server'
 
     notices = [i for i, e in enumerate(evs) if e == ('status', {'text': '모델 준비 중'})]
     assert len(notices) == (mode not in ('unauthorized', 'wrong_id'))
@@ -216,7 +422,7 @@ def test_search_resumes_only_the_unready_model_call(lawbot, env, path):
     posts, probes = [], []
     clock = SimpleNamespace(now=0)
 
-    def sleep(seconds):
+    async def sleep(seconds):
         clock.now += seconds
 
     def reply(request):
@@ -251,7 +457,9 @@ def test_search_resumes_only_the_unready_model_call(lawbot, env, path):
         env.setattr(
             service, 'ModelServerClient', lambda url, token: api_client.ModelServerClient(url, token, http=http)
         )
-        env.setattr(api_client, 'time', SimpleNamespace(monotonic=lambda: clock.now, sleep=sleep))
+        intercept_probes(env, reply)
+        env.setattr(readiness, 'monotonic', lambda: clock.now)
+        env.setattr(readiness, 'sleep', sleep)
         app = service.load_app()
         with make_client(app) as c:
             assert login(c).status_code == 200

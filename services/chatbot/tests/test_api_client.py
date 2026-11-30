@@ -1,6 +1,7 @@
 # Test model-server requests and dedicated generation API contracts.
 import base64
 import json
+import os
 import types
 
 import httpx
@@ -13,7 +14,9 @@ import lawbot.api_client as ac
 import lawbot.service as service
 from chat_support import run
 from conftest import TEST_LLM_TOKEN, TEST_TOKEN
+from fakes import intercept_probes
 from lawbot.calc_extract import SELECT_MAX_TOKENS
+from lawbot_common import readiness
 from lawbot_common.llm_endpoint import endpoint
 from lawbot_model_server import api as server_api
 from lawbot_model_server.config import ModelEntry
@@ -240,25 +243,23 @@ def test_proxy_env_is_ignored(env):
 
 
 def test_wait_ready(env):
-    env.setattr(ac, 'WAIT_INTERVAL', 0.01)
-    state = {'n': 0}
+    env.setattr(readiness, 'WAIT_INTERVAL', 0.01)
+    seen = []
 
-    class C:
-        def ready(self, *, timeout=5):
-            state['n'] += 1
-            if state['n'] == 1:
-                raise ConnectionError('아직 안 뜸')
-            return state['n'] >= 3
+    def handler(request):
+        seen.append(request.url.path)
+        if len(seen) == 1:
+            raise httpx.ConnectError('synthetic connection failure', request=request)
+        return httpx.Response(200, json={'ready': len(seen) >= 3})
 
-    ac.wait_ready(C(), 5)
-    assert state['n'] == 3
+    intercept_probes(env, handler)
+    client = ac.ModelServerClient('http://127.0.0.1:9', TEST_TOKEN)
+    ac.wait_ready(client, 5)
+    assert seen == ['/health'] * 3
 
-    class Never:
-        def ready(self, *, timeout=5):
-            return False
-
-    with pytest.raises(RuntimeError, match='LAWBOT_MODEL_SERVER_WAIT'):
-        ac.wait_ready(Never(), 0.05)
+    intercept_probes(env, lambda _: httpx.Response(200, json={'ready': False}))
+    with pytest.raises(readiness.ReadinessTimeout, match='LAWBOT_MODEL_SERVER_WAIT'):
+        ac.wait_ready(client, 0.05)
 
 
 @pytest.fixture
@@ -266,14 +267,16 @@ def generation_startup(env):
     from fakes import FakeRetriever
     from lawbot import deploy
 
-    state = types.SimpleNamespace(now=0.0, requests=[], sleeps=[], failures=[], models=None)
+    state = types.SimpleNamespace(now=0.0, ready_at=0.0, requests=[], sleeps=[], failures=[], models=None)
     state.models = [{'id': deploy.get_profile().model.model, 'object': 'model', 'mlx_lm_version': '0.31.2'}]
 
-    def sleep(seconds):
+    async def sleep(seconds):
         state.sleeps.append(seconds)
         state.now += seconds
 
     def handler(request):
+        if request.url.path == '/health':
+            return httpx.Response(200, json={'ready': state.now >= state.ready_at})
         assert request.url.path == '/v1/models'
         state.requests.append((state.now, request.extensions['timeout']))
         failure = state.failures.pop(0) if state.failures else None
@@ -289,16 +292,20 @@ def generation_startup(env):
             )
         return httpx.Response(200, json={'object': 'list', 'data': state.models})
 
-    with httpx.Client(transport=httpx.MockTransport(handler)) as http:
-        with OpenAI(
-            base_url='http://127.0.0.1:9/v1', api_key=TEST_LLM_TOKEN, max_retries=0, http_client=http
-        ) as client:
-            env.setattr(service, 'OpenAI', lambda **kwargs: client)
-            env.setattr(service, 'Retriever', FakeRetriever)
-            env.setattr(ac.time, 'monotonic', lambda: state.now)
-            env.setattr(ac.time, 'sleep', sleep)
-            env.setenv('LAWBOT_MODEL_SERVER_WAIT', '2.5')
-            yield state
+    async def probe_generation(budget, url, token):
+        return await budget.models(f'{url}/models', token, '생성 서버')
+
+    async def probe_ready(self, budget):
+        await budget.get(f'{self.url}/health', self.token, '모델 서버', ready=lambda data: data['ready'])
+
+    intercept_probes(env, handler)
+    env.setattr(service, 'probe_generation', probe_generation)
+    env.setattr(service.ModelServerClient, 'probe_ready', probe_ready)
+    env.setattr(service, 'Retriever', FakeRetriever)
+    env.setattr(readiness, 'monotonic', lambda: state.now)
+    env.setattr(readiness, 'sleep', sleep)
+    env.setenv('LAWBOT_MODEL_SERVER_WAIT', '2.5')
+    yield state
 
 
 @pytest.mark.parametrize('failure', [503, 'refused'])
@@ -318,7 +325,7 @@ def test_load_app_generation_fails_without_retry(generation_startup, failure):
     state = generation_startup
     if failure in (401, 500):
         state.failures = [failure]
-        error, message = ac.ModelServerError, 'LAWBOT_LLM_API_KEY' if failure == 401 else 'server_not_ready'
+        error, message = ac.ModelServerError, rf'생성 서버: HTTPStatusError \(HTTP {failure}\)'
     else:
         state.models = []
         error, message = RuntimeError, 'chat '
@@ -329,16 +336,15 @@ def test_load_app_generation_fails_without_retry(generation_startup, failure):
 
 
 @pytest.mark.parametrize('ready', [True, False])
-def test_generation_zero_wait_checks_once(generation_startup, ready):
+def test_generation_zero_wait_checks_once(generation_startup, env, ready):
     state = generation_startup
     state.failures = [] if ready else [503]
-    client = service.OpenAI()
+    env.setenv('LAWBOT_MODEL_SERVER_WAIT', '0')
     if ready:
-        models = service.wait_generation_models(client, ac.ReadinessBudget(0))
-        assert [{key: row[key] for key in state.models[0]} for row in models] == state.models
+        assert service.load_app().llm_mode == 'api'
     else:
         with pytest.raises(RuntimeError, match='LAWBOT_MODEL_SERVER_WAIT'):
-            service.wait_generation_models(client, ac.ReadinessBudget(0))
+            service.load_app()
     assert len(state.requests) == 1
     assert state.sleeps == []
 
@@ -364,11 +370,11 @@ def test_load_app_generation_probe_respects_remaining_budget(generation_startup)
     assert state.sleeps == []
 
 
-def test_load_app_shares_readiness_deadline_between_servers(generation_startup, env):
+def test_load_app_shares_readiness_deadline_between_servers(generation_startup):
     state = generation_startup
-    env.setattr(service.ModelServerClient, 'ready', lambda self, *, timeout: state.now >= 2)
+    state.ready_at = 2
     state.failures = ['timeout']
-    with pytest.raises(ac.ReadinessTimeout, match='생성 서버'):
+    with pytest.raises(ac.ModelServerError, match='생성 서버'):
         service.load_app()
     assert state.now == 2.5
     assert [(when, timeout['read']) for when, timeout in state.requests] == [(2, 0.5)]
@@ -652,6 +658,22 @@ def real_server(env):
     real_client = ac.ModelServerClient
     env.setattr(service, 'ModelServerClient', lambda url, token: real_client(url, token, http=tc))
     env.setattr(service, 'OpenAI', lambda **kw: OpenAI(**(kw | {'http_client': generation_client})))
+    model_probe = httpx.ASGITransport(app=tc.app)
+    generation_probe = httpx.ASGITransport(app=generation)
+
+    async def request(client, method, url, *, headers, timeout, **kwargs):
+        transport = generation_probe if str(url).startswith(os.environ['LAWBOT_LLM_BASE_URL']) else model_probe
+        response = await transport.handle_async_request(
+            client.build_request(method, url, headers=headers, timeout=timeout)
+        )
+        await response.aread()
+        return response
+
+    async def probe_generation(budget, url, token):
+        return await budget.models(f'{url}/models', token, '생성 서버')
+
+    env.setattr(httpx.AsyncClient, 'request', request)
+    env.setattr(service, 'probe_generation', probe_generation)
     with tc, generation_client:
         yield reg
 
@@ -930,7 +952,7 @@ def test_generation_models_preserve_independent_revisions(env, real_server):
 
 def test_generation_rejects_model_server_token(env, real_server):
     env.setenv('LAWBOT_LLM_API_KEY', TEST_TOKEN)
-    with pytest.raises(ac.ModelServerError, match='LAWBOT_LLM_API_KEY') as exc:
+    with pytest.raises(ac.ModelServerError, match=r'생성 서버: HTTPStatusError \(HTTP 401\)') as exc:
         service.load_app()
     assert exc.value.status == 401
 
@@ -941,10 +963,39 @@ def test_check_deploy_skips_external_generation_discovery(env):
     env.setenv('LAWBOT_LLM_BASE_URL', 'https://api.example.com/v1')
     env.setenv('LAWBOT_LLM_ALLOW_EXTERNAL', '1')
 
-    def unexpected_discovery(client):
+    async def unexpected_discovery(*args):
         raise AssertionError('External APIs must not be queried for chat models')
 
-    env.setattr(service, 'generation_models', unexpected_discovery)
+    env.setattr(service, 'probe_generation', unexpected_discovery)
     out = []
     check_deploy.check_model_server(deploy.get_profile(), out)
     assert not any(level == 'FAIL' for level, _ in out)
+
+
+@pytest.mark.parametrize('wake', [False, True])
+def test_deploy_cli_marks_only_explicit_wake(env, tmp_path, capsys, wake):
+    from lawbot import check_deploy
+
+    marker = tmp_path / 'last-use'
+    env.setenv('LAWBOT_MODEL_USE_FILE', str(marker))
+    env.setenv('LAWBOT_MODEL_SERVER_WAIT', '0')
+    address = 'http://127.0.0.1:65535'
+
+    async def request(self, method, url, **kwargs):
+        assert method == 'GET' and marker.exists() is wake
+        if wake:
+            raise httpx.ConnectError(f'fake down {address}')
+        if str(url).endswith('/health'):
+            return httpx.Response(200, json={'ready': True})
+        return httpx.Response(200, json={'data': [{'id': 'lawbot-emb-v4', 'type': 'embedding', 'loaded': True}]})
+
+    env.setattr(service, 'ModelServerClient', ac.ModelServerClient)
+    env.setattr(httpx.AsyncClient, 'request', request)
+    with pytest.raises(SystemExit) as exc:
+        check_deploy.main(['--wake'] if wake else [])
+    assert exc.value.code == (1 if wake else 0)
+    assert marker.exists() is wake
+    output = capsys.readouterr().out
+    assert address not in output
+    if wake:
+        assert 'ConnectError' in output

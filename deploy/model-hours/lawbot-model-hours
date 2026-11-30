@@ -57,7 +57,22 @@ status() {
     fi
 }
 
+warn_marker() {
+    case "$1" in
+        unreadable) log_result 'Warning: Cannot read LAWBOT_MODEL_USE_FILE.' >&2 ;;
+        future) log_result 'Warning: LAWBOT_MODEL_USE_FILE mtime is in the future.' >&2 ;;
+    esac
+}
+
 stop() {
+    if [ "$action" = apply ]; then
+        latest=$(read_schedule 2>/dev/null) || fail 'Cannot recheck the model server schedule.'
+        read -r latest_operation latest_budget latest_repeat latest_warning latest_deadline <<EOF
+$latest
+EOF
+        if [ "$latest_warning" != "$warning" ]; then warn_marker "$latest_warning"; fi
+        if [ "$latest_operation" = start ]; then return 0; fi
+    fi
     launchctl bootout "$domain/$model_label" >/dev/null 2>&1 || :
     launchctl bootout "$domain/$generation_label" >/dev/null 2>&1 || :
     waits=0
@@ -161,10 +176,7 @@ case "$action" in
         read -r operation budget repeat warning deadline <<EOF
 $schedule
 EOF
-        case "$warning" in
-            unreadable) log_result 'Warning: Cannot read LAWBOT_MODEL_USE_FILE.' >&2 ;;
-            future) log_result 'Warning: LAWBOT_MODEL_USE_FILE mtime is in the future.' >&2 ;;
-        esac
+        warn_marker "$warning"
         ;;
 esac
 

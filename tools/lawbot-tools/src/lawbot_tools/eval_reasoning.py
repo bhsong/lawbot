@@ -1,6 +1,7 @@
 """Run the fixed legal reasoning validation set separately from the standard eval."""
 
 import argparse
+import asyncio
 import csv
 import fcntl
 import hashlib
@@ -20,7 +21,7 @@ import httpx
 from openai import OpenAI
 
 from lawbot import deploy, envfile, llm, manifest, service, settings
-from lawbot.api_client import REQUEST_ID, ModelServerClient, ReadinessBudget
+from lawbot.api_client import REQUEST_ID
 from lawbot.citation import citations, hit_key, refused
 from lawbot.inference import failure_fields
 from lawbot.paths import DATA, ROOT
@@ -111,34 +112,30 @@ def snapshot(cfg, client, *, preflight=False, extra_files=None):
     """Read runtime metadata without issuing an inference request."""
     if preflight and time(6, 20) <= datetime.now(ZoneInfo('Asia/Seoul')).time() <= time(6, 50):
         raise RuntimeError('조문 자동 갱신 시간대입니다.')
-    budget = ReadinessBudget(cfg.server_wait) if preflight else None
-    if budget is not None:
-        model_client = ModelServerClient(cfg.model_server, cfg.model_token, http=client)
-        budget.poll(lambda timeout: model_client.ready(timeout=timeout) or None, '모델 서버')
-    health = client.get('/health?runtime=1', timeout=10 if budget is None else budget.timeout())
-    health.raise_for_status()
-    health = health.json()
-    if not health.get('ready') or not health.get('commit'):
-        raise RuntimeError('임베딩 모델 서버 준비 상태와 커밋을 확인하세요.')
-    listing = client.get('/v1/models', timeout=10 if budget is None else budget.timeout())
-    listing.raise_for_status()
-    models = {model['id']: model for model in listing.json()['data']}
-    profile, rr, dc = cfg.profile, cfg.reranker, cfg.decree
-    spec = profile.model
-    with OpenAI(
-        base_url=cfg.llm_url,
-        api_key=cfg.llm_key,
-        max_retries=0,
-        timeout=10,
-        http_client=httpx.Client(trust_env=False),
-    ) as generation:
+    if preflight:
+        health, available, chat = asyncio.run(service.probe_runtime_models(cfg))
+    else:
+        health = client.get('/health?runtime=1', timeout=10)
+        health.raise_for_status()
+        health = health.json()
+        listing = client.get('/v1/models', timeout=10)
+        listing.raise_for_status()
+        available = listing.json()['data']
         chat = None
         if not cfg.llm_external:
-            chat = (
-                service.generation_models(generation)
-                if budget is None
-                else service.wait_generation_models(generation, budget)
-            )
+            with OpenAI(
+                base_url=cfg.llm_url,
+                api_key=cfg.llm_key,
+                max_retries=0,
+                timeout=10,
+                http_client=httpx.Client(trust_env=False),
+            ) as generation:
+                chat = service.generation_models(generation)
+    if not health.get('ready') or not health.get('commit'):
+        raise RuntimeError('임베딩 모델 서버 준비 상태와 커밋을 확인하세요.')
+    models = {model['id']: model for model in available}
+    profile, rr, dc = cfg.profile, cfg.reranker, cfg.decree
+    spec = profile.model
     missing = service.missing_models(models.values(), profile, rr, chat_available=chat)
     if missing:
         raise RuntimeError('평가에 필요한 모델 id와 종류를 확인하세요.')

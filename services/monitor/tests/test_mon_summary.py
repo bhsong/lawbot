@@ -21,6 +21,15 @@ FORMS = [{'law': '소득세법 시행규칙', 'kinds': ['별표', '서식']}]
 TOKEN = 'SUMMARY-TEST-TOKEN-ONLY'
 
 
+@pytest.fixture(autouse=True)
+def readiness_without_network(monkeypatch):
+    async def request(self, method, url, **kwargs):
+        assert method == 'GET' and str(url).endswith('/v1/models')
+        return httpx.Response(200, json={'data': [{'id': name} for name in ('qwen3.8-27b-4bit', 'synthetic')]})
+
+    monkeypatch.setattr(httpx.AsyncClient, 'request', request)
+
+
 class FakeLLM:
     """OpenAI 호환 /v1/chat/completions. 사용자 메시지의 '이름:' 줄을 요약에 되돌려 준다."""
 
@@ -236,6 +245,43 @@ def test_summarize_reenabled_skips_processed_events(tmp_path, legalize, monkeypa
     assert '새 변경 없음' in (summaries / '2026-11-02-063000.md').read_text(encoding='utf-8')
     assert 'calls=0 pending=0 →' in capsys.readouterr().out
     assert (summaries / '2026-11-02.md').read_text(encoding='utf-8') == first
+
+
+@pytest.mark.parametrize('mode', ['on', 'off', 'empty', 'down'])
+def test_local_summary_only_wakes_for_pending_model_work(tmp_path, legalize, monkeypatch, capsys, mode):
+    fake = FakeLLM()
+    client = fake.client()
+    marker = tmp_path / 'last-use'
+    mon = (
+        make_monitor(tmp_path, make_config(), collectors=[])
+        if mode == 'empty'
+        else monitor_with_events(tmp_path, legalize)
+    )
+    monkeypatch.setenv('LAWBOT_MODEL_USE_FILE', str(marker))
+    monkeypatch.setenv('LAWBOT_MODEL_SERVER_WAIT', '0')
+    monkeypatch.setenv('LAW_MONITOR_SUMMARY', 'off' if mode == 'off' else 'on')
+    monkeypatch.setattr(cli, 'Monitor', lambda *args, **kwargs: mon)
+    monkeypatch.setattr(cli, 'load_config', lambda: client.config)
+    monkeypatch.setattr(cli, 'ChatClient', lambda config: client)
+    probes = []
+
+    async def request(self, method, url, **kwargs):
+        assert marker.is_file() and str(url) == f'{client.config.url}/models'
+        probes.append(method)
+        if mode == 'down':
+            raise httpx.ConnectError(f'unreachable {client.config.url}')
+        return httpx.Response(200, json={'data': [{'id': client.model}]})
+
+    monkeypatch.setattr(httpx.AsyncClient, 'request', request)
+    result = cli.main(['--home', str(mon.paths.home), 'summarize'])
+    assert result == (1 if mode == 'down' else 0)
+    assert probes == (['GET'] if mode in ('on', 'down') else [])
+    assert marker.exists() is (mode in ('on', 'down'))
+    assert len(fake.bodies) == (1 if mode == 'on' else 0)
+    if mode == 'down':
+        assert mon.state.pending_count() == 3
+        output = capsys.readouterr()
+        assert client.config.url not in output.out + output.err
 
 
 def test_summary_off_markdown_write_failure_keeps_events_pending(

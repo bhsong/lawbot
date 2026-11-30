@@ -247,7 +247,14 @@ def write_summary(
     rendered: list[tuple[int, str]] = []
     done = [e['event_id'] for e in warnings]
     calls, failed = 0, None
+    if groups and client is not None:
+        try:
+            client.prepare()
+        except LLMError as exc:
+            failed = str(exc)
     for g in groups:
+        if failed is not None:
+            break
         if client is None:
             rendered.append((_section(g), _render(g, None, paths, all_forms=True)))
             done.extend(e['event_id'] for e in g.events)

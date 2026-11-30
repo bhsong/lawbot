@@ -3,6 +3,7 @@
 import os
 import types
 
+import httpx
 import numpy as np
 
 HITS = [
@@ -85,6 +86,13 @@ class FakeServerClient:
         out.append({'id': p.emb_model, 'type': 'embedding', 'loaded': True})
         return out
 
+    async def probe_ready(self, readiness):
+        return None
+
+    async def probe_models(self, readiness):
+        await self.probe_ready(readiness)
+        return self.models()
+
     def embed(self, model, texts, input_type='document', max_seq_length=None, timeout=None):
         """글자 해시 bag-of-chars (같은 글자를 많이 공유할수록 유사도가 높다)"""
         self.calls.append(('embed', model, len(texts), input_type, max_seq_length))
@@ -130,3 +138,14 @@ class FakeOpenAI:
 
     def close(self):
         self.closed = True
+
+
+async def fake_generation_probe(readiness, url, token):
+    return [row.model_dump() for row in FakeOpenAI().list_models().data]
+
+
+def intercept_probes(monkeypatch, handler):
+    async def request(client, method, url, *, headers, timeout, **kwargs):
+        return handler(client.build_request(method, url, headers=headers, timeout=timeout))
+
+    monkeypatch.setattr(httpx.AsyncClient, 'request', request)

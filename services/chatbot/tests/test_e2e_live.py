@@ -1,6 +1,7 @@
 # Opt-in real-model browser E2E against separately configured generation and embedding/rerank servers.
 # Never run this suite without approval. Configuration comes only from the supplied environment.
 # Revisions are captured before and after the run; generation has no loaded/type fields.
+import asyncio
 import csv
 import datetime
 import hashlib
@@ -15,9 +16,12 @@ import pytest
 
 import e2e_support as e2e
 from conftest import free_port
-from lawbot import deploy, llm, manifest
+from lawbot import deploy, llm, manifest, security
 from lawbot.paths import ROOT
 from lawbot_common.llm_endpoint import endpoint, generation_model
+from lawbot_common.model_use import KEY as MODEL_USE_KEY
+from lawbot_common.model_use import mark_use
+from lawbot_common.readiness import Readiness, ReadinessError, server_wait
 from lawbot_model_server import revision
 
 pytestmark = pytest.mark.e2e_live
@@ -65,9 +69,15 @@ class Live:
     def get(self, path, *, generation=False):
         server = self.generation_server if generation else self.server
         token = self.generation_token if generation else self.token
-        r = httpx.get(server + path, headers={'Authorization': f'Bearer {token}'}, timeout=10, trust_env=False)
-        r.raise_for_status()
-        return r.json()
+        role = '생성 서버' if generation else '모델 서버'
+        try:
+            r = httpx.get(server + path, headers={'Authorization': f'Bearer {token}'}, timeout=10, trust_env=False)
+            r.raise_for_status()
+            return r.json()
+        except httpx.HTTPStatusError as exc:
+            raise ReadinessError(role, type(exc).__name__, exc.response.status_code) from None
+        except (httpx.HTTPError, ValueError) as exc:
+            raise ReadinessError(role, type(exc).__name__) from None
 
     def preflight(self, now=None):
         """질문을 보내기 전 확인. 문제가 있으면 이유 목록 (비어 있으면 통과)"""
@@ -79,21 +89,30 @@ class Live:
         if not (self.generation_server and self.generation_token):
             return ['LAWBOT_LLM_BASE_URL·LAWBOT_LLM_API_KEY가 없음']
         try:
-            external = endpoint(self.env)[2]
+            server = security.model_server_url(self.env)
+            token = security.model_token(env=self.env)
+            url, key, external = endpoint(self.env)
+            wait = server_wait(self.env)
+            profile = deploy.get_profile(self.env)
+            rr = deploy.reranker(profile, self.env)
         except (RuntimeError, ValueError) as exc:
             return [str(exc)]
+        mark_use(self.env.get(MODEL_USE_KEY, ''))
+
+        async def probe():
+            async with httpx.AsyncClient(trust_env=False) as http:
+                readiness = Readiness(http, wait)
+                await readiness.get(
+                    f'{server}/health', token, '모델 서버', ready=lambda data: data.get('ready') is True
+                )
+                cards = await readiness.models(f'{server}/v1/models', token, '모델 서버')
+                generation = [] if external else await readiness.models(f'{url}/models', key, '생성 서버')
+                return {m['id']: m for m in cards}, {m['id']: m for m in generation}
+
         try:
-            health = self.get('/health')
-            if not health.get('ready'):
-                return ['서버 미준비: /health ready가 아님']
-            models = {m['id']: m for m in self.get('/v1/models')['data']}
-            generation_models = (
-                {} if external else {model['id']: model for model in self.get('/models', generation=True)['data']}
-            )
-        except httpx.HTTPError as e:
-            return [f'서버 미준비: {type(e).__name__}']
-        profile = deploy.get_profile(self.env)
-        rr = deploy.reranker(profile, self.env)
+            models, generation_models = asyncio.run(probe())
+        except ReadinessError as exc:
+            return [str(exc)]
         need = [profile.emb_model]
         if rr:
             need.append(rr.model)

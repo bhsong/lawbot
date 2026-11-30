@@ -34,6 +34,26 @@ def test_bad_path_warns_without_raising(monkeypatch, tmp_path, capsys):
     assert 'LAWBOT_MODEL_USE_FILE' in capsys.readouterr().out
 
 
+def test_marker_creates_private_parent_and_file(monkeypatch, tmp_path):
+    marker = tmp_path / 'private' / 'last-use'
+    monkeypatch.setenv(model_use.KEY, str(marker))
+    model_use.mark_use()
+    assert marker.parent.stat().st_mode & 0o777 == 0o700
+    assert marker.stat().st_mode & 0o777 == 0o600
+
+
+def test_marker_does_not_follow_symlink(monkeypatch, tmp_path, capsys):
+    target = tmp_path / 'unrelated'
+    target.write_text('untouched')
+    os.utime(target, (1, 1))
+    marker = tmp_path / 'last-use'
+    marker.symlink_to(target)
+    monkeypatch.setenv(model_use.KEY, str(marker))
+    model_use.mark_use()
+    assert target.stat().st_mtime == 1
+    assert model_use.KEY in capsys.readouterr().out
+
+
 def test_evaluation_refreshes_marker_without_a_model_request(monkeypatch, tmp_path):
     marker = tmp_path / 'last-use'
     monkeypatch.setenv(model_use.KEY, str(marker))

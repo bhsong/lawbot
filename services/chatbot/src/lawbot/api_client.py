@@ -1,8 +1,8 @@
 # lawbot/api_client.py  →  모델 서버 클라이언트 (임베딩·리랭크·모델 목록·준비 확인). 생성은 llm.py가 openai SDK로
 # 표준 OpenAI 형식 + 확장 필드 (docs/archives/monorepo-openai-api.md): /v1/embeddings의 input_type·max_seq_length, /v1/rerank
 # 프록시 환경 변수를 쓰지 않는다 (trust_env=False): 질문이 맥 밖(프록시)으로 나가지 않게 127.0.0.1에 직접 접속
+import asyncio
 import base64
-import time
 from collections.abc import Callable
 from contextvars import ContextVar
 from typing import Any, Literal
@@ -16,6 +16,7 @@ from lawbot.inference import REQUEST_ID as REQUEST_ID
 from lawbot.inference import observe_inference
 from lawbot_common import api
 from lawbot_common.model_use import mark_use
+from lawbot_common.readiness import Readiness, ReadinessError
 
 _INFERENCE_PATHS = {api.EMBEDDINGS_PATH: 'embedding', api.RERANK_PATH: 'rerank'}
 CONNECT_TIMEOUT = 5.0
@@ -109,8 +110,8 @@ def recover_if_unready(error: BaseException | None, *, generation: bool = False)
 
 class ModelServerClient:
     def __init__(self, url, token, http=None):
-        mark_use()
         self.url = url.rstrip('/')
+        self.token = token
         self.http = http or TraceClient(
             base_url=self.url, headers={'Authorization': f'Bearer {token}'}, timeout=TIMEOUT, trust_env=False
         )
@@ -135,16 +136,12 @@ class ModelServerClient:
         try:
             r = self.http.request(method, path, json=body, timeout=timeout, headers=request_headers())
         except httpx.ConnectTimeout:
-            raise ConnectionError(
-                f'모델 서버에 연결할 수 없습니다: {self.url} (uv run lawbot-model-server 실행 여부 확인, ConnectTimeout)'
-            ) from None
+            raise ConnectionError('모델 서버에 연결할 수 없습니다 (ConnectTimeout)') from None
         except httpx.TimeoutException:
             read = timeout.read if isinstance(timeout, httpx.Timeout) else timeout
             raise ModelServerTimeout(f'모델 서버가 {read:g}초 동안 응답하지 않았습니다 ({path})') from None
         except httpx.TransportError as e:
-            raise ConnectionError(
-                f'모델 서버에 연결할 수 없습니다: {self.url} (uv run lawbot-model-server 실행 여부 확인, {type(e).__name__})'
-            ) from e
+            raise ConnectionError(f'모델 서버에 연결할 수 없습니다 ({type(e).__name__})') from e
         if r.status_code >= 400:
             try:
                 body = r.json()
@@ -168,6 +165,19 @@ class ModelServerClient:
     def models(self, *, timeout=None):
         """[{id, type, loaded, …}] (/v1/models)"""
         return [m.model_dump() for m in self._parsed(api.ModelsResponse, 'GET', api.MODELS_PATH, timeout=timeout).data]
+
+    async def probe_ready(self, readiness: Readiness):
+        await readiness.get(
+            f'{self.url}{api.HEALTH_PATH}', self.token, '모델 서버', ready=lambda data: data.get('ready') is True
+        )
+
+    async def probe_models(self, readiness: Readiness):
+        await self.probe_ready(readiness)
+        cards = await readiness.models(f'{self.url}{api.MODELS_PATH}', self.token, '모델 서버')
+        try:
+            return [api.ModelCard.model_validate(row).model_dump() for row in cards]
+        except ValidationError:
+            raise ReadinessError('모델 서버', 'InvalidResponse') from None
 
     def embed(
         self, model, texts, input_type: Literal['query', 'document'] = 'document', max_seq_length=None, timeout=None
@@ -225,54 +235,12 @@ def embedding_revision(models, model):
     return next((row.get('revision') for row in models if row['id'] == model and row.get('type') == 'embedding'), None)
 
 
-WAIT_INTERVAL = 1.0
-PROBE_TIMEOUT = 5.0
-MAX_SERVER_WAIT = 60.0
-
-
-class ReadinessTimeout(RuntimeError):
-    """The shared deadline ran out before the local servers were ready."""
-
-
-class ReadinessBudget:
-    """One deadline shared by readiness probes, with an immediate check at zero."""
-
-    def __init__(self, seconds: float, check_cancelled: Callable[[], None] | None = None):
-        self.seconds = seconds
-        self.deadline = time.monotonic() + seconds
-        self.check_cancelled = check_cancelled
-
-    def timeout(self) -> float:
-        if self.seconds == 0:
-            return PROBE_TIMEOUT
-        remaining = self.deadline - time.monotonic()
-        if remaining <= 0:
-            raise ReadinessTimeout('LAWBOT_MODEL_SERVER_WAIT: 준비 확인 시간 초과')
-        return min(PROBE_TIMEOUT, remaining)
-
-    def poll[T](self, probe: Callable[[float], T | None], server: str) -> T:
-        last = '모델을 불러오는 중'
-        while self.seconds == 0 or time.monotonic() < self.deadline:
-            if self.check_cancelled is not None:
-                self.check_cancelled()
-            try:
-                result = probe(self.timeout())
-                if result is not None and (self.seconds == 0 or time.monotonic() <= self.deadline):
-                    return result
-            except (ConnectionError, ModelServerError, ModelServerTimeout) as exc:
-                if isinstance(exc, ModelServerError) and not _not_ready(exc):
-                    raise
-                last = str(exc)
-            remaining = self.deadline - time.monotonic()
-            if self.seconds == 0 or remaining <= 0:
-                break
-            time.sleep(min(WAIT_INTERVAL, remaining))
-        raise ReadinessTimeout(
-            f'{server}가 {self.seconds:g}초 안에 준비되지 않았습니다 ({last}). '
-            'LAWBOT_MODEL_SERVER_WAIT와 모델 서버 로그를 확인하세요.'
-        )
-
-
 def wait_ready(client, wait_s):
     """Wait for the embedding/rerank server before building an article index."""
-    ReadinessBudget(wait_s).poll(lambda timeout: client.ready(timeout=timeout) or None, '모델 서버')
+
+    async def probe():
+        async with httpx.AsyncClient(trust_env=False) as http:
+            await client.probe_ready(Readiness(http, wait_s))
+
+    mark_use()
+    asyncio.run(probe())
