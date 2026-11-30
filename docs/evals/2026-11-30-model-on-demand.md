@@ -57,3 +57,18 @@
 | `plutil -lint -- deploy/launchd/com.lawbot.model-hours.plist.example` · `sh -n deploy/model-hours/lawbot-model-hours` | 통과 |
 
 SPA 소스는 변경하지 않아 프런트엔드 전용 검사는 실행하지 않았다. 실제 모델 E2E·모델 스모크·품질 평가는 실행 안 함. 운영 트리·설정·LaunchAgents·실행 중인 서비스는 변경하지 않았다.
+
+## PR B 리뷰 보완: monitor 장시간 요약 하트비트
+
+- Red (`a01489b`): `test_local_summary_keeps_models_in_use_only_for_pending_model_work[on]` 실패. 준비 요청 시 마커 파일은 있었지만 하트비트가 시작되지 않았다.
+- Green: 가짜 시계로 준비 대기와 61분짜리 완료 요청에서 매분 마커가 갱신됨을 확인했다. 성공·준비 실패·HTTP 오류·예외 뒤 하트비트가 멈췄다. 요약이 꺼져 있거나 이벤트가 없으면 마커 생성, 준비 요청, 완료 요청이 모두 없었다.
+- 첫 검증 실패 1건: 준비 오류에만 적용하던 주소 비노출 단언을 새 HTTP 오류 케이스에도 적용했다. 단언 범위를 바로잡고 두 테스트 범위를 다시 실행했다. 운영 코드의 오류 처리는 변경하지 않았다.
+
+| 명령 | 결과 |
+| --- | --- |
+| `uv run --no-sync pytest -q services/monitor/tests --basetemp <임시 디렉터리> --show-capture=no --tb=short` | 176개 통과, 기본 마커에서 1개 제외, 44.17초 |
+| `uv run --no-sync pytest -q --basetemp <임시 디렉터리> --show-capture=no --tb=short` | 3,138개 통과, 기본 마커에서 10개 제외, 308.65초. 단위·계약·통합·대역 E2E 포함 |
+| `uv run --no-sync ruff check --output-format=github` · `uv run --no-sync ruff format --check` | 모두 통과, 포맷 655개 파일 확인 |
+| `PYRIGHT_PYTHON_IGNORE_WARNINGS=1 uv run --no-sync pyright` · `services/law-calendar/src`, `services/erp-updates/src`, `services/source-hub/src` 지정 검사 | 네 범위 모두 오류·경고·정보 0건 |
+
+기본 테스트 실행 중 달력 UI의 대역 HTTP 서버가 닫힌 로그 스트림에 쓰면서 `ValueError`를 출력했다. pytest는 실패 없이 종료했다. 실제 모델 E2E·모델 스모크·품질 평가는 실행 안 함. 운영 트리·환경 파일·launchd·실행 중인 서비스는 변경하지 않았다.

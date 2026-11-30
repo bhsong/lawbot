@@ -2,8 +2,11 @@
 
 import hashlib
 import json
+import os
 import sys
 from dataclasses import replace
+from queue import Queue
+from threading import Event
 
 import httpx
 import pytest
@@ -12,6 +15,7 @@ from law_monitor import checks, cli, secrets, summarize
 from law_monitor.app import MissingSecret, RunSummary
 from law_monitor.llm import ChatClient, LLMConfig
 from law_monitor.utils.http import HttpClient
+from lawbot_common import model_use
 from mon_helpers import FIXED_NOW, FakeLawGo, SourceRepo, fixture, law_md, make_config, make_monitor
 from mon_helpers import isolated_monitor_credentials as isolated_monitor_credentials
 
@@ -247,17 +251,54 @@ def test_summarize_reenabled_skips_processed_events(tmp_path, legalize, monkeypa
     assert (summaries / '2026-11-02.md').read_text(encoding='utf-8') == first
 
 
-@pytest.mark.parametrize('mode', ['on', 'off', 'empty', 'down'])
-def test_local_summary_only_wakes_for_pending_model_work(tmp_path, legalize, monkeypatch, capsys, mode):
-    fake = FakeLLM()
-    client = fake.client()
+@pytest.mark.parametrize('mode', ['on', 'off', 'empty', 'down', 'error', 'exception'])
+def test_local_summary_keeps_models_in_use_only_for_pending_model_work(tmp_path, legalize, monkeypatch, capsys, mode):
     marker = tmp_path / 'last-use'
+    clock = [0.0]
+    ticks = Queue()
+    waiting, stopped = Event(), Event()
+
+    class Heartbeat:
+        def wait(self, timeout):
+            waiting.set()
+            stop = ticks.get(timeout=5)
+            if stop:
+                stopped.set()
+            return stop
+
+        def set(self):
+            ticks.put(True)
+
+    def advance():
+        assert waiting.wait(2), 'no heartbeat while local model work is active'
+        waiting.clear()
+        os.utime(marker, (1, 1))
+        clock[0] += model_use.INTERVAL
+        ticks.put(False)
+        assert waiting.wait(2)
+        assert marker.stat().st_mtime > 1
+
+    monkeypatch.setattr(model_use, 'Event', Heartbeat)
+    monkeypatch.setattr(model_use, 'monotonic', lambda: clock[0])
+    fake = FakeLLM(fail=int(mode == 'error'), status=400)
+    handle = fake.handler
+
+    def complete(request):
+        for _ in range(3600 // model_use.INTERVAL + 1):
+            advance()
+        response = handle(request)
+        if mode == 'exception':
+            raise RuntimeError('unexpected completion failure')
+        return response
+
+    monkeypatch.setattr(fake, 'handler', complete)
+    client = fake.client()
     mon = (
         make_monitor(tmp_path, make_config(), collectors=[])
         if mode == 'empty'
         else monitor_with_events(tmp_path, legalize)
     )
-    monkeypatch.setenv('LAWBOT_MODEL_USE_FILE', str(marker))
+    monkeypatch.setenv(model_use.KEY, str(marker))
     monkeypatch.setenv('LAWBOT_MODEL_SERVER_WAIT', '0')
     monkeypatch.setenv('LAW_MONITOR_SUMMARY', 'off' if mode == 'off' else 'on')
     monkeypatch.setattr(cli, 'Monitor', lambda *args, **kwargs: mon)
@@ -268,18 +309,26 @@ def test_local_summary_only_wakes_for_pending_model_work(tmp_path, legalize, mon
     async def request(self, method, url, **kwargs):
         assert marker.is_file() and str(url) == f'{client.config.url}/models'
         probes.append(method)
+        advance()
         if mode == 'down':
             raise httpx.ConnectError(f'unreachable {client.config.url}')
         return httpx.Response(200, json={'data': [{'id': client.model}]})
 
     monkeypatch.setattr(httpx.AsyncClient, 'request', request)
-    result = cli.main(['--home', str(mon.paths.home), 'summarize'])
-    assert result == (1 if mode == 'down' else 0)
-    assert probes == (['GET'] if mode in ('on', 'down') else [])
-    assert marker.exists() is (mode in ('on', 'down'))
-    assert len(fake.bodies) == (1 if mode == 'on' else 0)
-    if mode == 'down':
+    command = ['--home', str(mon.paths.home), 'summarize']
+    if mode == 'exception':
+        with pytest.raises(RuntimeError, match='unexpected completion failure'):
+            cli.main(command)
+    else:
+        assert cli.main(command) == (1 if mode in ('down', 'error') else 0)
+    active = mode not in ('off', 'empty')
+    assert probes == (['GET'] if active else [])
+    assert marker.exists() is active
+    assert stopped.is_set() is active
+    assert len(fake.bodies) == (1 if mode in ('on', 'error', 'exception') else 0)
+    if mode in ('down', 'error'):
         assert mon.state.pending_count() == 3
+    if mode == 'down':
         output = capsys.readouterr()
         assert client.config.url not in output.out + output.err
 

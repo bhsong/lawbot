@@ -4,6 +4,8 @@ Credentials use the same validation as the web app and are sent only in headers.
 """
 
 import asyncio
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
@@ -11,7 +13,7 @@ from law_monitor import secrets
 from law_monitor.utils.http import HttpClient, HttpError
 from lawbot_common.llm_endpoint import endpoint
 from lawbot_common.model_use import KEY as MODEL_USE_KEY
-from lawbot_common.model_use import mark_use
+from lawbot_common.model_use import keep_models_in_use
 from lawbot_common.readiness import ReadinessError, require_generation, server_wait
 
 DEFAULT_MODEL = 'qwen3.8-27b-4bit'
@@ -57,16 +59,19 @@ class ChatClient:
     def model(self) -> str:
         return self.config.model
 
-    def prepare(self):
-        """Wake and wait once before summarizing local generation work."""
+    @contextmanager
+    def summary_session(self) -> Iterator[None]:
+        """Wake local generation and keep it in use until the summary batch ends."""
         if urlsplit(self.config.url).hostname != '127.0.0.1':
+            yield
             return
-        wait = server_wait({'LAWBOT_MODEL_SERVER_WAIT': secrets.get('LAWBOT_MODEL_SERVER_WAIT', root=True)})
-        mark_use(secrets.get(MODEL_USE_KEY, root=True, keep_empty=True))
-        try:
-            asyncio.run(require_generation(self.config.url, self.config.token, self.model, wait))
-        except ReadinessError as exc:
-            raise LLMError(str(exc)) from None
+        with keep_models_in_use(secrets.get(MODEL_USE_KEY, root=True, keep_empty=True)):
+            wait = server_wait({'LAWBOT_MODEL_SERVER_WAIT': secrets.get('LAWBOT_MODEL_SERVER_WAIT', root=True)})
+            try:
+                asyncio.run(require_generation(self.config.url, self.config.token, self.model, wait))
+            except ReadinessError as exc:
+                raise LLMError(str(exc)) from None
+            yield
 
     def complete(self, system: str, user: str, *, max_tokens: int = 800) -> Completion:
         body = {
