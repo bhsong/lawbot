@@ -9,7 +9,7 @@
 
 1. 챗봇을 쓰면 두 모델 서버가 올라온다. 사용은 로그인 성공, 로그인 상태로 화면 열기·다시 보기, 질문을 뜻한다.
 2. 마지막 사용 뒤 1시간이 지나면 내려간다. 새 사용이 있으면 1시간을 다시 잰다. 정지 시각은 정확히 1시간이 아니어도 된다(정지 검사 간격만큼 늦을 수 있다).
-3. 06:30 daily는 답변 생성 서버(qwen27b)를 쓰지 않는다. monitor 요약(LLM)은 설정으로 끄고 코드는 남긴다. 나중에 텔레그램·메일 연결에 쓸 수 있게 하기 위해서다.
+3. 06:30 daily에서 monitor 요약 단계만 생성 서버를 쓰지 않도록 설정할 수 있다. 나중에 텔레그램·메일 연결에 쓸 수 있게 요약 코드는 남긴다.
 4. 운영 시간(`LAWBOT_MODEL_HOURS`) 방식은 새 방식이 운영에서 확인된 뒤 별도 PR로 지운다.
 
 ## 하지 않는 것·영향 금지
@@ -24,7 +24,7 @@
 - 웹앱(`web.main` → `service.load_app`)은 시작할 때 모델 서버가 준비될 때까지 기다린다(`wait_ready`, `LAWBOT_MODEL_SERVER_WAIT`). 서버가 없으면 로그인 화면도 뜨지 않는다.
 - 운영 시간 밖 질문에는 `off_hours` 안내를 보낸다(`web.py`, `view.error_message`).
 - 06:30 daily(`source-hub daily` → `law-monitor daily`)는 수집, 점검(조문 갱신), 요약 순서로 돈다.
-  - 조문이 바뀐 날에만 조문 갱신(`lawbot-articles-update`)이 임베딩 서버를 쓴다(`make_retriever` → `wait_ready`). 같은 날은 모델을 쓰지 않는다.
+  - 조문이 바뀐 날 기본 점검(`lawbot-articles-update --restart`)은 임베딩 서버를 쓰고 생성 URL·키를 검증한 뒤 웹앱을 재시작한다. 웹앱은 시작할 때 생성 서버 준비를 기다린다.
   - 요약(`law-monitor` `_summarize` → `ChatClient`)은 생성 서버를 쓴다. 대기 이벤트가 없으면 호출하지 않는다.
   - ERP 메일(`source-hub email-digest`)은 예약 작업이 없다.
 
@@ -72,24 +72,28 @@
 
 ### monitor 요약 끄기
 
-- `law-monitor`에 설정 키 `LAW_MONITOR_SUMMARY=off`(운영 기본, `.env.example`에 문서화)를 둔다. 켜면(`on`) 지금처럼 동작한다.
-- 끄면 생성 서버를 호출하지 않는다.
-  - 날짜별 요약 파일(`data/summaries/YYYY-MM-DD.md`)은 실행 줄, 점검 절, 이벤트 목록·원문 링크만 담아 쓴다.
-  - 대기 이벤트는 "요약 없이 처리됨"으로 표시한다. 다시 켰을 때 쌓인 이벤트를 한꺼번에 요약하지 않게 하기 위해서다.
+- `law-monitor`의 `LAW_MONITOR_SUMMARY`는 환경변수, `services/monitor/.env` 순으로 읽는다. 미설정은 `on`(현재 동작), 운영에서 끄려면 `off`를 명시한다. 다른 값은 설정 오류로 종료한다.
+- `off`는 `daily`·`summarize`의 monitor 요약 단계에서만 생성 설정과 서버를 쓰지 않는다. 조문이 바뀐 날 기본 점검(`lawbot-articles-update --restart`)은 생성 URL·키를 검증하고 웹앱을 재시작한다. 웹앱은 시작할 때 생성 서버 준비를 기다린다.
+  - 날짜별 Markdown에 요약 끄기 안내, 실행 줄, 점검 절, 개정 목록과 원문을 쓴다. 개정에 묶인 모든 하위 서식은 생략 없이 이름과 원문 경로·링크를 남긴다. 직접 `summarize`만 실행하면 점검은 미실행으로 표시한다.
+  - 보고서 저장에 성공하면 대기 이벤트를 요약 없이 처리하고 실행 상태는 `ok`, 호출 수는 0으로 기록한다. 다시 켜도 처리한 이벤트는 다시 요약하지 않는다.
+  - `--source-plan`은 관리형 아침 요약 JSON의 모델 항목을 비운다. 교체 실패 시 요약을 실패로 기록하고 이벤트는 대기로 남긴다. 메일의 digest 동작은 바꾸지 않는다.
 - 수집 결과(collector 로그), 조문 갱신 보고(`data/articles/<날짜>.md`), monitor 요약 JSON(`monitor.log`의 `status`·`calendarPublish`)은 그대로 남는다. 아침 확인과 Hermes 야간 점검이 이 셋을 본다.
 - 요약 코드(`summarize.py`, `llm.py`)와 ERP 메일 보강 코드는 지우지 않는다.
 
+PR A 개발 검증: [monitor 모델 요약 끄기](../evals/2026-11-30-monitor-summary-off.md)
+
 ## PR 나누기
 
-1. **PR A — monitor 요약 끄기 설정**: 작고 독립적이다. 먼저 반영하면 06:30 daily가 생성 서버 없이 도는지 운영에서 하루 확인할 수 있다.
+1. **PR A — monitor 요약 끄기 설정**: 06:30 daily의 요약 단계에서 생성 서버를 호출하지 않는지 확인한다. 조문 갱신·웹앱 재시작은 바꾸지 않는다.
 2. **PR B — 사용 기반 기동·1시간 미사용 정지**: 사용 표시, `apply` 판단, plist(`WatchPaths`·`StartInterval`), 웹앱의 준비 대기 화면, 문서를 포함한다. 운영 시간 설정은 함께 쓸 수 있게 남긴다.
+   - 조문 갱신 및 웹앱 재시작 경로에서도 두 모델 서버를 깨운다. 갱신은 임베딩 전에, 웹앱은 시작 시 준비 대기 전에 사용을 표시한다.
 3. **PR C — 운영 시간 제거**: PR B가 운영에서 며칠 문제없이 돈 뒤에 한다. `LAWBOT_MODEL_HOURS`, `off_hours` 안내, 관련 테스트·문서를 남김없이 지운다(호환 코드 없음).
 
 ## 테스트 (TDD, 기본 테스트·CI)
 
 - PR A
   - 단위: 요약을 끄면 `ChatClient`를 만들거나 부르지 않는다. 요약 파일에 점검 절과 이벤트 목록이 있다. 대기 이벤트가 처리됨으로 바뀐다. 켜면 지금 동작이 그대로다.
-  - 통합: `law-monitor daily`를 가짜 수집기로 돌리면 생성 서버 주소 없이 종료 코드 0이다.
+  - 통합: `law-monitor daily`는 가짜 수집·점검과 생성 주소 없이 종료 코드 0이다. 관리 JSON 교체에 실패하면 종료 코드 1을 반환하고 이벤트는 대기로 남긴다.
 - PR B
   - 셸(`test_model_hours_script.py` 방식, 가짜 `launchctl`·시계):
     - 사용 파일이 1시간 이내면 기동하고, 지났거나 없으면 정지한다.
@@ -102,6 +106,7 @@
   - 웹(`test_web.py`):
     - 로그인 성공·화면 열기 API·질문이 사용 표시를 남긴다. 비로그인 요청은 남기지 않는다.
     - 서버 준비 중이면 "모델 준비 중" 상태를 보내고, 준비되면 답한다. 60초를 넘기면 `model_server` 오류를 낸다.
+    - 모델 서버가 꺼진 상태에서 조문 갱신과 웹앱 재시작을 거치면, 사용 표시로 두 서버가 기동되고 웹앱 시작이 완료되는지 대역으로 확인한다.
   - 대역 E2E(`test_e2e_stub.py`): 가짜 서버를 "준비 중 → 준비"로 바꿔, 브라우저에 준비 중 안내가 뜬 뒤 답변이 표시되는지 본다.
   - plist 예시: `plutil -lint`, `WatchPaths`·`StartInterval` 키 확인.
 - 실제 모델 E2E·모델 스모크·품질 평가는 이번 작업에 필수가 아니다. 실행하지 않으면 "실행 안 함"으로 기록한다.
@@ -109,8 +114,8 @@
 ## 운영 반영과 확인 (사용자 승인 후)
 
 - PR A 반영:
-  - 운영 `.env`에 `LAW_MONITOR_SUMMARY=off`를 넣는다(값만, 백업 후).
-  - 다음 날 06:30 daily에서 collectors, 조문, 캘린더 게시가 지금과 같은지 본다. 생성 서버 호출 줄이 없어야 한다.
+  - 운영 `services/monitor/.env`에 `LAW_MONITOR_SUMMARY=off`를 넣는다(값만, 백업 후).
+  - 다음 날 06:30 daily에서 collectors, 조문, 캘린더 게시가 지금과 같은지 보고, monitor 요약은 `calls=0`인지 확인한다.
 - PR B 반영:
   - 사용 표시 파일 경로를 `.env`에 넣는다.
   - `com.lawbot.model-hours` plist를 다시 만들어 `bootout`, `bootstrap` 한다.

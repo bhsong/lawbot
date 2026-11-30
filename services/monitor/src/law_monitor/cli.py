@@ -82,7 +82,11 @@ def _summarize(
     checks: list | None = None,
     managed_run: str | None = None,
 ) -> int:
-    if monitor.llm is None:
+    mode = secrets.get('LAW_MONITOR_SUMMARY', keep_empty=True)
+    if mode not in (None, 'on', 'off'):
+        raise ConfigError('LAW_MONITOR_SUMMARY는 on 또는 off여야 합니다')
+    use_model = mode != 'off'
+    if use_model and monitor.llm is None:
         try:
             config = load_config()
         except ValueError as exc:
@@ -93,13 +97,17 @@ def _summarize(
         events_dir=events_dir,
         run_line=run_line,
         checks=checks,
+        use_model=use_model,
         **(
             {'managed_summary': (monitor.paths.data / 'summaries' / 'managed' / f'{managed_run}.json', managed_run)}
             if managed_run
             else {}
         ),
     )
-    print(f'summarize events={result.events} calls={result.calls} pending={result.pending} → {result.path}')
+    mode_marker = '' if use_model else ' off'
+    print(
+        f'summarize events={result.events} calls={result.calls} pending={result.pending}{mode_marker} → {result.path}'
+    )
     if result.failed:
         print(f'law-monitor: 요약 실패: {result.failed}', file=sys.stderr)
         return 1

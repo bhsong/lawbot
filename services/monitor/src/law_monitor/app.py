@@ -152,19 +152,21 @@ class Monitor:
         run_line: str | None = None,
         checks: list | None = None,
         managed_summary: tuple[Path, str] | None = None,
+        use_model: bool = True,
     ) -> SummaryResult:
-        """대기 이벤트(processed_at 없음)를 요약해 data/summaries/YYYY-MM-DD.md를 쓴다 (2단계).
+        """Write a report and process pending events, optionally without model text.
 
-        events_dir를 주면 그 폴더의 이벤트 JSON(replay 결과)을 요약해 그 폴더의 summary.md에 쓰고 상태는 바꾸지 않는다.
+        With events_dir, write summary.md there and leave the state unchanged.
         """
-        if self.llm is None:
+        client = self.llm if use_model else None
+        if use_model and client is None:
             raise MissingSecret(
                 '요약 모델 설정이 없습니다: LAWBOT_LLM_BASE_URL·LAWBOT_LLM_API_KEY '
                 '(환경변수, services/monitor/.env 또는 레포 최상위 .env)'
             )
         now = self.now()
         run_id = None
-        capture = SummaryCapture({}) if managed_summary else None
+        capture = SummaryCapture({}) if managed_summary and use_model else None
         with _file_log(self.paths, now):
             if events_dir is not None:
                 folder = self.paths.home / events_dir if not events_dir.is_absolute() else events_dir
@@ -195,7 +197,7 @@ class Monitor:
                 events,
                 paths,
                 home=self.paths.home,
-                client=self.llm,
+                client=client,
                 out_path=out,
                 title_date=now.strftime('%Y-%m-%d'),
                 run_line=run_line,
@@ -206,15 +208,22 @@ class Monitor:
                 overwrite=run_id is None,
                 capture=capture,
             )
-            if capture is not None and managed_summary is not None:
+            if managed_summary is not None:
                 target, managed_run = managed_summary
+                payload = {'runId': managed_run, 'entries': capture.entries if capture else []}
                 try:
-                    replace_file(target, {'runId': managed_run, 'entries': capture.entries})
+                    replace_file(target, payload)
                 except OSError, ValueError:
                     log.warning('Unable to export the managed morning summary')
+                    if not use_model:
+                        failure = '관리형 아침 요약 JSON을 교체하지 못했습니다'
+                        result.failed = f'{result.failed} · {failure}' if result.failed else failure
+                        result.pending = result.events
+                        done.clear()
             if run_id is not None:
                 finished = self.now().isoformat(timespec='seconds')
-                self.state.mark_processed(done, finished)
+                if done:
+                    self.state.mark_processed(done, finished)
                 info = {
                     'summarize': {
                         'events': result.events,
@@ -227,6 +236,13 @@ class Monitor:
                 self.state.finish_run(
                     run_id, finished, 'failed' if result.failed else 'ok', json.dumps(info, ensure_ascii=False)
                 )
+            log.info(
+                'summarize events=%d calls=%d pending=%d → %s',
+                result.events,
+                result.calls,
+                result.pending,
+                result.path.name,
+            )
         return result
 
     def refresh_article_repo(self) -> None:

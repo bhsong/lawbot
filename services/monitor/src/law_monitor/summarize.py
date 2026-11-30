@@ -133,10 +133,10 @@ def max_tokens_for(g: Group) -> int:
     return MAX_TOKENS_WITH_FORMS if g.children else MAX_TOKENS
 
 
-def _title(event: dict) -> str:
+def _title(event: dict, *, full: bool = False) -> str:
     t = event.get('target') or {}
     name = html.unescape(str(t.get('item_name') or ''))  # 법제처 제목에 &lt; 같은 문자가 남아 있음
-    return name if len(name) <= 60 else name[:60] + '…'
+    return name if full or len(name) <= 60 else name[:60] + '…'
 
 
 def build_prompt(g: Group, home: Path) -> str:
@@ -194,7 +194,14 @@ def _section(g: Group) -> int:
     return int(g.head.get('category') or 99)
 
 
-def _render(g: Group, text: str | None, paths: dict[str, str], truncated: bool = False) -> str:
+def _event_source(event: dict, paths: dict[str, str]) -> str:
+    source = (event.get('context') or {}).get('source_url')
+    return f'`{paths.get(event["event_id"], "")}`' + (f' · [법제처]({source})' if source else '')
+
+
+def _render(
+    g: Group, text: str | None, paths: dict[str, str], truncated: bool = False, *, all_forms: bool = False
+) -> str:
     head = g.head
     t, d = head.get('target') or {}, head.get('dates') or {}
     kind = CHANGE_NAMES.get(str(head.get('change_type')), head.get('change_type'))
@@ -203,15 +210,19 @@ def _render(g: Group, text: str | None, paths: dict[str, str], truncated: bool =
     if truncated:
         out += '\n(요약이 길이 제한으로 잘림: 원문을 확인하세요)\n'
     kids = g.children if g.parent is not None else g.events
-    if kids:
+    if kids and all_forms:
+        out += f'\n- 바뀐 별표·서식 {len(kids)}개:\n' + ''.join(
+            f'  - `{label(k)}` {_title(k, full=True)} (시행 {(k.get("dates") or {}).get("effective")})'
+            f' · {_event_source(k, paths)}\n'
+            for k in kids
+        )
+    elif kids:
         shown = ', '.join(
             f'`{label(k)}` {_title(k)} (시행 {(k.get("dates") or {}).get("effective")})' for k in kids[:LIST_LIMIT]
         )
         more = f' 외 {len(kids) - LIST_LIMIT}개' if len(kids) > LIST_LIMIT else ''
         out += f'\n- 바뀐 별표·서식 {len(kids)}개: {shown}{more}\n'
-    source = (head.get('context') or {}).get('source_url')
-    out += f'- 원문: `{paths.get(head["event_id"], "")}`' + (f' · [법제처]({source})' if source else '') + '\n'
-    return out
+    return out + f'- 원문: {_event_source(head, paths)}\n'
 
 
 def write_summary(
@@ -219,7 +230,7 @@ def write_summary(
     paths: dict[str, str],
     *,
     home: Path,
-    client: ChatClient,
+    client: ChatClient | None,
     out_path: Path,
     title_date: str,
     run_line: str | None,
@@ -230,13 +241,17 @@ def write_summary(
     overwrite: bool = True,
     capture: SummaryCapture | None = None,
 ) -> tuple[SummaryResult, list[str]]:
-    """요약 md를 쓰고 (결과, 요약을 끝낸 event_id 목록)을 돌려준다."""
+    """Write the report and return the result and the IDs of processed events."""
     groups, warnings = group(events)
     groups.sort(key=lambda g: (_section(g), str((g.head.get('target') or {}).get('law_name'))))
     rendered: list[tuple[int, str]] = []
     done = [e['event_id'] for e in warnings]
     calls, failed = 0, None
     for g in groups:
+        if client is None:
+            rendered.append((_section(g), _render(g, None, paths, all_forms=True)))
+            done.extend(e['event_id'] for e in g.events)
+            continue
         try:
             started = time.monotonic()
             reply = client.complete(SYSTEM, build_prompt(g, home), max_tokens=max_tokens_for(g))
@@ -281,7 +296,9 @@ def write_summary(
     md = [
         f'# 법령 변경 요약 {title_date}',
         '',
-        f'> 자동 요약입니다 (모델 `{client.model}`). 시행일·금액·서식 내용은 반드시 아래 원문으로 확인하세요.',
+        f'> 자동 요약입니다 (모델 `{client.model}`). 시행일·금액·서식 내용은 반드시 아래 원문으로 확인하세요.'
+        if client is not None
+        else '> 모델 요약을 끔.',
         '',
         f'- 실행: {ran_at}',
         *([f'- 대상: {window}'] if window else []),
@@ -299,7 +316,10 @@ def write_summary(
         md += [text]
     if failed:
         md += ['## 요약 실패', '', f'- {failed}', f'- 대기 이벤트 {pending}건: 다음 실행에서 다시 요약합니다', '']
-    md += check_lines(checks or [])
+    if client is None and not checks:
+        md += ['## 점검', '', '- 이번 실행에서는 점검하지 않음', '']
+    else:
+        md += check_lines(checks or [])
     if warnings:
         md += ['## 경고', '']
         for w in warnings:
@@ -309,7 +329,6 @@ def write_summary(
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with out_path.open('w' if overwrite else 'x', encoding='utf-8') as output:
         output.write('\n'.join(md).rstrip('\n') + '\n')
-    log.info('summarize events=%d calls=%d pending=%d → %s', total, calls, pending, out_path.name)
     return SummaryResult(out_path, total, calls, failed, pending), done
 
 
