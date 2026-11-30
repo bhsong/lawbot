@@ -24,8 +24,14 @@
 
 가짜 수집·점검으로 검증했다. `off` 요약은 생성 URL 없이 `calls=0`으로 끝나고, Markdown에 점검 결과와 16번째 서식을 포함한 모든 하위 서식의 이름·원문 경로를 남긴다. `on`의 15개 표시 한도와 관리형 JSON·실행 행 형식은 그대로다. `off`에서 관리 JSON 교체 실패는 종료 코드 1을 반환하고 이벤트를 대기로 남긴다. Markdown 쓰기 실패도 대기 상태를 유지한다. `--events-dir`는 DB 행을 변경하지 않았고 생성 호출도 없었다. 잘못된 설정의 `daily`는 수집·점검 결과를 stdout에 남긴 뒤, 요약 실행을 만들지 않고 stderr에 설정 키를 출력하며 종료 코드 2를 반환했다.
 
-## 기본 테스트 실패
+## 기본 테스트 실패와 재검증
 
-JUnit 보고서에서 확인한 유일한 실패는 기존 월말 실패로 알려진 `services/law-calendar/tests/test_calendar_ui.py::test_desktop_date_click_keeps_inline_results_without_random_uuid`다. 이번 실행에서 기록된 오류는 Playwright의 `Locator.click: Timeout 30000ms exceeded`였다. 테스트를 수정하거나 별도로 재실행하지 않았다.
+리뷰 반영 시점의 유일한 실패는 월말에만 깨지는 기존 캘린더 테스트 `services/law-calendar/tests/test_calendar_ui.py::test_desktop_date_click_keeps_inline_results_without_random_uuid`였다(Playwright `Locator.click: Timeout 30000ms exceeded`). 이번 변경과 관계없으며 PR #216(`8254ac1`)에서 테스트 시계를 고정해 고쳤다.
 
-실제 모델 E2E·모델 스모크·품질 평가·운영 반영: 실행 안 함. 실제 모델 호출 0회.
+PR #216을 병합한 main을 이 브랜치에 합친 뒤(2026-11-30 KST) 다시 실행했다.
+
+| 명령 | 결과 |
+| --- | --- |
+| `uv run --locked --no-env-file pytest -q -p no:cacheprovider` | 3,082개 통과, 10개 선택 제외, 실패 없음 (428.84초) |
+| `uv run ruff check --output-format=github` / `uv run ruff format --check` | 통과 (650개 파일) |
+| `uv run pyright`, `uv run pyright services/{law-calendar,erp-updates,source-hub}/src` | 모두 종료 코드 0 |
