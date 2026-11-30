@@ -501,6 +501,7 @@ def test_date_sheet_delayed_detail_records_step_before_response(populated_sheet)
 def test_desktop_date_click_keeps_inline_results_without_random_uuid(development, calendar_pages):
     url, _ = development
     demo = calendar_pages(viewport={'width': 1280, 'height': 844})
+    demo.clock.install(time=datetime.datetime(2026, 11, 15, tzinfo=datetime.UTC))
     demo.add_init_script("Object.defineProperty(Crypto.prototype, 'randomUUID', {value: undefined})")
     demo.goto(url, timeout=5000)
     expect(demo.get_by_role('region', name='시행 조문 4건')).to_be_visible()
