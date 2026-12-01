@@ -174,7 +174,7 @@ v4·v5의 답변 모델은 Lawbot Pro 하나입니다. v4는 `data/v4/system_v4_
 
 웹앱은 이 맥에서만 쓰는 로컬 전용입니다. 주소는 `127.0.0.1` 고정이고, 포트는 `.env`의 `LAWBOT_PORT`(없으면 기존 기본값)입니다. 브라우저에서 `http://127.0.0.1:<포트>`로 접속해 로그인합니다. 같은 네트워크의 다른 기기에서는 접속할 수 없습니다. 주소는 바꿀 수 없습니다(`services/chatbot/src/lawbot/security.py`). 로그인 세션은 웹앱 메모리에만 있어 웹앱을 다시 띄우면 다시 로그인합니다. https(Tailscale)로 접속하면 로그인 쿠키에 `Secure`가 붙습니다. 상시 운영할 때는 `.env`에 `LAWBOT_PORT`를 따로 정하세요.
 
-웹앱(`lawbot-app`, `check_deploy`, `eval_v4`):
+웹앱(`lawbot-app`, `check_deploy --wake`, `eval_v4`):
 
 | 변수 | 필수 | 용도 |
 | --- | --- | --- |
@@ -436,6 +436,8 @@ Colab 실험(transformers fp16)과의 순위 일치는 리랭커 도입 때 val�
 
 예약은 로드 시, 파일 변경 시(`WatchPaths`), 5분마다(`StartInterval`) 실행합니다. `apply`는 시각대와 무관하게 마지막 기록이 3600초 이내이면 모델 서버를 올리고, 그보다 오래되었거나 파일이 없으면 웹앱은 둔 채 두 서버를 내립니다. 정지 직전에 다시 읽어 최근 사용이 있으면 정지하지 않습니다. 정상 동작 시 마지막 **기록** 후 약 60–65분에 정지합니다. 마커가 읽히지 않거나 미래 시각을 가리키거나, 심볼릭 링크·일반 파일이 아닌 경로·현재 사용자 소유가 아닌 파일이면 경고를 남기고 미사용으로 봅니다. `LAWBOT_MODEL_USE_FILE` 자체가 미설정·빈 값이면 상태를 바꾸지 않고 오류로 종료합니다. 자동 기동 시 준비 확인은 최대 60초입니다. 예약의 준비 확인은 사용으로 세지 않습니다.
 
+두 모델의 plist는 `~/Library/LaunchAgents/`에 유지합니다. 재부팅 후 로그인하면 두 plist가 로드되고 웹앱 시작도 사용으로 기록되므로 서버가 올라옵니다. 이후 추가 사용이 없으면 마지막 기록 뒤 60–65분에 내려가는 것이 정상입니다.
+
 **질문 중 서버 준비.** 연결이 거부되거나 `503 server_not_ready`이면 화면에 **모델 준비 중**을 표시합니다. 절대 기한 안에 준비되면 실패한 요청만 한 번 다시 보냅니다. 연결을 끊으면 준비 대기를 취소하고 해당 요청을 다시 보내지 않습니다. 준비 대기 뒤와 마지막 모델 확인에서 60초가 지난 다음 질문 전에 모델 id·revision을 확인합니다. 시작 때와 다르면 이전 인덱스를 쓰지 않고 웹앱을 재시작할 때까지 기존 모델 서버 오류로 거절합니다.
 
 06:30 `source-hub daily` → `law-monitor daily`에서 `LAW_MONITOR_SUMMARY=off`는 monitor 요약 단계의 생성 서버 사용만 끕니다(환경변수 또는 `services/monitor/.env`, 미설정은 `on`). 조문이 바뀐 날 기본 점검인 `lawbot-articles-update --restart`는 사용을 기록한 뒤 임베딩 서버를 기다리고, 생성 URL·키를 검증한 뒤 웹앱을 재시작합니다. 재시작한 웹앱도 준비 대기 전에 사용을 기록합니다. 조문이 바뀌지 않으면 갱신 과정에서 모델을 켜지 않습니다.
@@ -444,25 +446,137 @@ Colab 실험(transformers fp16)과의 순위 일치는 리랭커 도입 때 val�
 
 수집 결과는 collector 로그, 조문 갱신은 `services/monitor/data/articles/<날짜>.md`, 일일 상태(`status`)와 캘린더 게시(`calendarPublish`)는 `monitor.log`의 JSON에서 확인합니다.
 
-기존 두 모델 서비스의 plist를 `~/Library/LaunchAgents/`에 유지합니다. 운영 worktree에서 아래 순서로 설치합니다. `USE_FILE`은 운영 `.env`의 `LAWBOT_MODEL_USE_FILE`을 절대 경로로 풀어 쓴 값과 일치해야 합니다. 파일을 준비한 직후 첫 `apply`는 그 기록을 사용으로 셉니다. 첫 설치라면 `bootout` 줄은 생략합니다.
-
-**운영 시간 제거 버전으로 전환:** 운영 `.env`를 접근이 제한된 위치에 백업한 뒤 `LAWBOT_MODEL_HOURS` 줄을 삭제합니다. 아래 절차로 기존 예약을 해제하고 새 템플릿에서 생성한 plist를 등록합니다. 이어서 운영 웹앱(`com.lawbot.web`)을 재시작하고 로그인 화면이 뜨는지 확인합니다.
+**설치·교체.** 승인된 커밋을 운영 worktree에 반영하고 의존성을 준비한 뒤 운영 서비스 계정의 zsh에서 실행합니다. 운영 시간 제거 버전으로 전환할 때는 운영 `.env`를 접근이 제한된 위치에 백업한 뒤 `LAWBOT_MODEL_HOURS` 줄만 삭제합니다. `WATCH_FILE`에는 plist가 감시할 절대 경로를 지정합니다. 교체가 끝날 때까지 웹앱 재시작·수동 점검을 하지 않고 새 사용도 피합니다.
 
 ```zsh
-P="$HOME/Library/LaunchAgents/com.lawbot.model-hours.plist"
-model_hours="$PWD/deploy/model-hours/lawbot-model-hours"
-USE_FILE="$HOME/Library/Application Support/lawbot/model-last-use"
-mkdir -p -m 700 "$(dirname "$USE_FILE")"
-LAWBOT_MODEL_USE_FILE="$USE_FILE" uv run python -c 'from lawbot_common.model_use import mark_use; mark_use()'
-launchctl bootout "gui/$(id -u)/com.lawbot.model-hours"     # 기존 예약 교체 시에만 실행
-sed -e "s|__UV_DIR__|$(dirname "$(command -v uv)")|g" -e "s|__PROD_DIR__|$PWD|g" \
-  -e "s|__LOG_DIR__|$HOME/Library/Logs/lawbot|g" -e "s|__USE_FILE__|$USE_FILE|g" \
-  deploy/launchd/com.lawbot.model-hours.plist.example > "$P"
-plutil -lint "$P"
-launchctl bootstrap "gui/$(id -u)" "$P"                    # 예약 등록 및 현재 사용 상태 적용
-launchctl print "gui/$(id -u)/com.lawbot.model-hours"       # 예약 등록 확인
-"$model_hours" status                                     # 두 모델의 등록·실행 상태
-tail -n 20 ~/Library/Logs/lawbot/model-hours.log            # 상태 변경과 오류만 확인
+(
+  set -eu
+  cd "$HOME/Work/lawbot-prod"
+  domain="gui/$(id -u)"
+  job="$domain/com.lawbot.model-hours"
+  agents="$HOME/Library/LaunchAgents"
+  installed="$agents/com.lawbot.model-hours.plist"
+  log_dir="$HOME/Library/Logs/lawbot"
+  WATCH_FILE="$HOME/Library/Application Support/lawbot/model-last-use"
+  uv_dir="$(dirname "$(command -v uv)")"
+  [[ "$uv_dir" = /* ]]
+  mkdir -p -m 700 "$log_dir"
+  candidate="$(mktemp "$agents/.model-hours.XXXXXXXX")"
+  trap '[[ ! -e "$candidate" ]] || rm -- "$candidate"' EXIT
+
+  from_prod_env() {
+    env -u LAWBOT_MODEL_USE_FILE -u LAWBOT_ENV_FILE \
+      uv run --frozen --no-sync --no-env-file "$@"
+  }
+
+  from_prod_env python - "$candidate" "$PWD" "$uv_dir" "$log_dir" "$WATCH_FILE" <<'PY'
+import os
+import plistlib
+import sys
+from pathlib import Path
+
+from lawbot import envfile
+from lawbot_common.model_use import KEY, mark_use
+
+candidate, prod, uv_dir, log_dir, watch = sys.argv[1:]
+with Path('deploy/launchd/com.lawbot.model-hours.plist.example').open('rb') as file:
+    job = plistlib.load(file)
+job['ProgramArguments'][0] = f'{prod}/deploy/model-hours/lawbot-model-hours'
+job['EnvironmentVariables']['PATH'] = f'{uv_dir}:/usr/bin:/bin'
+job['StandardOutPath'] = job['StandardErrorPath'] = f'{log_dir}/model-hours.log'
+job['WatchPaths'] = [watch]
+with Path(candidate).open('wb') as file:
+    plistlib.dump(job, file)
+
+if envfile.load() != Path(prod) / '.env':
+    raise SystemExit('Could not load the production .env.')
+configured = Path(os.environ.get(KEY, '')).expanduser()
+with Path(candidate).open('rb') as file:
+    paths = plistlib.load(file)['WatchPaths']
+if not configured.is_absolute() or paths != [str(configured)]:
+    raise SystemExit('LAWBOT_MODEL_USE_FILE does not match WatchPaths.')
+if not configured.exists() and not configured.is_symlink():
+    mark_use()
+    if not configured.is_file():
+        raise SystemExit('Could not create the model use marker.')
+PY
+
+  plutil -lint -- "$candidate"
+  decision="$(from_prod_env python -m lawbot.model_hours)"
+  case "$decision" in
+    'start -'|'stop -') printf 'Resolver: %s\n' "$decision" ;;
+    *) print -u2 'Resolver returned no decision with a usable marker.'; exit 1 ;;
+  esac
+
+  backup_dir="$(mktemp -d "$log_dir/model-hours-backup.XXXXXXXX")"
+  backup="$backup_dir/original.plist"
+  if [[ -f "$installed" ]]; then
+    cp -- "$installed" "$backup"
+    plutil -lint -- "$backup"
+    printf 'Backup: %s\n' "$backup"
+  fi
+  launchctl print "$domain" >/dev/null
+  if launchctl print "$job" >/dev/null 2>&1; then
+    [[ -f "$backup" ]] || { print -u2 'No installed plist to restore.'; exit 1; }
+    launchctl bootout "$job"
+  fi
+
+  first_apply_ok() {
+    local deadline=$(( SECONDS + 90 )) info outcome
+    while (( SECONDS < deadline )); do
+      info="$(launchctl print "$job" 2>/dev/null)" || return 1
+      outcome="$(printf '%s\n' "$info" | awk '
+        $1 == "runs" && $2 == "=" { runs = $3 }
+        $1 == "pid" && $2 == "=" { pid = $3 }
+        $1 == "last" && $2 == "exit" && $3 == "code" { code = $5 }
+        $1 == "last" && $2 == "terminating" && $3 == "signal" { signal = 1 }
+        END {
+          if (runs > 1) print "rerun"
+          else if (runs == 1 && pid == "") {
+            if (code == "0" && !signal) print "ok"
+            else if (code ~ /^-?[0-9]+$/ || signal) print "failed"
+          }
+        }')"
+      case "$outcome" in
+        ok) print 'First apply: last exit code = 0'; return 0 ;;
+        failed|rerun) printf 'First apply: %s\n' "$outcome" >&2; return 1 ;;
+      esac
+      sleep 1
+    done
+    print -u2 'Timed out waiting for the first apply.'
+    return 1
+  }
+
+  if ! { mv -- "$candidate" "$installed" &&
+         launchctl bootstrap "$domain" "$installed" &&
+         first_apply_ok; }; then
+    if launchctl print "$job" >/dev/null 2>&1; then
+      launchctl bootout "$job"
+    fi
+    if [[ -f "$backup" ]]; then
+      cp -- "$backup" "$candidate"
+      mv -- "$candidate" "$installed"
+      launchctl bootstrap "$domain" "$installed"
+      printf 'Restored: %s\n' "$backup"
+    elif [[ -f "$installed" ]]; then
+      mv -- "$installed" "$backup_dir/failed.plist"
+    fi
+    exit 1
+  fi
+
+  launchctl kickstart -k "$domain/com.lawbot.web"
+  ./deploy/model-hours/lawbot-model-hours status
+)
+```
+
+사전 확인은 웹앱과 같은 `lawbot.envfile.load()`로 운영 `.env`를 읽어 `WatchPaths`와 비교하고, 마커가 없을 때만 만듭니다. 설정값은 출력하지 않습니다. 이어 `lawbot.model_hours`를 경로 환경변수 없이 실행합니다. 임시 plist와 백업을 검사하기 전에는 기존 작업을 해제하지 않습니다.
+
+첫 `apply`는 `launchctl print`에서 실행 횟수 1, 종료 코드 0으로 끝났을 때만 성공입니다. 재실행되거나 90초 안에 첫 종료를 확인하지 못하면 실패로 처리합니다. 등록 또는 첫 `apply`에 실패하면 새 작업을 해제하고 기존 plist를 복원해 다시 등록합니다. 첫 설치라 백업이 없으면 실패한 plist를 LaunchAgents 밖으로 옮깁니다. 어느 경우에도 웹앱을 재시작하지 않습니다. 복구 명령 자체가 실패하면 출력된 백업 경로를 유지하고 `~/Library/Logs/lawbot/model-hours.log`와 작업 상태를 확인합니다. 이 복구는 예약 plist만 되돌립니다. 운영 코드와 `.env`까지 되돌리는 작업은 별도입니다.
+
+성공하면 운영 웹앱의 로그인 화면이 뜨는지 확인합니다.
+
+```zsh
+tail -n 20 ~/Library/Logs/lawbot/model-hours.log
 ```
 
 예약만 해제할 때 실행합니다. 두 모델 서비스의 현재 상태는 그대로 유지합니다.
@@ -476,8 +590,8 @@ launchctl bootout "gui/$(id -u)/com.lawbot.model-hours"     # 예약만 해제, 
 두 모델을 수동으로 켜거나 내릴 때:
 
 ```zsh
-"$model_hours" start
-"$model_hours" stop
+./deploy/model-hours/lawbot-model-hours start
+./deploy/model-hours/lawbot-model-hours stop
 ```
 
 수동 시작은 최대 30초 동안 준비 상태를 한 번 확인하고 사용을 기록하지 않습니다. 다음 `apply`는 사용 기록에 따라 모델을 다시 켜거나 내릴 수 있습니다.
@@ -510,7 +624,7 @@ git push origin vX.Y.Z
 조문 CSV 옆의 `manifest.json`(`data/v4/manifest.json`)에 데이터 버전·기준일·수집일·출처·조문 수(법령별·종류별)·sha256과, 임베딩·4B LoRA가 학습한 데이터 버전을 적어 둡니다. 검색 인덱스는 파일이 아니라 웹앱이 시작할 때 만들므로, 대신 이 값으로 데이터와 모델이 맞는지 확인합니다. 조문 데이터는 웹앱에만 있습니다(모델 서버는 모름).
 
 - 웹앱은 시작할 때 CSV를 검사해, 조문 수나 sha256이 다르면 모델 서버에 접속하기 전에 실행을 거부합니다. 매니페스트가 없으면 v5는 시작을 거부하고 v4는 경고합니다.
-- `uv run python -m lawbot.check_deploy`가 같은 검사를 OK/FAIL로 보여 줍니다. 시행일이 수집일보다 늦은 조문은 WARN입니다.
+- `uv run python -m lawbot.check_deploy --wake`가 같은 검사를 OK/FAIL로 보여 줍니다. 시행일이 수집일보다 늦은 조문은 WARN입니다.
 - 조문 CSV는 `lawbot-build-articles`가 Legalize KR 원문과 기준일로 만듭니다. 같은 원문 커밋과 기준일이면 바이트 단위로 같은 파일이 나옵니다(규칙: [data-provenance.md](data-provenance.md) 5절).
 
   ```zsh
@@ -535,10 +649,10 @@ git push origin vX.Y.Z
   ```zsh
   uv run lawbot-reindex data/v4/articles_v4.csv --dataset-version v4.1 --reference-date 2026-12-08 --check   # 검사만
   uv run lawbot-reindex data/v4/articles_v4.csv --dataset-version v4.1 --reference-date 2026-12-08 --source-ref <legalize-kr HEAD>   # 매니페스트 + 캐시
-  uv run python -m lawbot.check_deploy && launchctl kickstart -k gui/$(id -u)/com.lawbot.web
+  uv run python -m lawbot.check_deploy --wake && launchctl kickstart -k gui/$(id -u)/com.lawbot.web
   ```
 
-  검사(열·중복·조문 번호 형식·빈 본문·종류)에 실패하면 아무것도 쓰지 않습니다. 이전 매니페스트는 `<이름>.json.prev`로 남깁니다. 조문 수는 바뀌어도 되고(`check_deploy`는 매니페스트의 법률 조문 수를 기준으로 봄), 임베딩·4B가 학습한 데이터 버전(`trained_on`)과 달라지면 경고합니다. 조문 CSV를 만드는 일은 위 `lawbot-build-articles`가 합니다.
+  검사(열·중복·조문 번호 형식·빈 본문·종류)에 실패하면 아무것도 쓰지 않습니다. 이전 매니페스트는 `<이름>.json.prev`로 남깁니다. 조문 수는 바뀌어도 되고(배포 점검은 매니페스트의 법률 조문 수를 기준으로 봄), 임베딩·4B가 학습한 데이터 버전(`trained_on`)과 달라지면 경고합니다. 조문 CSV를 만드는 일은 위 `lawbot-build-articles`가 합니다.
 - 한 폴더에 조문 CSV가 여럿이면 `manifest_<이름>.json`을 더 둡니다. `articles_file`이 그 CSV인 매니페스트를 고릅니다(812조문: `data/v4/manifest_decree.json`).
 
 ## v5 프로필 전환
@@ -551,7 +665,7 @@ git push origin vX.Y.Z
 LAWBOT_PROFILE=v5 uv run lawbot-articles-update --init
 ```
 
-운영 `.env`에는 `LAWBOT_PROFILE=v5`, `LAWBOT_V5_ARTICLES=data/live/v5/articles_v5.csv`, `LAWBOT_V5_DECREE_ARTICLES=data/live/v5/law_articles_v5_decree.csv`를 설정합니다. 웹앱은 Pro와 기존 리랭커를 선택하고, 간결형은 v5 기본 파일을 사용합니다. `uv run python -m lawbot.check_deploy`에서 매니페스트와 모델 설정을 확인한 뒤 운영 웹앱을 재시작합니다. 첫 시작에서 법률·하위법령 인덱스 캐시가 생성됩니다.
+운영 `.env`에는 `LAWBOT_PROFILE=v5`, `LAWBOT_V5_ARTICLES=data/live/v5/articles_v5.csv`, `LAWBOT_V5_DECREE_ARTICLES=data/live/v5/law_articles_v5_decree.csv`를 설정합니다. 웹앱은 Pro와 기존 리랭커를 선택하고, 간결형은 v5 기본 파일을 사용합니다. `uv run python -m lawbot.check_deploy --wake`에서 매니페스트와 모델 설정을 확인한 뒤 운영 웹앱을 재시작합니다. 첫 시작에서 법률·하위법령 인덱스 캐시가 생성됩니다.
 
 06:30 `law-monitor daily`는 같은 웹앱 프로필을 읽습니다. CSV 모드의 v5에서는 `data/v5/scope_tax.csv`와 기존 생성기로 `data/live/v5/`를 갱신합니다. 다음 실행 뒤 조문 보고서의 데이터 경로, 갱신 상태와 웹앱 응답을 확인합니다. v5 내에서 직전 조문 세트로 되돌리려면 `uv run lawbot-articles-update --rollback --restart`를 실행합니다. v4로 전환을 되돌리는 경우에는 보관한 운영 설정과 이전 운영 커밋을 복구하고 `data/live/`의 v4 조문을 사용합니다.
 
@@ -660,7 +774,7 @@ DB와 백업에는 질문 원문이 들어갈 수 있습니다. 레포 밖의 �
 
 ### DB 코퍼스와 CSV 내보내기
 
-`LAWBOT_DB`에 현재 스키마의 DB를 지정하고 `LAWBOT_CORPUS=db`를 설정합니다. 웹앱은 시작 때 `LAWBOT_PROFILE`의 활성 릴리스를 읽습니다. `LAWBOT_DECREE_ENABLED=1`이면 조합 CSV를, 그 외에는 법률 CSV를 사용합니다. `uv run python -m lawbot.check_deploy`로 릴리스 ID·데이터 버전·해시·조문 수를 확인합니다. 새 활성 릴리스는 웹앱을 다시 시작할 때 적용됩니다. [코퍼스 전환과 복구 순서](archives/sqlite-admin-pipeline.md#73-코퍼스-db-전환-pr-1012-병합-후)
+`LAWBOT_DB`에 현재 스키마의 DB를 지정하고 `LAWBOT_CORPUS=db`를 설정합니다. 웹앱은 시작 때 `LAWBOT_PROFILE`의 활성 릴리스를 읽습니다. `LAWBOT_DECREE_ENABLED=1`이면 조합 CSV를, 그 외에는 법률 CSV를 사용합니다. `uv run python -m lawbot.check_deploy --wake`로 릴리스 ID·데이터 버전·해시·조문 수를 확인합니다. 새 활성 릴리스는 웹앱을 다시 시작할 때 적용됩니다. [코퍼스 전환과 복구 순서](archives/sqlite-admin-pipeline.md#73-코퍼스-db-전환-pr-1012-병합-후)
 
 ```sh
 uv run lawbot-db export-release --db PATH --release ID --out DIR
@@ -678,7 +792,7 @@ uv run lawbot-db export-release --db PATH --release ID --out DIR
 
 DB 갱신 뒤에도 `data/live/v5`는 이전 CSV를 담고 있습니다. 평가 도구는 CSV를 읽으므로 평가 전에 `lawbot-db export-release`로 평가할 릴리스를 별도 폴더에 내보내고 그 CSV 경로를 지정합니다. 자동 생성 릴리스는 비교할 원본 CSV 폴더를 보관하지 않으므로 저장 바이트의 해시는 `export-release`로 검증합니다. [CSV 내보내기](#db-코퍼스와-csv-내보내기)
 
-`uv run python -m lawbot.check_deploy`와 `lawbot-articles-update` 갱신 보고서에서 계산기별 근거 조문 본문 일치 여부를 확인합니다. 적용 데이터와 본문 해시가 다르거나 조문이 누락된 계산기는 자동으로 꺼집니다.
+`uv run python -m lawbot.check_deploy --wake`와 `lawbot-articles-update` 갱신 보고서에서 계산기별 근거 조문 본문 일치 여부를 확인합니다. 적용 데이터와 본문 해시가 다르거나 조문이 누락된 계산기는 자동으로 꺼집니다.
 
 ### CSV·JSONL 이관과 대조
 

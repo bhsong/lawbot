@@ -6,6 +6,7 @@ import subprocess
 import sys
 from contextlib import contextmanager, suppress
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
@@ -910,14 +911,18 @@ def test_chat_error_event(authed, env, exc, kind, text):
     assert evs[-1][1]['kind'] == kind and evs[-1][1]['message'].startswith(text)
 
 
-def test_web_startup_marks_model_use_before_loading_app(lawbot, env, tmp_path):
+def test_web_startup_marks_use_and_answers_outside_legacy_model_hours(lawbot, env, tmp_path):
+    marker = tmp_path / 'last-use'
     path = tmp_path / '.env'
-    path.write_text('LAWBOT_FEEDBACK=0\n', encoding='utf-8')
+    path.write_text(
+        f'LAWBOT_MODEL_HOURS=06:00-21:00\nLAWBOT_MODEL_USE_FILE="{marker}"\n',
+        encoding='utf-8',
+    )
     set_auth(env, USER, PW)
     env.setenv('LAWBOT_ENV_FILE', str(path))
+    env.delenv('LAWBOT_MODEL_HOURS', raising=False)
+    env.setattr(web, 'datetime', SimpleNamespace(now=lambda: datetime(2026, 1, 2, 3)), raising=False)
     env.setattr(web, 'require_build', lambda _: None)
-    marker = tmp_path / 'last-use'
-    env.setenv('LAWBOT_MODEL_USE_FILE', str(marker))
 
     def load_app(cfg):
         assert marker.read_bytes() == b''
@@ -927,7 +932,10 @@ def test_web_startup_marks_model_use_before_loading_app(lawbot, env, tmp_path):
     def run(app, **_):
         with TestClient(app) as client:
             assert login(client).status_code == 200
-            assert events(chat(client))[-1][0] == 'done'
+            evs = events(chat(client))
+            assert 'error' not in names(evs)
+            event, data = evs[-1]
+            assert event == 'done' and data['text'].startswith('예고해야 합니다.')
 
     env.setattr(web, 'load_app', load_app)
     env.setattr(web.uvicorn, 'run', run)

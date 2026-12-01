@@ -95,6 +95,9 @@ case "$1" in
             epoch=$AFTER_PROBE
         fi
         printf '%s\\n' "$epoch" ;;
+    '+%s %H:%M:%S')
+        if [ -n "$CLOCK" ]; then exec /bin/date -r "$CLOCK" "$@"; fi
+        exec /bin/date "$@" ;;
     *) exec /bin/date "$@" ;;
 esac
 """,
@@ -227,6 +230,29 @@ def test_missing_marker_stops_the_only_registered_service(schedule, label):
     commands = calls.read_text().splitlines()
     assert [line.rsplit('/', 1)[-1] for line in commands if line.startswith('bootout ')] == [MODEL, GENERATION]
     assert PROBE not in commands
+
+
+@pytest.mark.parametrize('marker_configured', [True, False])
+def test_apply_ignores_legacy_model_hours(schedule, marker_configured):
+    spawn, state, calls = schedule
+    clock = int(datetime(2026, 1, 2, 3, 0, 17).timestamp())
+    marker = state.parent / 'last use'
+    marker.touch()
+    os.utime(marker, (clock - 60, clock - 60))
+    config = 'LAWBOT_MODEL_HOURS=06:00-21:00\n'
+    if marker_configured:
+        config += f'LAWBOT_MODEL_USE_FILE="{marker}"\n'
+    (state.parent / 'fake worktree' / '.env').write_text(config, encoding='utf-8')
+
+    result = run(spawn, 'apply', clock=clock)
+
+    if marker_configured:
+        assert_result(result, 'apply', 'Model servers ready.')
+        assert {path.name for path in state.iterdir()} == {MODEL, GENERATION}
+    else:
+        assert_result(result, 'apply', 'LAWBOT_MODEL_USE_FILE is not configured.', success=False)
+        assert not any(line.startswith(('bootstrap ', 'bootout ')) for line in calls.read_text().splitlines())
+        assert not list(state.iterdir())
 
 
 @pytest.mark.parametrize('key_present', [False, True])
