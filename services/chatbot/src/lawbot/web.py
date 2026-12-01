@@ -12,11 +12,9 @@ import threading
 import time
 import uuid
 from collections import OrderedDict
-from collections.abc import Callable
 from concurrent.futures import CancelledError
-from contextlib import nullcontext, suppress
+from contextlib import nullcontext
 from dataclasses import replace
-from datetime import datetime
 from functools import partial
 from pathlib import Path
 from typing import Annotated
@@ -195,7 +193,7 @@ def answer_display(raw, hits, st: Timing, *, calculated, review=None):
     return verdict, notice, text, used, review.refused
 
 
-def chat_events(app, question, remember=None, *, closed_hours: settings.ModelHours | None = None, precheck=None):
+def chat_events(app, question, remember=None, *, precheck=None):
     """질문 하나 → (이벤트, 데이터)를 차례로. remember(턴 기록) → turn_id (피드백이 꺼져 있으면 None)
     이벤트: status → sources(모두 펼침) → answer·stats… → sources(인용/검색만 구분) → stats → done, 실패하면 error
     생성 단계에서 화면 글이 그대로면(간결형의 근거·설명 토큰) TICK을 낸다: 받는 쪽이 토큰마다 연결 끊김을 확인하게"""
@@ -218,13 +216,6 @@ def chat_events(app, question, remember=None, *, closed_hours: settings.ModelHou
 
     pipeline = None
     try:
-        if closed_hours is not None:
-            started = time.perf_counter()
-            request_id = trace.request_id if trace is not None else uuid.uuid4().hex[:12]
-            st = request_timing(app, request_id)
-            st['total'] = time.perf_counter() - started
-            report(st, 'error', 'off_hours')
-            raise AskError('off_hours', 'off_hours', None)
         yield 'status', {'text': view.searching_stats(app)}
         if precheck is not None:
             started = time.perf_counter()
@@ -292,12 +283,11 @@ def chat_events(app, question, remember=None, *, closed_hours: settings.ModelHou
             yield 'done', final
             sent_done = True
     except AskError as err:  # 유형(kind)은 요청 로그의 error_type과 같음. 원래 예외는 __cause__
-        msg = view.error_message(err.kind, err.__cause__, spec, model_hours=closed_hours)
-        if err.kind != 'off_hours':
-            if outcomes:
-                log.error('질문 처리 실패 %s', outcomes[-1][0].get('failure'))
-            else:
-                log.error('질문 처리 실패: %s', err.stage)
+        msg = view.error_message(err.kind, err.__cause__, spec)
+        if outcomes:
+            log.error('질문 처리 실패 %s', outcomes[-1][0].get('failure'))
+        else:
+            log.error('질문 처리 실패: %s', err.stage)
         message = CONFIG_ERROR if msg is None else msg
         if trace is not None:
             trace.answer_shown = message
@@ -448,42 +438,6 @@ class ApiCacheControl:
         return await self.app(scope, receive, send_no_store)
 
 
-type _EnvStamp = tuple[int, int, int, int] | None
-
-
-def _env_stamp(path: Path) -> _EnvStamp:
-    try:
-        stat = path.stat()
-    except FileNotFoundError:
-        return None
-    return stat.st_mtime_ns, stat.st_ctime_ns, stat.st_ino, stat.st_size
-
-
-def _model_hours_reader(path: Path, stamp: _EnvStamp, hours: settings.ModelHours | None):
-    last_io_error = None
-
-    def current():
-        nonlocal stamp, hours, last_io_error
-        try:
-            updated = _env_stamp(path)
-            if updated != stamp:
-                try:
-                    hours = settings.parse_model_hours(envfile.read_model_hours(path)) if updated is not None else None
-                except ValueError:
-                    log.warning('LAWBOT_MODEL_HOURS: .env 값이 잘못되어 직전 운영 시간을 유지합니다.')
-                stamp = updated
-        except OSError as exc:
-            error = type(exc), exc.errno
-            if error != last_io_error:
-                log.warning('LAWBOT_MODEL_HOURS: .env 파일을 읽을 수 없어 직전 운영 시간을 유지합니다.')
-                last_io_error = error
-        else:
-            last_io_error = None
-        return hours
-
-    return current
-
-
 def create_app(
     app,
     auth: tuple[str, str],
@@ -496,7 +450,6 @@ def create_app(
     protected=None,
     calendar_url: str | None = None,
     calendar_token: str | None = None,
-    model_hours: Callable[[], settings.ModelHours | None] | None = None,
 ):
     """app: service.load_app() 결과, auth: (사용자, 비밀번호), fb: feedback.Feedback 또는 None, dist: SPA 빌드 폴더"""
     if admin is not None and db is None:
@@ -609,9 +562,6 @@ def create_app(
     async def chat(request: Request, who: Who):
         body = await read_json(request)
         question = valid_chat(body)
-        hours = model_hours() if model_hours is not None else getattr(cfg, 'model_hours', None)
-        closed_hours = hours if hours is not None and not hours.contains(datetime.now().time()) else None
-        needs_slot = closed_hours is None
         remember = partial(fb.remember_turn, who[1]) if fb is not None else None
         trace = None
         if trace_db is not None:
@@ -626,16 +576,15 @@ def create_app(
                 app.corpus_release_id,
             )
         cookie = request.cookies.get(COOKIE) if trace is not None else None
-        return ChatResponse(question, remember, closed_hours, trace, cookie, needs_slot)
+        return ChatResponse(question, remember, trace, cookie)
 
     class ChatResponse(StreamingResponse):
-        def __init__(self, question, remember, closed_hours, trace, cookie, needs_slot):
+        def __init__(self, question, remember, trace, cookie):
             self.send: Send
-            self.content = stream(question, remember, closed_hours, trace, needs_slot, self.send_preparing)
+            self.content = stream(question, remember, trace, self.send_preparing)
             super().__init__(self.content, media_type='text/event-stream')
             self.trace = trace
             self.cookie = cookie
-            self.needs_slot = needs_slot
 
         async def send_preparing(self):
             # The response awaits the worker's next event, so no other body send is in progress.
@@ -649,11 +598,10 @@ def create_app(
 
         async def __call__(self, scope, receive, send):
             nonlocal chat_requests
-            if self.needs_slot:
-                # Allow one waiting request per active slot.
-                if chat_requests >= 2 * concurrency:
-                    return await JSONResponse({'detail': CHAT_BUSY}, status_code=503)(scope, receive, send)
-                chat_requests += 1
+            # Allow one waiting request per active slot.
+            if chat_requests >= 2 * concurrency:
+                return await JSONResponse({'detail': CHAT_BUSY}, status_code=503)(scope, receive, send)
+            chat_requests += 1
 
             async def send_event(message):
                 await send(message)
@@ -683,8 +631,7 @@ def create_app(
                     with anyio.CancelScope(shield=True):
                         await self.content.aclose()
                 finally:
-                    if self.needs_slot:
-                        chat_requests -= 1
+                    chat_requests -= 1
                     if self.trace is not None:
                         self.trace.end = time.monotonic_ns()
                         with anyio.CancelScope(shield=True):
@@ -703,7 +650,7 @@ def create_app(
             trace.timing['trace_status'] = 'saved'
         log_request(app, trace.timing, trace.status, trace.error_type)
 
-    async def stream(question, remember, closed_hours, trace, needs_slot, send_preparing):
+    async def stream(question, remember, trace, send_preparing):
         check_models = getattr(app, 'check_models', None)
         waited = False
 
@@ -736,9 +683,7 @@ def create_app(
             ensure(force=True)
             return True
 
-        events = chat_events(
-            app, question, remember, closed_hours=closed_hours, precheck=ensure if check_models is not None else None
-        )
+        events = chat_events(app, question, remember, precheck=ensure if check_models is not None else None)
 
         def next_event():
             try:
@@ -751,11 +696,11 @@ def create_app(
             consult_trace.ACTIVE.set(trace),
             REQUEST_ID.set(trace.request_id if trace is not None else None),
             MODEL_RECOVERY.set(recover if check_models is not None else None),
-            keep_models_in_use() if needs_slot else nullcontext(),
+            keep_models_in_use(),
         ):
-            if needs_slot and slots.locked():
+            if slots.locked():
                 yield sse('status', {'text': WAITING})
-            async with slots if needs_slot else nullcontext():
+            async with slots:
                 try:
                     while (item := await anyio.to_thread.run_sync(next_event)) is not None:
                         if item[0] != TICK:
@@ -830,11 +775,6 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description='Lawbot 웹앱 (127.0.0.1, 로그인 필수)')
     parser.add_argument('--port', help='포트 (기본: .env의 LAWBOT_PORT). 테스트에서 빈 포트로 띄울 때')
     args = parser.parse_args(argv)
-    env_path = None if 'LAWBOT_MODEL_HOURS' in os.environ else envfile.source_path()
-    env_stamp = None
-    if env_path is not None:
-        with suppress(OSError):
-            env_stamp = _env_stamp(env_path)
     envfile.load()  # .env (셸에 있는 변수 우선). 설정을 읽기 전에
     cfg = settings.load(web=True)  # 인증·포트·모델·피드백 폴더를 모두 검사 (모델 서버에 접속하기 전에)
     require_build(DIST)  # 화면 파일이 없거나 소스와 다르면 모델 서버에 접속하기 전에 거부
@@ -857,7 +797,6 @@ def main(argv=None):
         protected=protected,
         calendar_url=cfg.calendar_api_url,
         calendar_token=cfg.calendar_admin_token,
-        model_hours=_model_hours_reader(env_path, env_stamp, cfg.model_hours) if env_path is not None else None,
     )
     log.info(f'웹앱: http://{security.SERVER_NAME}:{port}')
     uvicorn.run(api, host=security.SERVER_NAME, port=port, log_level='warning')

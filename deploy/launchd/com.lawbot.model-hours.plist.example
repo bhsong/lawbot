@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- Fill the absolute __PROD_DIR__, __UV_DIR__ (directory containing uv), __LOG_DIR__, and __USE_FILE__ paths. -->
+<!-- Apply model use at load, on marker changes, and every five minutes. Fill the absolute __PROD_DIR__, __UV_DIR__ (directory containing uv), __LOG_DIR__, and __USE_FILE__ paths. -->
 <plist version="1.0">
 <dict>
   <key>Label</key>
@@ -23,17 +23,6 @@
   </array>
   <key>StartInterval</key>
   <integer>300</integer>
-  <key>StartCalendarInterval</key>
-  <array>
-    <dict>
-      <key>Minute</key>
-      <integer>0</integer>
-    </dict>
-    <dict>
-      <key>Minute</key>
-      <integer>30</integer>
-    </dict>
-  </array>
   <key>StandardOutPath</key>
   <string>__LOG_DIR__/model-hours.log</string>
   <key>StandardErrorPath</key>

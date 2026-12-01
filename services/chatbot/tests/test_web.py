@@ -2,12 +2,10 @@
 # 실제 프로세스로 띄우는 검사(대기열·연결 끊김)는 test_web_integration.py
 import asyncio
 import json
-import os
 import subprocess
 import sys
 from contextlib import contextmanager, suppress
 from dataclasses import replace
-from datetime import datetime, time
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
@@ -21,7 +19,7 @@ import lawbot.service as service
 from admin_test_data import seed_qa
 from conftest import ADMIN_PW, ADMIN_USER, set_auth
 from fakes import HITS, FakeLLM, FakeRetriever, intercept_probes
-from lawbot import api_client, envfile, feedback, feedback_store, settings, view, web
+from lawbot import api_client, feedback, feedback_store, settings, view, web
 from lawbot.api_client import ModelServerTimeout
 from lawbot.db import connection, migrate
 from lawbot.llm import LLM
@@ -899,80 +897,6 @@ def test_chat_bounds_waiters_and_keeps_waiting_past_thirty_seconds(lawbot, env):
 
 
 @pytest.mark.parametrize(
-    ('closed_at', 'queue_full'),
-    [(datetime(2026, 1, 1, 21, 30), True), (datetime(2026, 1, 2, 5, 59), False)],
-)
-def test_chat_model_hours_bypass_busy_slots(lawbot, env, tmp_path, closed_at, queue_full):
-    started, release = Event(), Event()
-    clock = datetime(2026, 1, 1, 21, 29)
-    log = tmp_path / 'requests.jsonl'
-    lawbot.settings = replace(
-        lawbot.settings,
-        request_log=log,
-        model_hours=settings.ModelHours(time(6), time(21, 30)),
-    )
-    env.setattr(web, 'datetime', SimpleNamespace(now=lambda: clock))
-    retrieve = service.retrieve
-
-    def search(app, question, *args):
-        if question == 'first':
-            started.set()
-            assert release.wait(5)
-        return retrieve(app, question, *args)
-
-    env.setattr(service, 'retrieve', search)
-    app = web.create_app(lawbot, (USER, PW), dist=None)
-
-    async def exercise():
-        nonlocal clock
-        waiting = asyncio.Event()
-
-        async def observed_app(scope, receive, send):
-            async def observe(message):
-                if web.WAITING.encode() in message.get('body', b''):
-                    waiting.set()
-                await send(message)
-
-            await app(scope, receive, observe)
-
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=observed_app), base_url='http://testserver'
-        ) as c:
-            assert (await login(c)).status_code == 200
-            first = asyncio.create_task(chat(c, question='first'))
-            second = None
-            try:
-                assert await asyncio.to_thread(started.wait, 2)
-                if queue_full:
-                    second = asyncio.create_task(chat(c, question='second'))
-                    await asyncio.wait_for(waiting.wait(), 2)
-                clock = closed_at
-                evs = events(await asyncio.wait_for(chat(c, question='off hours'), 2))
-                assert not any(event == 'status' and data['text'] == web.WAITING for event, data in evs)
-                assert evs[-1] == (
-                    'error',
-                    {
-                        'kind': 'off_hours',
-                        'message': '답변 서비스 운영 시간은 06:00–21:30입니다. 운영 시간에 다시 질문해 주세요.',
-                    },
-                )
-                row = json.loads(log.read_text())
-                assert (row['status'], row['error_type']) == ('error', 'off_hours')
-                assert not any(row['call_counts'].values())
-                if not queue_full:
-                    clock = datetime(2026, 1, 2, 6, 0)
-            finally:
-                release.set()
-                first_response = await asyncio.wait_for(first, 2)
-                second_response = None if second is None else await asyncio.wait_for(second, 2)
-            assert events(first_response)[-1][0] == 'done'
-            if second_response is not None:
-                assert events(second_response)[-1][0] == 'done'
-
-    asyncio.run(exercise())
-
-
-@pytest.mark.parametrize(
     ('exc', 'kind', 'text'),
     [
         (RuntimeError('boom'), 'generation', '답변을 생성하지 못했습니다 (RuntimeError). 다시 질문해 주세요.'),
@@ -986,173 +910,11 @@ def test_chat_error_event(authed, env, exc, kind, text):
     assert evs[-1][1]['kind'] == kind and evs[-1][1]['message'].startswith(text)
 
 
-@pytest.mark.parametrize(
-    'hours, expected', [('06:00-21:30', 'off_hours'), ('21:30-06:00', 'model_server'), (None, 'model_server')]
-)
-def test_chat_model_hours(lawbot, env, tmp_path, hours, expected):
-    set_auth(env)
-    env.setenv('LAWBOT_PORT', '27000')
-    if hours is not None:
-        env.setenv('LAWBOT_MODEL_HOURS', hours)
-    log = tmp_path / 'requests.jsonl'
-    env.setenv('LAWBOT_REQUEST_LOG', str(log))
-    lawbot.settings = settings.load(web=True)
-    env.setattr(web, 'datetime', SimpleNamespace(now=lambda: datetime(2026, 1, 1, 21, 30)))
-    calls = []
-
-    def classify(*args, **kwargs):
-        calls.append('router')
-        return '{"calculator":"none","kind":"lookup"}'
-
-    def search(*args):
-        calls.append('search')
-        raise ConnectionError('not ready')
-
-    env.setattr(FakeLLM, 'route_calculation', classify, raising=False)
-    env.setattr(service, 'retrieve', search)
-    env.setattr(FakeLLM, 'stream', lambda *args: pytest.fail('Unexpected generation'))
-
-    with make_client(lawbot) as client:
-        assert login(client).status_code == 200
-        evs = events(chat(client, question='주 40시간 일하면 주휴수당은 얼마인가요?'))
-    assert 'done' not in names(evs) and 'sources' not in names(evs)
-    event, data = evs[-1]
-    assert event == 'error' and data['kind'] == expected
-    row = json.loads(log.read_text())
-    assert (row['status'], row['error_type']) == ('error', expected)
-    if expected == 'off_hours':
-        assert data['message'] == '답변 서비스 운영 시간은 06:00–21:30입니다. 운영 시간에 다시 질문해 주세요.'
-        assert calls == [] and not any(row['call_counts'].values())
-    else:
-        assert '모델 서버가 준비되지 않았습니다' in data['message']
-        assert calls == ['router', 'search']
-
-
-def test_chat_reloads_only_model_hours_on_file_change(lawbot, env, tmp_path, capsys):
-    path = tmp_path / '.env'
-    stamp = 1_700_000_000_000_000_000
-    original_parse = envfile.parse
-    parsed = []
-
-    def parse(text, *args, **kwargs):
-        parsed.append(text)
-        return original_parse(text, *args, **kwargs)
-
-    def set_hours(hours):
-        nonlocal stamp
-        path.write_text(
-            f'LAWBOT_MODEL_HOURS={hours}\nLAWBOT_PW=synthetic-private-value\nignored invalid line\n',
-            encoding='utf-8',
-        )
-        stamp += 1_000_000_000
-        os.utime(path, ns=(stamp, stamp))
-
-    def response(client):
-        return events(chat(client))[-1]
-
-    env.setattr(web, 'datetime', SimpleNamespace(now=lambda: datetime(2026, 1, 1, 12)))
-    env.setattr(envfile, 'parse', parse)
-    initial = settings.ModelHours(time(6), time(9))
-    set_hours('06:00-09:00')
-    with make_client(lawbot, model_hours=web._model_hours_reader(path, web._env_stamp(path), initial)) as client:
-        assert login(client).status_code == 200
-        assert '06:00–09:00' in response(client)[1]['message']
-        assert parsed == []
-        set_hours('13:00-22:00')
-        assert '13:00–22:00' in response(client)[1]['message']
-        assert '13:00–22:00' in response(client)[1]['message']
-        assert [line.strip() for line in parsed] == ['LAWBOT_MODEL_HOURS=13:00-22:00']
-        capsys.readouterr()
-        set_hours('malformed-private-value')
-        for _ in range(2):
-            event, data = response(client)
-            assert event == 'error' and data['kind'] == 'off_hours'
-            assert '13:00–22:00' in data['message']
-        warning = capsys.readouterr().out
-        assert warning.count('LAWBOT_MODEL_HOURS') == 1 and 'malformed-private-value' not in warning
-        assert len(parsed) == 2
-        set_hours('00:00-23:59')
-        assert response(client)[0] == 'done'
-
-
-@pytest.mark.parametrize('assignment', ['LAWBOT_MODEL_HOURS: 00:00-23:59', 'export LAWBOT_MODEL_HOURS:00:00-23:59'])
-def test_chat_keeps_previous_hours_on_invalid_assignment(lawbot, env, tmp_path, capsys, assignment):
-    path = tmp_path / '.env'
-    path.write_text('LAWBOT_MODEL_HOURS=06:00-21:30\n', encoding='utf-8')
-    env.setattr(web, 'datetime', SimpleNamespace(now=lambda: datetime(2026, 1, 1, 23)))
-    initial = settings.ModelHours(time(6), time(21, 30))
-    with make_client(lawbot, model_hours=web._model_hours_reader(path, web._env_stamp(path), initial)) as client:
-        assert login(client).status_code == 200
-        path.write_text(assignment + '\n', encoding='utf-8')
-        for _ in range(2):
-            event, data = events(chat(client))[-1]
-            assert event == 'error' and data['kind'] == 'off_hours'
-            assert '06:00–21:30' in data['message']
-    assert capsys.readouterr().out.count('LAWBOT_MODEL_HOURS') == 1
-
-
-def test_chat_reloads_atomically_replaced_file_with_identical_mtime(lawbot, env, tmp_path):
-    path = tmp_path / '.env'
-    path.write_text(
-        'LAWBOT_MODEL_HOURS=00:00-23:59\nexport LAWBOT_MODEL_HOURS=06:00-09:00 # latest hours\n',
-        encoding='utf-8',
-    )
-    env.setattr(web, 'datetime', SimpleNamespace(now=lambda: datetime(2026, 1, 1, 12)))
-    initial = settings.ModelHours(time(6), time(9))
-    with make_client(lawbot, model_hours=web._model_hours_reader(path, web._env_stamp(path), initial)) as client:
-        assert login(client).status_code == 200
-        replacement = tmp_path / 'replacement'
-        replacement.write_text(
-            'LAWBOT_MODEL_HOURS=00:00-23:59\nexport LAWBOT_MODEL_HOURS=13:00-22:00 # latest hours\n',
-            encoding='utf-8',
-        )
-        mtime = path.stat().st_mtime_ns
-        os.utime(replacement, ns=(mtime, mtime))
-        replacement.replace(path)
-        event, data = events(chat(client))[-1]
-        assert event == 'error' and data['kind'] == 'off_hours'
-        assert '13:00–22:00' in data['message']
-
-
-def test_chat_retries_a_transient_open_failure_without_repeating_warning(lawbot, env, tmp_path, capsys):
-    path = tmp_path / '.env'
-    path.write_text('LAWBOT_MODEL_HOURS=06:00-09:00\n', encoding='utf-8')
-    env.setattr(web, 'datetime', SimpleNamespace(now=lambda: datetime(2026, 1, 1, 12)))
-    initial = settings.ModelHours(time(6), time(9))
-    with make_client(lawbot, model_hours=web._model_hours_reader(path, web._env_stamp(path), initial)) as client:
-        assert login(client).status_code == 200
-        path.write_text('LAWBOT_MODEL_HOURS=13:00-22:00 # wider window\n', encoding='utf-8')
-        real_open = Path.open
-        attempts = 0
-
-        def temporarily_denied(self, *args, **kwargs):
-            nonlocal attempts
-            if self == path:
-                attempts += 1
-                if attempts <= 2:
-                    raise PermissionError('private details')
-            return real_open(self, *args, **kwargs)
-
-        env.setattr(Path, 'open', temporarily_denied)
-        for _ in range(2):
-            event, data = events(chat(client))[-1]
-            assert event == 'error' and data['kind'] == 'off_hours'
-            assert '06:00–09:00' in data['message']
-        event, data = events(chat(client))[-1]
-        assert event == 'error' and data['kind'] == 'off_hours'
-        assert '13:00–22:00' in data['message']
-    warning = capsys.readouterr().out
-    assert warning.count('LAWBOT_MODEL_HOURS') == 1 and 'private details' not in warning
-
-
-@pytest.mark.parametrize('hours', ['06:00-09:00', ''])
-def test_web_startup_keeps_process_model_hours_after_file_edit(lawbot, env, tmp_path, hours):
+def test_web_startup_marks_model_use_before_loading_app(lawbot, env, tmp_path):
     path = tmp_path / '.env'
     path.write_text('LAWBOT_FEEDBACK=0\n', encoding='utf-8')
     set_auth(env, USER, PW)
     env.setenv('LAWBOT_ENV_FILE', str(path))
-    env.setenv('LAWBOT_MODEL_HOURS', hours)
-    env.setattr(web, 'datetime', SimpleNamespace(now=lambda: datetime(2026, 1, 1, 12)))
     env.setattr(web, 'require_build', lambda _: None)
     marker = tmp_path / 'last-use'
     env.setenv('LAWBOT_MODEL_USE_FILE', str(marker))
@@ -1165,13 +927,7 @@ def test_web_startup_keeps_process_model_hours_after_file_edit(lawbot, env, tmp_
     def run(app, **_):
         with TestClient(app) as client:
             assert login(client).status_code == 200
-            path.write_text('LAWBOT_FEEDBACK=0\nLAWBOT_MODEL_HOURS=13:00-22:00\n', encoding='utf-8')
-            event, data = events(chat(client))[-1]
-            if hours:
-                assert event == 'error' and data['kind'] == 'off_hours'
-                assert '06:00–09:00' in data['message']
-            else:
-                assert event == 'done'
+            assert events(chat(client))[-1][0] == 'done'
 
     env.setattr(web, 'load_app', load_app)
     env.setattr(web.uvicorn, 'run', run)
