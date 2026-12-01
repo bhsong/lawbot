@@ -1,6 +1,6 @@
 # 모델 서버 고정 운영 시간 제거 검증
 
-[PR C 계획](../plans/model-on-demand.md#pr-나누기) · [운영 절차](../operations.md#launchd-모델-사용-기반-기동정지)
+[PR C 계획](../archives/model-on-demand.md#pr-나누기) · [운영 절차](../operations.md#launchd-모델-사용-기반-기동정지)
 
 ## Red
 

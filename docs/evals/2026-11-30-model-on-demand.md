@@ -1,6 +1,6 @@
 # 모델 서버 사용 기반 기동·미사용 정지 검증
 
-[PR B 계획](../plans/model-on-demand.md#pr-나누기) · [운영 절차](../operations.md#launchd-모델-운영-시간)
+[PR B 계획](../archives/model-on-demand.md#pr-나누기) · [운영 절차](../operations.md#launchd-모델-운영-시간)
 
 ## Red
 

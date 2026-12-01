@@ -1,6 +1,6 @@
 # monitor 모델 요약 끄기 검증 (2026-11-30)
 
-[PR A 계획](../plans/model-on-demand.md#monitor-요약-끄기) · [운영 문서](../operations.md#launchd-모델-운영-시간)
+[PR A 계획](../archives/model-on-demand.md#monitor-요약-끄기) · [운영 문서](../operations.md#launchd-모델-운영-시간)
 
 `LAW_MONITOR_SUMMARY=off`는 monitor 요약 단계의 생성 서버 사용만 끈다. 조문이 바뀐 날 기본 점검(`lawbot-articles-update --restart`)은 생성 URL·키를 검증하고 웹앱을 재시작한다. 웹앱은 시작할 때 생성 서버 준비를 기다린다.
 
