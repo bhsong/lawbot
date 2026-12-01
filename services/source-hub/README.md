@@ -112,7 +112,7 @@ $hub --database $collector_db daily --root $PWD --monitor-home $monitor_home \
 
 launchd는 `__ROOT__/deploy/launchd/lawbot-uv`를 시작합니다. 래퍼는 `LAWBOT_UV`에 넣은 `__UV__`의 절대 경로로 uv를 `exec`하며, `daily`의 `--uv`에도 같은 경로를 넘깁니다. uv를 직접 등록하면 Homebrew 재서명 뒤 launchd가 기록한 `ProgramArguments[0]`의 코드 식별 정보와 맞지 않아 `OS_REASON_CODESIGNING`으로 실행이 막힐 수 있습니다.
 
-`brew upgrade` 뒤에는 `launchctl print`가 성공한 경우에만 `needs LWCR`을 확인합니다. 모델 서버도 확인할 때는 [모델 운영 시간](../../docs/operations.md#launchd-모델-운영-시간)에만 등록되므로 그 시간에 [운영 절차](../../docs/operations.md#상시-운영과-개발-동시-실행)를 따릅니다.
+`brew upgrade` 뒤에는 `launchctl print`가 성공한 경우에만 `needs LWCR`을 확인합니다. 모델 서버가 미사용으로 내려갔다면 [모델 서버를 깨운 뒤](../../docs/operations.md#launchd-모델-사용-기반-기동정지) [운영 절차](../../docs/operations.md#상시-운영과-개발-동시-실행)에 따라 확인합니다.
 
 ```zsh
 label=com.lawbot.monitor

@@ -7,9 +7,7 @@ agents_dir=$HOME/Library/LaunchAgents
 model_plist=
 generation_plist=
 prod_dir=$HOME/Work/lawbot-prod
-now=
 stop_wait=30
-unset hours deadline_override
 
 log_result() {
     printf '%s %s: %s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$action" "$1"
@@ -24,14 +22,11 @@ fail() {
 }
 
 usage() {
-    fail 'Usage: lawbot-model-hours {start|stop|apply|status} [--hours HH:MM-HH:MM] [--deadline HH:MM] [--now HH:MM[:SS]] [--stop-wait SECONDS] [--prod-dir DIR] [--model-label LABEL] [--model-plist FILE] [--generation-label LABEL] [--generation-plist FILE]'
+    fail 'Usage: lawbot-model-hours {start|stop|apply|status} [--stop-wait SECONDS] [--prod-dir DIR] [--model-label LABEL] [--model-plist FILE] [--generation-label LABEL] [--generation-plist FILE]'
 }
 
-read_schedule() {
-    set -- "$action" --now="$now"
-    if [ "${hours+x}" ]; then set -- "$@" --hours="$hours"; fi
-    if [ "${deadline_override+x}" ]; then set -- "$@" --deadline="$deadline_override"; fi
-    cd "$prod_dir" && exec uv run --frozen --no-sync python -m lawbot.model_hours "$@"
+read_usage() {
+    cd "$prod_dir" && exec uv run --frozen --no-sync python -m lawbot.model_hours
 }
 
 registered() {
@@ -66,8 +61,8 @@ warn_marker() {
 
 stop() {
     if [ "$action" = apply ]; then
-        latest=$(read_schedule 2>/dev/null) || fail 'Cannot recheck the model server schedule.'
-        read -r latest_operation latest_budget latest_repeat latest_warning latest_deadline <<EOF
+        latest=$(read_usage 2>/dev/null) || fail "${latest:-Cannot recheck model use.}"
+        read -r latest_operation latest_warning <<EOF
 $latest
 EOF
         if [ "$latest_warning" != "$warning" ]; then warn_marker "$latest_warning"; fi
@@ -117,6 +112,7 @@ probe() {
 } 2>/dev/null
 
 start() {
+    if [ "$action" = apply ]; then budget=60; else budget=30; fi
     cutoff=$(( started_at + budget ))
     interrupted=0
     trap 'interrupted=1' HUP INT TERM
@@ -130,7 +126,7 @@ start() {
             ready=1
             break
         fi
-        [ "$repeat" -eq 1 ] && [ "$interrupted" -eq 0 ] || break
+        [ "$action" = apply ] && [ "$interrupted" -eq 0 ] || break
         sleep 1
     done
     [ "$interrupted" -eq 0 ] || fail 'Model readiness check interrupted.'
@@ -138,7 +134,7 @@ start() {
         log_result 'Model servers ready.'
         return 0
     fi
-    fail "Model servers not ready${deadline:+ (deadline $deadline)}."
+    fail 'Model servers not ready.'
 }
 
 [ "$#" -gt 0 ] || usage
@@ -147,9 +143,6 @@ shift
 while [ "$#" -gt 0 ]; do
     [ "$#" -ge 2 ] || usage
     case "$1" in
-        --hours) hours=$2 ;;
-        --deadline) deadline_override=$2 ;;
-        --now) now=$2 ;;
         --stop-wait)
             case "$2" in ''|*[!0-9]*) usage ;; esac
             # Strip leading zeros before checking that shell arithmetic preserves the decimal value.
@@ -168,13 +161,13 @@ done
 
 operation=$action
 case "$action" in
-    apply|start)
-        clock=$(date '+%s %H:%M:%S') || fail 'Cannot read the local time.'
-        started_at=${clock%% *}
-        now=${now:-${clock#* }}
-        schedule=$(read_schedule 2>/dev/null) || fail "${schedule:-Cannot resolve the model server schedule.}"
-        read -r operation budget repeat warning deadline <<EOF
-$schedule
+    apply|start) started_at=$(date +%s) || fail 'Cannot read the current time.' ;;
+esac
+case "$action" in
+    apply)
+        usage_state=$(read_usage 2>/dev/null) || fail "${usage_state:-Cannot resolve model use.}"
+        read -r operation warning <<EOF
+$usage_state
 EOF
         warn_marker "$warning"
         ;;
