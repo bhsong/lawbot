@@ -83,6 +83,24 @@ class PublicTaxSchedule(BaseModel):
     confirmedAt: str | None
 
 
+class PublicFormChange(BaseModel):
+    id: str
+    date: str
+    dateBasis: Literal['detected']
+    lawName: str
+    title: str
+    formId: str
+    kind: Literal['별표', '서식']
+    changeType: Literal['added', 'changed', 'removed']
+    sourceUrl: str
+    collectedAt: str
+    effectiveOn: str | None
+
+
+class PublicFormChanges(BaseModel):
+    items: list[PublicFormChange]
+
+
 class CalendarStatus(BaseModel):
     collectedAt: str | None
     verifiedAt: str | None

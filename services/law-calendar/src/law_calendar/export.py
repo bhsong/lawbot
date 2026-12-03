@@ -34,6 +34,7 @@ from law_calendar.models import (
     ErpUpdates,
     HoldPage,
     PublicDetail,
+    PublicFormChanges,
     PublicTaxSchedule,
 )
 from law_calendar.publish_state import LockTimeout, locked_file, output_lock_path, private_directory
@@ -326,6 +327,9 @@ async def write_data(app: FastAPI, data: Path, count: int) -> int:
             path = f'tax-schedule/{month}.json'
             _, taxes = await get(client, 'tax-schedule', PublicTaxSchedule, path=path, month=month)
             save(path, taxes, agency='nts')
+            path = f'form-changes/{month}.json'
+            _, forms = await get(client, 'form-changes', PublicFormChanges, path=path, month=month)
+            save(path, forms, law=True)
         holds = await all_pages(client, 'law-holds', HoldPage, 20, path='law-holds.json', type='effective')
         save('law-holds.json', holds, law=True)
         _, erp = await get(client, 'erp-updates', ErpUpdates)

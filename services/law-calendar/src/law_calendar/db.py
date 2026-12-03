@@ -252,7 +252,19 @@ UPDATE import_runs AS r
 """
     + LAW_SCHEMA_V9
 )
-CURRENT_VERSION = 9
+SCHEMA_V10 = """
+CREATE TABLE form_changes(
+ id TEXT PRIMARY KEY, upstream_id TEXT NOT NULL UNIQUE,
+ event_on TEXT NOT NULL, date_basis TEXT NOT NULL CHECK(date_basis='detected'),
+ law_name TEXT NOT NULL, title TEXT NOT NULL, form_id TEXT NOT NULL,
+ kind TEXT NOT NULL CHECK(kind IN ('별표','서식')),
+ change_type TEXT NOT NULL CHECK(change_type IN ('added','changed','removed')),
+ source_url TEXT NOT NULL, collected_at TEXT NOT NULL, effective_on TEXT,
+ raw_event TEXT NOT NULL, files_json TEXT NOT NULL, verified_at TEXT NOT NULL
+);
+CREATE INDEX form_dates ON form_changes(event_on,id);
+"""
+CURRENT_VERSION = 10
 SUPPORTED_VERSIONS = (CURRENT_VERSION,)
 
 
@@ -280,6 +292,7 @@ def migrate(path: Path) -> None:
                 6: '.pre-v7.backup',
                 7: '.pre-v8.backup',
                 8: '.pre-v9.backup',
+                9: '.pre-v10.backup',
             }
             backup = path.with_suffix(path.suffix + suffix[version])
             os.close(os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
@@ -290,12 +303,23 @@ def migrate(path: Path) -> None:
         # Wipe removed source content from the active database's freed pages.
         conn.execute('PRAGMA secure_delete=ON')
         if version == 0:
-            script = SCHEMA + SCHEMA_V2 + SCHEMA_V3 + LAW_SCHEMA_V9
+            script = SCHEMA + SCHEMA_V2 + SCHEMA_V3 + LAW_SCHEMA_V9 + SCHEMA_V10
         else:
             script = ''.join(
                 schema
                 for index, schema in enumerate(
-                    (SCHEMA, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9)
+                    (
+                        SCHEMA,
+                        SCHEMA_V2,
+                        SCHEMA_V3,
+                        SCHEMA_V4,
+                        SCHEMA_V5,
+                        SCHEMA_V6,
+                        SCHEMA_V7,
+                        SCHEMA_V8,
+                        SCHEMA_V9,
+                        SCHEMA_V10,
+                    )
                 )
                 if version <= index
             )

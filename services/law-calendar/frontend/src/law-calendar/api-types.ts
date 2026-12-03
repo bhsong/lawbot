@@ -174,6 +174,24 @@ export interface PublicDetail {
   diff: (string)[] | null
 }
 
+export interface PublicFormChange {
+  id: string
+  date: string
+  dateBasis: "detected"
+  lawName: string
+  title: string
+  formId: string
+  kind: "\ubcc4\ud45c" | "\uc11c\uc2dd"
+  changeType: "added" | "changed" | "removed"
+  sourceUrl: string
+  collectedAt: string
+  effectiveOn: string | null
+}
+
+export interface PublicFormChanges {
+  items: (PublicFormChange)[]
+}
+
 export interface PublicNewsBoard {
   name: string
   status: "ok" | "disabled" | "unverified" | "pending" | "delayed" | "blocked" | "error" | "partial"

@@ -12,6 +12,7 @@ test('reads the exported month, combined event list and escaped change detail fr
     '/data/law-calendar/status.json': status,
     '/data/law-calendar/2026-11.json': { days: [{ event_on: '2026-11-05', effective_count: 2 }] },
     '/data/law-events/2026-11.json': { items: [{ id: 'one' }, { id: 'two' }], total: 2 },
+    '/data/form-changes/2026-11.json': { items: [{ id: 'form-one', dateBasis: 'detected' }] },
     '/data/law-changes/example%20id.json': { id: 'example id', diff: ['+after'] },
   }
   const fetch = vi.fn(async (url: string) => url in files ? Response.json(files[url]) : new Response(null, { status: 404 }))
@@ -20,6 +21,7 @@ test('reads the exported month, combined event list and escaped change detail fr
   const result = await loadCalendar('2026-11', signal)
   expect(result.changes.map(item => item.id)).toEqual(['one', 'two'])
   expect(result.counts?.[0].effective_count).toBe(2)
+  expect(result.forms?.[0]).toMatchObject({ id: 'form-one', dateBasis: 'detected' })
   await expect(loadChange('example id', signal)).resolves.toMatchObject({ diff: ['+after'] })
   expect(fetch).toHaveBeenCalledWith('/data/law-changes/example%20id.json', expect.objectContaining({ credentials: 'same-origin', signal }))
 })
@@ -29,8 +31,17 @@ test('an unindexed month shows zero results without asking for missing month fil
   const fetch = vi.fn(async (url: string) => url.endsWith('months.json') ? Response.json(index)
     : url.endsWith('status.json') ? Response.json(status) : new Response(null, { status: 404 }))
   vi.stubGlobal('fetch', fetch)
-  await expect(loadCalendar('2030-01', new AbortController().signal)).resolves.toMatchObject({ changes: [], counts: [] })
+  await expect(loadCalendar('2030-01', new AbortController().signal)).resolves.toMatchObject({ changes: [], counts: [], forms: [] })
   expect(fetch.mock.calls.map(([url]) => url)).not.toContain('/data/law-events/2030-01.json')
+  expect(fetch.mock.calls.map(([url]) => url)).not.toContain('/data/form-changes/2030-01.json')
+})
+
+test('a failed form feed preserves law results and reports that forms are unavailable', async () => {
+  vi.stubEnv('DEV', false)
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => url.includes('form-changes')
+    ? new Response(null, { status: 503 }) : Response.json(url.endsWith('months.json') ? index
+      : url.endsWith('status.json') ? status : url.includes('law-events') ? { items: [], total: 0 } : { days: [] })))
+  await expect(loadCalendar('2026-11', new AbortController().signal)).resolves.toMatchObject({ changes: [], forms: null })
 })
 
 test.each([
