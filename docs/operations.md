@@ -28,11 +28,17 @@ uv sync
 
 화면 코드(`services/chatbot/frontend`)가 바뀌면 다시 빌드합니다. 빌드가 없거나 지금 소스와 다르면 `lawbot-app`이 시작을 거부합니다(`dist/build.json`의 소스 지문 비교).
 
+## 캘린더 DB v10 반영
+
+운영 반영 승인 후 기존 v9 DB의 SQLite 사본에서 `uv run --project services/law-calendar --locked python -m law_calendar.db "$CALENDAR_DB"`를 먼저 확인합니다. v9→v10은 `form_changes` 테이블과 날짜 색인만 추가하고 조문·보류·감사·원천 기록을 보존하며 `.pre-v10.backup` 사본을 독점 생성합니다. 같은 DB를 쓰는 sync·검토 작업과 겹치지 않는 배포 창에서 운영 DB를 올리고 `PRAGMA user_version=10`, `quick_check`, `foreign_key_check`, 기존 공개 조문·보류 건수를 확인합니다. 이전 DB는 API가 자동 변경하지 않습니다.
+
+정기 sync를 실행하면 기존 정상 수집의 미등록 `lawgo_forms` 이벤트도 가져옵니다. 공개 내보내기에 `/data/form-changes/YYYY-MM.json`이 생성되는지, 서식의 KST 감지일과 원문 링크, 모바일 날짜 목록을 확인합니다. 모든 서식은 감지일 기준이며 시행일 메타데이터가 있어도 달력 날짜를 바꾸지 않습니다. 복구에는 보존한 DB와 승인된 이전 코드를 함께 사용합니다.
+
 ## 캘린더 DB v9 반영
 
 운영 반영 승인 후 등록된 캘린더 DB 경로와 쓰기 작업을 확인합니다. 같은 DB를 사용하는 sync와 검토 쓰기가 없는 배포 창을 잡고, 먼저 SQLite 사본에서 `uv run --project services/law-calendar --locked python -m law_calendar.db "$CALENDAR_DB"`를 실행합니다.
 
-v8에서 올리면 `.pre-v9.backup`이 생성됩니다. 마이그레이션은 제거된 수집원의 테이블과 공개 뷰를 정리하고, 법령 변경 이벤트의 종류·게시일·의견 마감 컬럼과 전용 인덱스를 삭제한 뒤 시행 조문 기준의 공개 뷰를 다시 만듭니다. 모두 한 트랜잭션에서 처리하며 새 DB도 같은 v9 스키마로 초기화합니다. `PRAGMA user_version`, `PRAGMA quick_check`, `PRAGMA foreign_key_check`와 공개 법령 변경 수, 보류·감사 기록의 보존을 확인합니다. 양쪽 화면을 빌드한 뒤 공개 캘린더와 관리자 보류 검토를 확인합니다.
+v8에서 올리는 v9 단계에는 `.pre-v9.backup`이 생성됩니다. 이 단계는 제거된 수집원의 테이블과 공개 뷰를 정리하고, 법령 변경 이벤트의 종류·게시일·의견 마감 컬럼과 전용 인덱스를 삭제한 뒤 시행 조문 기준의 공개 뷰를 다시 만듭니다. 현재 초기화 명령은 이후 v10 단계까지 한 트랜잭션에서 적용합니다. `PRAGMA user_version`, `PRAGMA quick_check`, `PRAGMA foreign_key_check`와 공개 법령 변경 수, 보류·감사 기록의 보존을 확인합니다. 양쪽 화면을 빌드한 뒤 공개 캘린더와 관리자 보류 검토를 확인합니다.
 
 백업에는 제거 전 자료가 포함되므로 접근 권한과 보존 기간을 정합니다. 복구가 필요하면 새 쓰기를 멈추고 현재 DB와 WAL을 보존한 뒤, 백업 사본의 정합성과 버전을 확인해 승인된 이전 코드와 DB 경로로 되돌립니다.
 

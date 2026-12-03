@@ -9,6 +9,7 @@ from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 
+from law_calendar import forms
 from law_calendar.db import read_database, write_database
 from law_calendar.import_failures import ImportInputError, error_message, record_import_failure
 from law_calendar.ingest import ARTICLE, Diff, import_files, inside
@@ -16,7 +17,7 @@ from law_calendar.validation import timestamp
 from lawbot_common.law_scope import LawScope, load_law_scope, normalize_law_text
 
 LAW_SOURCE = 'legalize_law'
-SOURCE_TYPES = {LAW_SOURCE: ('law_new', 'law_amended', 'law_repealed')}
+SOURCE_TYPES = {LAW_SOURCE: ('law_new', 'law_amended', 'law_repealed'), forms.SOURCE: forms.CHANGE_TYPES}
 
 
 def registrations(home: Path) -> tuple[sqlite3.Row | None, dict, dict[str, list[sqlite3.Row]]]:
@@ -31,8 +32,8 @@ def registrations(home: Path) -> tuple[sqlite3.Row | None, dict, dict[str, list[
         ).fetchone()
         collectors = json.loads(run['summary_json'] or '{}').get('collectors', {}) if run else {}
         rows = conn.execute(
-            'SELECT event_id,source,change_type,json_path FROM events WHERE source=? ORDER BY created_at,rowid',
-            (LAW_SOURCE,),
+            'SELECT event_id,source,change_type,json_path FROM events WHERE source IN (?,?) ORDER BY created_at,rowid',
+            (LAW_SOURCE, forms.SOURCE),
         ).fetchall()
     grouped: dict[str, list[sqlite3.Row]] = {source: [] for source in SOURCE_TYPES}
     for row in rows:
@@ -44,6 +45,8 @@ def registrations(home: Path) -> tuple[sqlite3.Row | None, dict, dict[str, list[
 def _recorded_ids(database: Path, source: str) -> set[str]:
     """Read upstream law IDs already committed by the importer."""
     with read_database(database) as conn:
+        if source == forms.SOURCE:
+            return {row[0] for row in conn.execute('SELECT upstream_id FROM form_changes')}
         return {row[0] for row in conn.execute('SELECT upstream_id FROM event_sources WHERE source=?', (source,))}
 
 
@@ -60,7 +63,8 @@ def source_snapshot(
     try:
         if not run or not run['finished_at'] or run['status'] not in ('ok', 'partial'):
             raise ImportInputError(f'No completed successful {source} collection is available')
-        if collectors.get(source, {}).get('status') != 'ok':
+        # Attachment events are emitted by the law collector, not a separate collector.
+        if collectors.get(LAW_SOURCE, {}).get('status') != 'ok':
             raise ImportInputError(f'The latest {source} collector did not succeed')
         collected_at = timestamp(run['finished_at'])
         recorded = _recorded_ids(database, source)
@@ -81,10 +85,11 @@ def source_snapshot(
             if not in_scope:
                 skipped += 1
                 continue
-            diff = Diff.model_validate(event.get('diff'))
-            if not any(ARTICLE.fullmatch('##### ' + chunk.article) for chunk in diff.chunks):
-                skipped += 1
-                continue
+            if source == LAW_SOURCE:
+                diff = Diff.model_validate(event.get('diff'))
+                if not any(ARTICLE.fullmatch('##### ' + chunk.article) for chunk in diff.chunks):
+                    skipped += 1
+                    continue
             events.append((path, event))
     except (OSError, ValueError) as exc:
         record_import_failure(database, source, event_id, exc)
@@ -115,25 +120,27 @@ def _read_registration(home: Path, row: sqlite3.Row) -> tuple[Path, dict]:
 def _synchronize_laws(
     database: Path, monitor_home: Path, snapshot: tuple[str, list[tuple[Path, dict]], int, int]
 ) -> dict[str, int]:
-    collected_at, events, skipped, unchanged = snapshot
+    _, events, skipped, unchanged = snapshot
     event_ids = {path: event['event_id'] for path, event in events}
     result = import_files(database, monitor_home, list(event_ids), event_ids=event_ids)
     result['unchanged'] += unchanged
     result['skipped'] = skipped
-    if not result['failed']:
-        with write_database(database) as conn:
-            previous = conn.execute('SELECT collected_at FROM collection_status WHERE id=1').fetchone()
-            if (
-                not previous
-                or not previous['collected_at']
-                or datetime.fromisoformat(collected_at) > datetime.fromisoformat(previous['collected_at'])
-            ):
-                conn.execute(
-                    'INSERT INTO collection_status(id,collected_at) VALUES (1,?) '
-                    'ON CONFLICT(id) DO UPDATE SET collected_at=excluded.collected_at',
-                    (collected_at,),
-                )
     return result
+
+
+def _mark_collected(database: Path, collected_at: str) -> None:
+    with write_database(database) as conn:
+        previous = conn.execute('SELECT collected_at FROM collection_status WHERE id=1').fetchone()
+        if (
+            not previous
+            or not previous['collected_at']
+            or datetime.fromisoformat(collected_at) > datetime.fromisoformat(previous['collected_at'])
+        ):
+            conn.execute(
+                'INSERT INTO collection_status(id,collected_at) VALUES (1,?) '
+                'ON CONFLICT(id) DO UPDATE SET collected_at=excluded.collected_at',
+                (collected_at,),
+            )
 
 
 def synchronize(database: Path, monitor_home: Path) -> dict[str, int]:
@@ -143,7 +150,18 @@ def synchronize(database: Path, monitor_home: Path) -> dict[str, int]:
     managed = run is not None and json.loads(run['summary_json'] or '{}').get('managed') is True
     if not managed or LAW_SOURCE in collectors:
         snapshot = source_snapshot(database, monitor_home, LAW_SOURCE, run, collectors, rows[LAW_SOURCE], scope)
+        form_snapshot = source_snapshot(
+            database, monitor_home, forms.SOURCE, run, collectors, rows[forms.SOURCE], scope
+        )
         result = _synchronize_laws(database, monitor_home, snapshot)
+        _, events, skipped, unchanged = form_snapshot
+        form_result = forms.import_forms(database, monitor_home, events)
+        for key in form_result:
+            result[key] += form_result[key]
+        result['unchanged'] += unchanged
+        result['skipped'] += skipped
+        if not result['failed']:
+            _mark_collected(database, snapshot[0])
     return result
 
 

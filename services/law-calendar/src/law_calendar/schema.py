@@ -13,6 +13,7 @@ from law_calendar.models import (
     ErpUpdates,
     HoldPage,
     PublicDetail,
+    PublicFormChanges,
     PublicTaxSchedule,
 )
 from lawbot_common.erp_rules import ErpRules
@@ -48,6 +49,7 @@ def generate():
         ErpUpdates,
         HoldPage,
         PublicDetail,
+        PublicFormChanges,
         PublicTaxSchedule,
     ):
         root = model.model_json_schema()

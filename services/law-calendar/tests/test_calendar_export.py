@@ -126,6 +126,7 @@ def test_export_matches_public_gets_and_replaces_the_previous_site(inputs):
             **{f'law-calendar/{month}.json': api('law-calendar', month=month) for month in months},
             **{f'law-events/{month}.json': api('law-events', month=month) for month in months},
             **{f'tax-schedule/{month}.json': api('tax-schedule', month=month) for month in months},
+            **{f'form-changes/{month}.json': api('form-changes', month=month) for month in months},
             **{f'erp-rules/{day}.json': api('erp-updates/v2', asOf=day) for day in dates},
             **{f'erp-news/{agency}.json': api('erp-news/latest', agency=agency) for agency in AGENCIES},
             **{f'law-changes/effective-{i}.json': api(f'law-changes/effective-{i}') for i in range(2)},

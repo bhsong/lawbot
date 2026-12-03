@@ -16,6 +16,34 @@ const snapshot: CalendarSnapshot = {
   demo: true, delayed: false, collectedAt: null, verifiedAt: null,
 }
 const loader: CalendarLoader = async () => snapshot
+const form = {
+  id: 'form-table', date: '2026-11-05', dateBasis: 'detected' as const,
+  lawName: '소득세법 시행령', title: '근로소득 간이세액표', formId: '별표 0002-00', kind: '별표' as const,
+  changeType: 'changed' as const, sourceUrl: 'https://www.law.go.kr/LSW/flDownload.do?flSeq=10',
+  collectedAt: '2026-11-05T06:30:00+09:00', effectiveOn: '2026-12-01',
+}
+
+test('form changes have distinct date badges, summaries and links for removed originals', async () => {
+  render(<LawCalendarPage initialDate="2026-11-05" loader={async () => ({ ...snapshot, forms: [form, {
+    ...form, id: 'form-removed', title: '원천징수이행상황신고서', dateBasis: 'detected',
+    effectiveOn: null, lawName: '소득세법 시행규칙', kind: '서식', formId: '서식 0021-00', changeType: 'removed',
+  }] })} />)
+  const day = await screen.findByRole('button', { name: /11월 5일.*서식 변경 2건/ })
+  expect(within(day).getByText('서식 2')).toBeVisible()
+  const list = within(screen.getByRole('region', { name: '간이세액표·신고 서식 변경 2건' }))
+  expect(list.getByText('근로소득 간이세액표')).toBeVisible()
+  expect(list.getByText(/감지일 기준 · 2026년 11월 5일 · 시행일 2026년 12월 1일/)).toBeVisible()
+  expect(list.getByText(/감지일 기준 · 시행일 미확인/)).toBeVisible()
+  expect(list.getByText(/삭제/)).toBeVisible()
+  expect(list.getByRole('link', { name: /종전 서식 원문/ })).toHaveAttribute('href', form.sourceUrl)
+  expect(list.getByRole('link', { name: /^공식 원문/ })).toHaveAttribute('rel', 'noopener noreferrer')
+})
+
+test('a form-feed failure is visible in the footer while law changes remain available', async () => {
+  render(<LawCalendarPage initialDate="2026-11-05" loader={async () => ({ ...snapshot, forms: null })} />)
+  await screen.findByText('예시 변경 요약')
+  expect(screen.getByText('서식 변경 정보를 불러오지 못했습니다.').closest('footer')).not.toBeNull()
+})
 
 test('public calendar has no chatbot navigation or authentication requests', async () => {
   const fetch = vi.fn()
@@ -43,6 +71,18 @@ test('footer credits the statute repository and its metadata license', async () 
   expect(screen.getByText('법령 정보 출처: 법제처 국가법령정보센터(www.law.go.kr)')).toBeVisible()
   expect(screen.getByRole('link', { name: '라이선스' })).toHaveAttribute('href', '/licenses.txt')
   expect(screen.getByRole('link', { name: '라이선스' }).closest('footer')).not.toBeNull()
+})
+
+test('status information is in the footer and agency news is available on the calendar', async () => {
+  render(<LawCalendarPage initialDate="2026-11-05" loader={async () => ({ ...snapshot,
+    tax: { items: [], confirmedAt: '2026-11-05T06:30:00+09:00' },
+  })} />)
+  const status = await screen.findByRole('region', { name: '데이터 확인 상태' })
+  expect(status.closest('footer')).not.toBeNull()
+  expect(screen.getByText(/국세청 세무일정 확인/).closest('footer')).not.toBeNull()
+  const news = screen.getByRole('complementary', { name: '기관별 최신 소식' })
+  for (const name of ['국가법령정보센터', '고용노동부', '재정경제부', '국세청'])
+    expect(within(news).getByRole('button', { name })).toBeInTheDocument()
 })
 
 test('selection updates articles, empty dates, month navigation and today', async () => {
@@ -91,6 +131,7 @@ test('production reads only same-origin static calendar files', async () => {
     url.endsWith('months.json') ? { months: ['2026-11'], erpRuleDates: [] }
       : url.endsWith('status.json') ? { collectedAt: null, verifiedAt: null, delayed: true }
       : url.includes('tax-schedule') ? { items: [], confirmedAt: null }
+      : url.includes('form-changes') ? { items: [] }
       : url.includes('law-events') ? { items: [], total: 0 } : { days: [] },
   ))
   vi.stubGlobal('fetch', fetch)
@@ -99,6 +140,7 @@ test('production reads only same-origin static calendar files', async () => {
     expect(await screen.findByText(/이 달에 공개 승인된/)).toBeInTheDocument()
     await waitFor(() => expect(screen.queryByText(/불러오는 중/)).not.toBeInTheDocument())
     expect(fetch.mock.calls.map(([url]) => url).sort()).toEqual([
+      '/data/form-changes/2026-11.json',
       '/data/law-calendar/2026-11.json', '/data/law-calendar/months.json', '/data/law-calendar/status.json',
       '/data/law-events/2026-11.json', '/data/tax-schedule/2026-11.json',
     ])
@@ -119,7 +161,8 @@ test('tax badge announces the deadline count and opens the official schedule for
         id: 'deadline', title: '일용근로소득 지급명세서', date: '2026-11-30',
         targetPeriod: '2026년 10월 지급분', sourceUrl: source,
       }],
-    } : url.includes('law-events') ? { items: [], total: 0, page: 1 } : { days: [] },
+    } : url.includes('form-changes') ? { items: [] }
+      : url.includes('law-events') ? { items: [], total: 0, page: 1 } : { days: [] },
   ))
   vi.stubGlobal('fetch', fetch)
   try {
@@ -218,6 +261,24 @@ describe('mobile date sheet', () => {
     expect(within(sheet).getByRole('link', { name: '국세청 원문 ↗' })).toBeVisible()
     await userEvent.click(close(sheet))
     await waitFor(() => expect(date).toHaveFocus())
+  })
+
+  test('opens and closes a form-only date with detection date labels and restored focus', async () => {
+    mount(async () => ({ ...snapshot, changes: [], forms: [{ ...form, dateBasis: 'detected', effectiveOn: null }] }))
+    const date = await screen.findByRole('button', { name: /11월 5일, 시행 0건, 서식 변경 1건/ })
+    await userEvent.click(date)
+    const sheet = screen.getByRole('dialog', { name: '2026년 11월 5일' })
+    const forms = within(within(sheet).getByRole('region', { name: '간이세액표·신고 서식 변경 1건' }))
+    expect(forms.getByText('근로소득 간이세액표')).toBeVisible()
+    expect(forms.getByText(/감지일 기준 · 시행일 미확인/)).toBeVisible()
+    await userEvent.click(close(sheet))
+    await waitFor(() => expect(date).toHaveFocus())
+    history.forward()
+    const restored = await screen.findByRole('dialog', { name: '2026년 11월 5일' })
+    expect(within(restored).getByText('근로소득 간이세액표')).toBeVisible()
+    fireEvent(restored, new Event('cancel', { cancelable: true }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(date).toHaveFocus()
   })
 
   test('does not open for empty days, keyboard navigation, controls or dates in another month', async () => {

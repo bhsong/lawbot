@@ -1,4 +1,4 @@
-"""ERP tab in the production calendar build: synthetic feed and calendar DB, local server only."""
+"""Retired ERP entry, preserved feeds and news on the calendar; local synthetic data only."""
 
 import datetime
 import json
@@ -57,64 +57,44 @@ def feed(tmp_path):
     return path
 
 
-def move_to(page, month: str):
-    """Step the related-law month from the current KST month to `month` (bounded)."""
-    today = datetime.datetime.now(KST).date()
-    target = datetime.date.fromisoformat(month + '-01')
-    steps = (target.year - today.year) * 12 + target.month - today.month
-    button = page.get_by_role('button', name='다음 달' if steps > 0 else '이전 달')
-    for _ in range(abs(steps)):
-        button.click()
-    expect(page.get_by_role('heading', name=f'관련 법령 일정 · {target.year}년 {target.month:02d}월')).to_be_visible()
-
-
-def test_erp_tab_shows_items_related_laws_and_history(dataset, feed, tmp_path, calendar_page, request):
+def test_retired_erp_entry_preserves_feeds_and_calendar(dataset, feed, tmp_path, calendar_page, request):
     page = calendar_page
     with support.serve(tmp_path, development=False, database=dataset, erp_feed=feed) as (url, log):
         try:
             page.goto(url + '/#erp')
-            expect(page.get_by_role('tab', name='ERP 자료')).to_have_attribute('aria-selected', 'true')
-            current = page.get_by_role('region', name='현재 적용 중')
-            expect(current.get_by_role('heading', name='[예시] 가상 연금 상한액')).to_be_visible()
-            expect(current.get_by_text(f'SHA-256 {SHA}')).to_be_visible()
-            expect(current.get_by_text('현행 법령본 기준일')).to_be_visible()
-            upcoming = page.get_by_role('region', name='적용 예정')
-            expect(upcoming.get_by_role('heading', name='[예시] 2999년도 가상 요율')).to_be_visible()
-
-            move_to(page, '2026-11')
-            related = page.get_by_role('region', name='관련 법령 일정 · 2026년 11월')
-            related.get_by_role('button', name='[예시] 가상법').first.click()
-            expect(page.get_by_role('dialog')).to_be_visible()
-            page.get_by_role('button', name='상세 닫기').click()
-
-            page.get_by_role('button', name='수집 이력').click()
-            dialog = page.get_by_role('dialog', name='수집 이력')
-            expect(dialog.get_by_role('row')).to_have_count(3)
-            expect(dialog.get_by_role('row').nth(1)).to_contain_text('원문 PDF 등록')
-            expect(dialog.get_by_role('row').nth(2)).to_contain_text('admrule-kr@0123456789ab')
-            dialog.get_by_role('button', name='수집 이력 닫기').click()
-
+            expect(page).to_have_url(url + '/')
+            expect(page.get_by_role('tab', name='ERP 자료')).to_have_count(0)
+            expect(page.get_by_role('heading', level=1, name='법령 변경 캘린더')).to_be_visible()
+            expect(page.get_by_role('grid')).to_be_visible()
+            expect(page.get_by_role('heading', name='[예시] 가상 연금 상한액')).to_have_count(0)
+            saved = page.request.get(url + '/data/erp-updates.json').json()
+            assert len(saved['items']) == 3
+            assert len(saved['history']) == 2
+            form = next(item for item in saved['items'] if item['sourceKey'] == 'TAX-01')
+            assert form['attachments'][0]['sha256'] == SHA
+            assert form['attachments'][0]['bytes'] == 397806
             page.set_viewport_size({'width': 390, 'height': 844})
             assert page.evaluate('document.documentElement.scrollWidth') <= 390
-
-            page.get_by_role('tab', name='법령 캘린더').click()
-            expect(page.get_by_role('heading', level=1, name='법령 변경 캘린더')).to_be_visible()
         finally:
             support.keep_on_failure(request, log, page)
 
 
-def test_missing_feed_leaves_the_law_calendar_working(dataset, tmp_path, calendar_page, request):
+def test_missing_erp_feed_does_not_add_errors_to_calendar(dataset, tmp_path, calendar_page, request):
     page = calendar_page
     with support.serve(tmp_path, development=False, database=dataset) as (url, log):
         try:
             page.goto(url + '/#erp')
-            expect(page.get_by_text('ERP 자료가 아직 준비되지 않았습니다.')).to_be_visible()
-            hometax = page.get_by_role('link', name='홈택스 공식 홈')
-            expect(hometax).to_have_attribute('href', 'https://www.hometax.go.kr/')
-            expect(page.get_by_text('전체메뉴 → 기타 → 고객센터 → 자료실')).to_be_visible()
-            page.get_by_role('tab', name='법령 캘린더').click()
-            expect(page.get_by_role('heading', level=1, name='법령 변경 캘린더')).to_be_visible()
             expect(page.get_by_role('grid')).to_be_visible()
+            expect(page.get_by_text('ERP 자료가 아직 준비되지 않았습니다.')).to_have_count(0)
+            assert page.request.get(url + '/data/erp-updates.json').json()['state'] == 'missing'
+            page.get_by_role('button', name='홈택스', exact=True).click()
+            panel = page.get_by_role('dialog', name='홈택스 최신 소식')
+            expect(panel.get_by_role('link', name='홈택스 누리집 열기')).to_have_attribute(
+                'href', 'https://www.hometax.go.kr/'
+            )
+            expect(panel.get_by_text('전체메뉴 → 기타 → 고객센터 → 자료실')).to_be_visible()
+            panel.get_by_role('button', name='닫기').click()
+            expect(page.get_by_role('heading', level=1, name='법령 변경 캘린더')).to_be_visible()
         finally:
             support.keep_on_failure(request, log, page)
 
@@ -174,45 +154,42 @@ def test_erp_reads_exported_daily_snapshot_and_falls_back_when_stale(dataset, tm
     replace_file(path, saved)
     with support.serve(tmp_path, development=False, database=dataset, daily_feed=path) as (url, log):
         try:
-            responses = {}
-            page.on('response', lambda response: responses.update({response.url.split('?')[0]: response}))
             page.goto(url + '/#erp')
-            approved = page.get_by_role('region', name='기존 승인 자료')
-            expect(approved.get_by_role('heading', name=ITEM['title'])).to_be_visible()
-            expect(approved.get_by_role('link', name='국가법령정보센터 원문 ↗')).to_be_visible()
-            expect(approved.get_by_text(ITEM['excerpt'])).to_be_visible()
+            expect(page.get_by_role('grid')).to_be_visible()
+            expect(page.get_by_role('tab', name='ERP 자료')).to_have_count(0)
             expect(page.get_by_role('heading', name='현행 기준 확인 필요')).to_have_count(0)
             with page.expect_response(lambda response: response.url.endswith('/data/erp-news/moel.json')):
                 page.get_by_role('button', name='고용노동부', exact=True).click()
             expect(page.get_by_role('heading', name='고용노동부 최신 소식')).to_be_visible()
             expect(page.get_by_text('가상 공지 · 정상')).to_be_visible()
-            assert responses[f'{url}/data/erp-updates.json'].json()['items'] == saved['feeds']['erp']['items']
-            assert responses[f'{url}/data/erp-rules/{today}.json'].json()['rules'] == saved['feeds']['rules']['rules']
+            assert page.request.get(f'{url}/data/erp-updates.json').json()['items'] == saved['feeds']['erp']['items']
             assert (
-                responses[f'{url}/data/erp-news/moel.json'].json()['state'] == saved['feeds']['news']['moel']['state']
+                page.request.get(f'{url}/data/erp-rules/{today}.json').json()['rules']
+                == saved['feeds']['rules']['rules']
             )
-            expect(page.get_by_text(f'기준일 {today} KST')).to_be_visible()
+            assert (
+                page.request.get(f'{url}/data/erp-news/moel.json').json()['state']
+                == saved['feeds']['news']['moel']['state']
+            )
             expect(page.get_by_text('ERP 적용 기준 갱신이 지연', exact=False)).to_have_count(0)
 
             late = today + datetime.timedelta(days=2)
             # A mixed-age deployment can list a file that is genuinely missing.
             (tmp_path / 'site/data/erp-rules' / f'{late}.json').unlink()
             page.clock.set_fixed_time(datetime.datetime.combine(late, datetime.time(), tzinfo=KST))
-            with page.expect_response(
-                lambda response: response.url.endswith(f'/data/erp-rules/{late}.json')
-            ) as missing:
-                page.reload()
-            assert missing.value.status == 404
-            assert missing.value.text() == (tmp_path / 'site/404.html').read_text(encoding='utf-8')
-            expect(page.get_by_text(f'기준일 {late - datetime.timedelta(days=1)} KST')).to_be_visible()
-            expect(page.get_by_text('ERP 적용 기준 갱신이 지연', exact=False)).to_be_visible()
+            page.reload()
+            missing = page.request.get(f'{url}/data/erp-rules/{late}.json')
+            assert missing.status == 404
+            assert missing.text() == (tmp_path / 'site/404.html').read_text(encoding='utf-8')
+            assert page.request.get(f'{url}/data/erp-rules/{late - datetime.timedelta(days=1)}.json').ok
+            expect(page.get_by_role('grid')).to_be_visible()
             page.get_by_role('button', name='고용노동부', exact=True).click()
             expect(page.get_by_text('가상 공지 · 수집 지연')).to_be_visible()
         finally:
             support.keep_on_failure(request, log, page)
 
 
-def test_verified_rule_card_keeps_current_and_future_together(dataset, feed, tmp_path, calendar_page, request):
+def test_hidden_erp_keeps_current_and_future_rules_in_export(dataset, feed, tmp_path, calendar_page, request):
     page = calendar_page
     rules = tmp_path / 'rules.json'
     mark = {'at': '2000-01-01T00:00:00+09:00', 'decision': 'confirmed'}
@@ -262,24 +239,21 @@ def test_verified_rule_card_keeps_current_and_future_together(dataset, feed, tmp
         try:
             page.set_viewport_size({'width': 390, 'height': 844})
             page.goto(url + '/#erp')
-            card = page.get_by_role('article', name='가상 보험 기준')
-            expect(card).to_have_count(1)
-            expect(card.get_by_text('가상 현행 기준', exact=True)).to_be_visible()
-            expect(card.get_by_text('가상 예정 기준', exact=True)).to_be_visible()
-            expect(card.get_by_role('link', name='현행 공식 원문', exact=False)).to_have_attribute('target', '_blank')
-            expect(card.get_by_text('가상 추가 변경')).to_be_hidden()
-            card.get_by_text('이후 변경 1건').press('Enter')
-            expect(card.get_by_text('가상 추가 변경')).to_be_visible()
-            card.get_by_text('기존 자료와 첨부 1건').click()
-            expect(card.get_by_role('link', name='별지 PDF', exact=False)).to_be_visible()
+            today = datetime.datetime.now(KST).date()
+            payload = page.request.get(f'{url}/data/erp-rules/{today}.json').json()
+            scope = payload['rules'][0]['scopes'][0]
+            assert scope['currentVersion']['ruleVersionId'] == 'current'
+            assert [version['ruleVersionId'] for version in scope['scheduledChanges']] == ['next', 'later']
+            expect(page.get_by_role('article', name='가상 보험 기준')).to_have_count(0)
             assert page.evaluate('document.documentElement.scrollWidth') <= 390
-            page.get_by_role('tab', name='법령 캘린더').click()
             expect(page.get_by_role('heading', level=1, name='법령 변경 캘린더')).to_be_visible()
         finally:
             support.keep_on_failure(request, log, page)
 
 
-def test_agency_news_overlays_erp_and_supports_mouse_keyboard_and_touch(dataset, tmp_path, calendar_pages, request):
+def test_agency_news_overlays_calendar_and_supports_mouse_keyboard_and_touch(
+    dataset, tmp_path, calendar_pages, request
+):
     page = calendar_pages(viewport={'width': 1280, 'height': 850})
     news_feed = tmp_path / 'agency-news.json'
     news = snapshot()
@@ -318,10 +292,9 @@ def test_agency_news_overlays_erp_and_supports_mouse_keyboard_and_touch(dataset,
             assert page.get_by_role('main').bounding_box()['width'] == width
             assert requests and all(path.startswith(url + '/') for path in requests)
 
-            page.get_by_role('heading', level=1, name='ERP 자료').click()
+            page.get_by_role('heading', level=1, name='법령 변경 캘린더').click()
             expect(panel).to_have_count(0)
-            page.get_by_role('link', name='홈택스 공식 홈').focus()
-            page.keyboard.press('Tab')
+            page.get_by_role('button', name='국가법령정보센터', exact=True).focus()
             page.keyboard.press('Tab')
             expect(button).to_be_focused()
             expect(panel).to_be_visible()

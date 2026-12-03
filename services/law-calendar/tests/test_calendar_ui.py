@@ -49,7 +49,7 @@ def demo(development, calendar_page, request):
     support.keep_on_failure(request, log, calendar_page)
 
 
-@pytest.mark.parametrize('width', [390, 1280])
+@pytest.mark.parametrize('width', [320, 390, 768, 1440])
 def test_tax_schedule_is_visible_and_keyboard_accessible(dataset, tmp_path, calendar_page, width):
     feed = tmp_path / 'tax-snapshot.json'
     official = NTS_HOST + year_path(2026)
@@ -89,6 +89,21 @@ def test_tax_schedule_is_visible_and_keyboard_accessible(dataset, tmp_path, cale
     page.clock.install(time=datetime.datetime(2026, 11, 29, tzinfo=datetime.UTC))
     with support.serve(tmp_path, development=False, database=dataset, daily_feed=feed) as (url, _):
         page.goto(url)
+        calendar = page.get_by_role('region', name='2026년 11월', exact=True)
+        hold = page.get_by_role('button', name='보류 목록', exact=True)
+        right = lambda locator: locator.bounding_box()['x'] + locator.bounding_box()['width']
+        assert abs(right(calendar) - right(hold)) <= 1
+        expect(page.locator('#lc-key-help')).to_be_hidden()
+        status = page.get_by_role('region', name='데이터 확인 상태')
+        assert status.evaluate('(element) => !!element.closest("footer")')
+        assert page.get_by_text('국세청 세무일정 확인', exact=False).evaluate(
+            '(element) => !!element.closest("footer")'
+        )
+        news = page.get_by_role('complementary', name='기관별 최신 소식')
+        assert news.evaluate('(element) => getComputedStyle(element).position') == (
+            'fixed' if width > 700 else 'static'
+        )
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         day = page.get_by_role('button', name='2026년 11월 30일, 시행 0건, 세무일정 1건')
         expect(day.get_by_text('세무 1')).to_be_visible()
         page.get_by_role('button', pressed=True).focus()
@@ -271,7 +286,7 @@ def test_date_sheet_history_matches_the_visible_layers(mobile_sheet_page):
 
 
 @pytest.mark.parametrize('mobile_sheet_page', [True, False], indirect=True, ids=['navigation', 'history'])
-def test_date_sheet_forward_from_erp_without_a_new_date_tap(mobile_sheet_page):
+def test_date_sheet_forward_from_legacy_erp_bookmark_without_a_new_date_tap(mobile_sheet_page):
     page = mobile_sheet_page
     page.get_by_role('button', name='2026년 11월 5일, 시행 4건').tap()
     sheet = page.get_by_role('dialog', name='2026년 11월 5일')
@@ -281,9 +296,9 @@ def test_date_sheet_forward_from_erp_without_a_new_date_tap(mobile_sheet_page):
     page.go_back(timeout=3000)
     page.go_back(timeout=3000)
     expect(sheet).not_to_be_visible(timeout=3000)
-    erp = page.get_by_role('tab', name='ERP 자료')
-    erp.tap()
-    expect(erp).to_have_attribute('aria-selected', 'true', timeout=3000)
+    page.evaluate("history.replaceState(history.state, '', '#erp'); dispatchEvent(new HashChangeEvent('hashchange'))")
+    expect(page.get_by_role('tab', name='ERP 자료')).to_have_count(0)
+    page.wait_for_function("location.hash === ''", timeout=3000)
     page.go_forward(timeout=3000)
     expect(sheet).to_be_visible(timeout=3000)
     page.go_forward(timeout=3000)
@@ -329,7 +344,7 @@ def test_date_sheet_back_skips_stale_layers_from_unpositioned_hash(mobile_sheet_
     page.evaluate('(hash) => { location.hash = hash }', tail_hash)
     page.clock.set_fixed_time(datetime.datetime(2026, 11, 6, tzinfo=datetime.UTC))
     page.reload(timeout=5000)
-    tail = base.split('#')[0] + '#' + tail_hash
+    tail = base.split('#')[0] + ('#' + tail_hash if tail_hash != 'erp' else '')
     expect(page).to_have_url(tail, timeout=3000)
     assert page.evaluate('window.navigation === undefined')
 
@@ -341,7 +356,9 @@ def test_date_sheet_back_skips_stale_layers_from_unpositioned_hash(mobile_sheet_
     expect(page).to_have_url(base, timeout=3000)
     expect(page.get_by_role('heading', name='2026년 11월 6일', exact=True)).to_be_visible(timeout=3000)
     expect(page.get_by_role('dialog')).to_have_count(0, timeout=3000)
-    assert tail not in visited
+    if tail_hash != 'erp':
+        assert tail not in visited
+    assert not any(url.endswith('#erp') for url in visited)
 
 
 def test_date_sheet_close_inputs_and_inline_detail_back(mobile_sheet_page):

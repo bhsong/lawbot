@@ -19,7 +19,7 @@ from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
-from law_calendar import admin, auto_publish, erp_rules, news
+from law_calendar import admin, auto_publish, erp_rules, forms, news
 from law_calendar.automation import REASONS
 from law_calendar.db import read_database
 from law_calendar.models import (
@@ -32,6 +32,7 @@ from law_calendar.models import (
     ErpUpdates,
     HoldPage,
     PublicDetail,
+    PublicFormChanges,
     PublicTaxSchedule,
 )
 from law_calendar.settings import DAILY_KEY, DB_KEY, load_environment
@@ -137,7 +138,10 @@ def create_app(
     def calendar_index(response: Response):
         schedule = read_tax_schedule(response)
         with read_database(database) as conn:
-            rows = conn.execute('SELECT DISTINCT substr(event_on, 1, 7) FROM public_calendar_events').fetchall()
+            rows = conn.execute(
+                'SELECT DISTINCT substr(event_on,1,7) FROM public_calendar_events '
+                'UNION SELECT DISTINCT substr(event_on,1,7) FROM form_changes'
+            ).fetchall()
         today = erp_rules.today_kst()
         first = today.replace(day=1)
         nearby = (first - timedelta(days=1), first, first + timedelta(days=31))
@@ -149,6 +153,16 @@ def create_app(
             'months': sorted(months),
             'erpRuleDates': [(today + timedelta(days=offset)).isoformat() for offset in range(-1, 3)],
         }
+
+    @app.get('/api/form-changes', response_model=PublicFormChanges)
+    def form_changes(month: str):
+        start, end = month_bounds(month)
+        with read_database(database) as conn:
+            rows = conn.execute(
+                'SELECT * FROM form_changes WHERE event_on BETWEEN ? AND ? ORDER BY event_on,law_name,form_id,id',
+                (start, end),
+            ).fetchall()
+        return {'items': [forms.form_data(row) for row in rows]}
 
     @app.get('/api/law-events', response_model=ChangePage, response_model_exclude_unset=True)
     def events(

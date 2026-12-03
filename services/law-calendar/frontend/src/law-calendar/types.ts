@@ -1,10 +1,11 @@
 import type { CalendarChange, CalendarDay } from '@lawbot/ui'
-import type { HoldPage, PublicTaxSchedule } from './api-types'
+import type { HoldPage, PublicFormChange, PublicTaxSchedule } from './api-types'
 
 export interface CalendarSnapshot {
   counts?: CalendarDay[]
   changes: CalendarChange[]
   tax?: PublicTaxSchedule | null
+  forms?: PublicFormChange[] | null
   demo: boolean
   delayed: boolean
   collectedAt: string | null

@@ -393,10 +393,10 @@ def test_v9_removes_assembly_and_preserves_law_holds_audits_and_backup(v8_assemb
         law_run = conn.execute("SELECT * FROM import_runs WHERE id='law-failure'").fetchone()
         legacy_run = conn.execute("SELECT * FROM import_runs WHERE id='legacy-failure'").fetchone()
     migrate(database)
-    assert CURRENT_VERSION == 9
-    assert tuple(SUPPORTED_VERSIONS) == (9,)
+    assert CURRENT_VERSION == 10
+    assert tuple(SUPPORTED_VERSIONS) == (10,)
     with sqlite3.connect(database) as conn:
-        assert conn.execute('PRAGMA user_version').fetchone() == (9,)
+        assert conn.execute('PRAGMA user_version').fetchone() == (CURRENT_VERSION,)
         assert [row[1] for row in conn.execute('PRAGMA table_info(change_events)')] == [
             'id',
             'law_id',
@@ -459,7 +459,7 @@ def test_v9_new_database_contains_only_law_schema(tmp_path):
     database = tmp_path / 'new.db'
     migrate(database)
     with sqlite3.connect(database) as conn:
-        assert conn.execute('PRAGMA user_version').fetchone() == (9,)
+        assert conn.execute('PRAGMA user_version').fetchone() == (CURRENT_VERSION,)
         assert not conn.execute("SELECT name FROM sqlite_master WHERE name LIKE '%assembly%'").fetchall()
 
 
@@ -543,9 +543,10 @@ def test_v9_migration_checks_integrity_before_its_single_commit(v8_assembly_data
     statements = [statement.strip().rstrip(';') for statement in statements]
     assert statements.count('BEGIN IMMEDIATE') == 1
     assert statements.count('COMMIT') == 1
-    assert statements.index('PRAGMA quick_check') < statements.index('PRAGMA user_version=9')
-    assert statements.index('PRAGMA foreign_key_check') < statements.index('PRAGMA user_version=9')
-    assert statements.index('PRAGMA user_version=9') < statements.index('COMMIT')
+    version_statement = f'PRAGMA user_version={CURRENT_VERSION}'
+    assert statements.index('PRAGMA quick_check') < statements.index(version_statement)
+    assert statements.index('PRAGMA foreign_key_check') < statements.index(version_statement)
+    assert statements.index(version_statement) < statements.index('COMMIT')
 
 
 def test_v9_assembly_backup_is_never_overwritten(v8_assembly_database):

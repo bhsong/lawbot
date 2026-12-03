@@ -2,11 +2,12 @@ import { useEffect, useLayoutEffect, useRef } from 'react'
 import type { KeyboardEvent, ReactNode, RefObject } from 'react'
 import { dateLabel } from '@lawbot/ui'
 import type { CalendarChange } from '@lawbot/ui'
-import type { PublicTaxSchedule } from './api-types'
+import type { PublicFormChange, PublicTaxSchedule } from './api-types'
+import { FormChanges } from './FormChanges'
 
-export function DateSheet({ date, changes, taxItems, demo, calendar, status, limit, scrollTop, lastChangeId,
+export function DateSheet({ date, changes, taxItems, formItems, demo, calendar, status, limit, scrollTop, lastChangeId,
   detailStep, onLimitChange, onOpen, onClose }: {
-  date: string; changes: CalendarChange[]; taxItems: PublicTaxSchedule['items']; demo: boolean
+  date: string; changes: CalendarChange[]; taxItems: PublicTaxSchedule['items']; formItems: PublicFormChange[]; demo: boolean
   calendar: RefObject<HTMLDivElement | null>; status: ReactNode
   limit: number; scrollTop: number; lastChangeId?: string; detailStep: boolean
   onLimitChange: (limit: number) => void
@@ -87,6 +88,7 @@ export function DateSheet({ date, changes, taxItems, demo, calendar, status, lim
           <a href={item.sourceUrl} target="_blank" rel="noopener noreferrer">국세청 원문 ↗</a>
         </li>)}</ul>
       </section>}
+      <FormChanges items={formItems} />
     </div>
   </dialog>
 }
