@@ -146,11 +146,12 @@ def gate(retriever, answer: list[dict], csv: Path | bytes) -> list[str]:
 def gate_against_current(
     answer: list[dict], candidate: Path | bytes, current: Path | bytes, candidate_rows: Path | bytes | None = None
 ) -> tuple[list[str], list[str]]:
-    """(막을 조문, 기존 데이터에서도 검색되지 않아 막지 않는 조문).
+    """Return (blocking_articles, known_unreachable_articles) compared against current data.
 
-    후보에서 검색되지 않은 조문만 현재 데이터에서 같은 규칙으로 다시 검사한다.
-    현재 데이터에서도 검색되지 않던 조문은 이번 갱신이 나쁘게 만든 것이 아니므로 막지 않는다.
-    현재 데이터에 없던 조문이나 현재 데이터에서는 검색되던 조문은 막는다.
+    Only articles missing from the candidate search are re-checked against the current
+    data using the same rule. Articles already unreachable in the current data are
+    reported without blocking the update; newly degraded or newly added unreachable
+    articles still block.
     """
     missing = gate(make_retriever(candidate), answer, candidate if candidate_rows is None else candidate_rows)
     if not missing:
