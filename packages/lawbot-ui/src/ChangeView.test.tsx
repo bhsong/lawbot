@@ -131,3 +131,60 @@ test('EventList annotates actual changed clauses on whole-article entries', () =
   render(<EventList changes={[multiClause]} onOpen={vi.fn()} />)
   expect(screen.getByText(/실제 변경: 제17호/)).toBeVisible()
 })
+
+test('includes substantively changed intro text alongside changed items', () => {
+  const withIntroChange: CalendarChange = {
+    ...storedChange,
+    article: '제12조',
+    before: [
+      '##### 제12조',
+      '',
+      '지급 기한은 10일 이내로 한다.',
+      '',
+      '  1\\. 기존 첫째 호',
+      '  2\\. 안 바뀐 둘째 호',
+    ].join('\n'),
+    after: [
+      '##### 제12조',
+      '',
+      '지급 기한은 20일 이내로 한다.',
+      '',
+      '  1\\. 변경된 첫째 호',
+      '  2\\. 안 바뀐 둘째 호',
+    ].join('\n'),
+  }
+  renderChange(withIntroChange)
+  expect(screen.getByText(/실제 변경 구간:.*본문, 제1호/)).toBeVisible()
+  const comparison = screen.getByRole('group', { name: '저장 원문 비교' })
+  expect(comparison.textContent).toContain('20일')
+  expect(comparison.textContent).toContain('변경된 첫째 호')
+  expect(comparison.textContent).not.toContain('안 바뀐 둘째 호')
+})
+
+test('preserves original document order when an inserted item precedes a modified item', () => {
+  const insertedMiddle: CalendarChange = {
+    ...storedChange,
+    article: '제12조',
+    before: [
+      '##### 제12조',
+      '',
+      '  1\\. 유지 첫째 호',
+      '  2\\. 기존 둘째 호',
+      '  3\\. 유지 셋째 호',
+    ].join('\n'),
+    after: [
+      '##### 제12조',
+      '',
+      '  1\\. 유지 첫째 호',
+      '  1의2\\. 신설 호',
+      '  2\\. 변경 둘째 호',
+      '  3\\. 유지 셋째 호',
+    ].join('\n'),
+  }
+  renderChange(insertedMiddle)
+  expect(screen.getByText(/실제 변경 구간:.*제1호의2, 제2호/)).toBeVisible()
+  const comparison = screen.getByRole('group', { name: '저장 원문 비교' })
+  const afterPre = comparison.querySelectorAll('pre')[1].textContent ?? ''
+  expect(afterPre.indexOf('1의2\\. 신설 호')).toBeLessThan(afterPre.indexOf('2\\. 변경 둘째 호'))
+  expect(afterPre).not.toContain('…')
+})

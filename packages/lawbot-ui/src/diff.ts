@@ -311,56 +311,42 @@ export function extractChangedSections(before: string | null, after: string | nu
     }
   }
 
-  const nonIntroSubstantive = order.filter((k) => {
-    if (!substantiveKeys.has(k)) return false
-    const sec = newMap.get(k) ?? oldMap.get(k)!
-    return !sec.isIntro
-  })
-  const selectedKeys = new Set(
-    nonIntroSubstantive.length > 0 ? nonIntroSubstantive : order.filter((k) => changedKeys.has(k)),
-  )
+  const selectedKeys = new Set(substantiveKeys.size > 0 ? substantiveKeys : changedKeys)
   const unchangedCount = order.filter((k) => !selectedKeys.has(k)).length
   if (selectedKeys.size === 0 || unchangedCount === 0) {
     return { hasFocusView: false, labels: [], focusedBefore: before, focusedAfter: after }
   }
 
-  const labels: string[] = []
-  const beforeParts: string[] = []
-  const afterParts: string[] = []
-  let omittedBefore = false
-  let omittedAfter = false
+  function collectSide(sections: Section[]): string {
+    const parts: string[] = []
+    let omitted = false
+    for (const sec of sections) {
+      if (!selectedKeys.has(sec.key)) {
+        if (parts.length > 0) omitted = true
+        continue
+      }
+      if (omitted) {
+        parts.push('…')
+        omitted = false
+      }
+      parts.push(sec.text)
+    }
+    return parts.join('\n\n')
+  }
 
-  for (const key of order) {
-    if (!selectedKeys.has(key)) {
-      if (beforeParts.length > 0) omittedBefore = true
-      if (afterParts.length > 0) omittedAfter = true
-      continue
-    }
-    const o = oldMap.get(key)
-    const n = newMap.get(key)
-    const label = (n ?? o)!.label
-    if (!labels.includes(label)) labels.push(label)
-    if (o) {
-      if (omittedBefore) {
-        beforeParts.push('…')
-        omittedBefore = false
-      }
-      beforeParts.push(o.text)
-    }
-    if (n) {
-      if (omittedAfter) {
-        afterParts.push('…')
-        omittedAfter = false
-      }
-      afterParts.push(n.text)
-    }
+  const labels: string[] = []
+  for (const sec of newSections) {
+    if (selectedKeys.has(sec.key) && !labels.includes(sec.label)) labels.push(sec.label)
+  }
+  for (const sec of oldSections) {
+    if (selectedKeys.has(sec.key) && !newMap.has(sec.key) && !labels.includes(sec.label)) labels.push(sec.label)
   }
 
   return {
     hasFocusView: true,
     labels,
-    focusedBefore: beforeParts.join('\n\n'),
-    focusedAfter: afterParts.join('\n\n'),
+    focusedBefore: collectSide(oldSections),
+    focusedAfter: collectSide(newSections),
   }
 }
 
