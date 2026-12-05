@@ -109,9 +109,9 @@ probe() {
         fi
         sleep 1
     done
-    if kill -TERM -- "-$probe_pid" 2>/dev/null; then
+    if kill -TERM -"$probe_pid" 2>/dev/null; then
         sleep 1
-        kill -KILL -- "-$probe_pid" 2>/dev/null
+        kill -KILL -"$probe_pid" 2>/dev/null
     fi
     wait "$probe_pid" 2>/dev/null
     return 1
