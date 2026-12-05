@@ -4,7 +4,11 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - '**/*.md'
   pull_request:
+    paths-ignore:
+      - '**/*.md'
 
 permissions:
   contents: read
@@ -15,8 +19,8 @@ concurrency:
 
 jobs:
   test:
-    # uv.lock은 macOS 전용으로 풀이되어 있으므로(tool.uv.environments) Apple Silicon 러너 사용
-    runs-on: macos-15
+    # Run default CI on Linux; Apple Silicon MLX tests run locally on Mac mini
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -97,11 +101,11 @@ jobs:
       - name: 브라우저 캐시 (브라우저 E2E e2e_stub용 Chromium)
         uses: actions/cache@v6
         with:
-          path: ~/Library/Caches/ms-playwright
+          path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('uv.lock') }}
 
       - name: Chromium 설치 (playwright 버전은 uv.lock 그대로)
-        run: uv run playwright install chromium
+        run: uv run playwright install --with-deps chromium
 
       - name: 테스트 (브라우저 E2E 대역 e2e_stub 포함, 실제 모델 e2e_live 제외)
         run: uv run pytest --junitxml=pytest-report.xml

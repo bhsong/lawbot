@@ -20,9 +20,18 @@ lawbot-model-server = { workspace = true }
 law-monitor = { workspace = true }
 lawbot-common = { workspace = true }
 lawbot-tools = { workspace = true }
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
 
 [tool.uv]
-environments = ["sys_platform == 'darwin'"]   # mlx는 macOS용: 잠금 파일을 macOS 기준으로만 풀이
+environments = [
+    "sys_platform == 'darwin'",
+    "sys_platform == 'linux' and platform_machine == 'x86_64'",
+]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
 
 [dependency-groups]
 dev = [
@@ -46,6 +55,7 @@ filterwarnings = [
 ]
 markers = [
     "models: 실제 모델 파일(models/)과 Apple Silicon이 필요한 테스트",
+    "mlx: Apple Silicon MLX가 필요한 단위 테스트 (Linux CI 제외, 로컬 macOS에서 실행)",
     "integration: 실제 웹앱 서버를 별도 프로세스로 띄우는 테스트 (127.0.0.1만 접속)",
     "network: 실제 외부 API·git 저장소에 접속하는 테스트 (services/monitor, 기본 실행에서 제외)",
     "e2e_stub: 브라우저 E2E: 실제 임베딩·리랭크 서버 앱+가짜 모델 및 별도 가짜 생성 서버 (127.0.0.1만, 기본 실행·CI 포함)",
