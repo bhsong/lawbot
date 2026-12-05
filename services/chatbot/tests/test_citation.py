@@ -278,3 +278,92 @@ def test_concise_marks_each_original_occurrence_only_after_completion():
     assert '🙂 근로기준법 제999조 제2항⚠확인되지 않은 인용에 따릅니다(제999조⚠확인되지 않은 인용).' in shown
     assert '사회복지사업법 제26조제1호⚠확인되지 않은 인용' in shown
     assert '근거: 근로기준법 제26조(해고의 예고)' in shown
+
+
+# ---- clause-level highlight spans ----
+def test_cited_highlights_match_paragraph_item_and_subitem():
+    body = (
+        '① 사용자는 1년간 80퍼센트 이상 출근한 근로자에게 15일의 유급휴가를 주어야 한다.\n'
+        '② 사용자는 계속하여 근로한 기간이 1년 미만인 근로자에게 1개월 개근 시 1일의 유급휴가를 주어야 한다.\n'
+        '④ 다음 각 호의 어느 하나에 해당하는 경우는 제외한다.\n'
+        '1. 첫째 호 내용\n'
+        '2. 둘째 호 내용\n'
+        '3. 셋째 호 내용\n'
+        '가. 셋째 호 가목\n'
+        '나. 셋째 호 나목'
+    )
+    h = {
+        'law': '근로기준법',
+        'article_id': '제60조',
+        'title': '연차 유급휴가',
+        'doc': f'근로기준법 제60조(연차 유급휴가)\n{body}',
+    }
+
+    spans = ci.cited_highlights(
+        '【결론】근로기준법 제60조제1항에 따라 15일입니다.\n【근거 조문】근로기준법 제60조제1항', [h]
+    )
+    assert [body[s:e] for s, e in spans[('근로기준법', '제60조')]] == [
+        '① 사용자는 1년간 80퍼센트 이상 출근한 근로자에게 15일의 유급휴가를 주어야 한다.'
+    ]
+
+    spans_item = ci.cited_highlights('근로기준법 제60조 제4항 제3호에 해당합니다.', [h])
+    assert [body[s:e] for s, e in spans_item[('근로기준법', '제60조')]] == [
+        '3. 셋째 호 내용\n가. 셋째 호 가목\n나. 셋째 호 나목'
+    ]
+
+    spans_sub = ci.cited_highlights('근로기준법 제60조제4항제3호가목에 해당합니다.', [h])
+    assert [body[s:e] for s, e in spans_sub[('근로기준법', '제60조')]] == ['가. 셋째 호 가목']
+
+    spans_multi = ci.cited_highlights('근로기준법 제60조 제1항 및 제2항, 제60조제4항제1호·제3호가목', [h])
+    assert [body[s:e] for s, e in spans_multi[('근로기준법', '제60조')]] == [
+        '① 사용자는 1년간 80퍼센트 이상 출근한 근로자에게 15일의 유급휴가를 주어야 한다.\n'
+        '② 사용자는 계속하여 근로한 기간이 1년 미만인 근로자에게 1개월 개근 시 1일의 유급휴가를 주어야 한다.',
+        '1. 첫째 호 내용',
+        '가. 셋째 호 가목',
+    ]
+
+
+def test_cited_highlights_skip_whole_article_and_support_item_only_articles():
+    body = '이 법에서 사용하는 용어의 뜻은 다음과 같다.\n1. "근로자"란\n1의2. "가지호"란\n2. "사용자"란'
+    h = {
+        'law': '근로기준법',
+        'article_id': '제2조',
+        'title': '정의',
+        'doc': f'근로기준법 제2조(정의)\n{body}',
+    }
+    assert ci.cited_highlights('근로기준법 제2조에 따릅니다.', [h]) == {}
+    assert ci.cited_highlights('근로기준법 제2조제1항에 따릅니다.', [h]) == {}
+    spans = ci.cited_highlights('근로기준법 제2조제1항제1호의2 및 제2호에 따릅니다.', [h])
+    assert [body[s:e] for s, e in spans[('근로기준법', '제2조')]] == ['1의2. "가지호"란\n2. "사용자"란']
+
+
+def test_cited_highlights_expand_ranges_and_skip_unsupported_ranges():
+    body = (
+        '① 첫째 항\n② 둘째 항\n③ 셋째 항\n④ 넷째 항\n1. 첫째 호\n2. 둘째 호\n3. 셋째 호\n가. 가목\n나. 나목\n다. 다목'
+    )
+    h = {
+        'law': '근로기준법',
+        'article_id': '제60조',
+        'title': '연차 유급휴가',
+        'doc': f'근로기준법 제60조(연차 유급휴가)\n{body}',
+    }
+
+    r1 = ci.cited_highlights('근로기준법 제60조제1항부터 제3항까지에 따릅니다.', [h])
+    assert [body[s:e] for s, e in r1[('근로기준법', '제60조')]] == ['① 첫째 항\n② 둘째 항\n③ 셋째 항']
+
+    r2 = ci.cited_highlights('근로기준법 제60조 제1항 내지 제3항을 적용합니다.', [h])
+    assert [body[s:e] for s, e in r2[('근로기준법', '제60조')]] == ['① 첫째 항\n② 둘째 항\n③ 셋째 항']
+
+    r3 = ci.cited_highlights('근로기준법 제60조제4항제1호부터 제3호까지 중 가목부터 다목까지', [h])
+    assert [body[s:e] for s, e in r3[('근로기준법', '제60조')]] == [
+        '1. 첫째 호\n2. 둘째 호\n3. 셋째 호\n가. 가목\n나. 나목\n다. 다목'
+    ]
+
+    r4 = ci.cited_highlights('근로기준법 제60조제4항제3호가목~다목에 해당합니다.', [h])
+    assert [body[s:e] for s, e in r4[('근로기준법', '제60조')]] == ['가. 가목\n나. 나목\n다. 다목']
+
+    # Unsupported cross-article or branched ranges must not partially highlight only the start clause.
+    assert ci.cited_highlights('근로기준법 제60조제1항부터 제61조제2항까지 적용됩니다.', [h]) == {}
+    assert ci.cited_highlights('근로기준법 제60조제4항제1호의2부터 제3호까지 적용됩니다.', [h]) == {}
+    assert ci.cited_highlights('근로기준법 제60조제1항부터 제1000000000항까지 적용됩니다.', [h]) == {}
+    assert ci.cited_highlights('근로기준법 제60조제4항제1호부터 제1000000000호까지 적용됩니다.', [h]) == {}

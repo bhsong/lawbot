@@ -34,6 +34,7 @@ from lawbot import auth as auth_logic
 from lawbot.answer_format import calculator_evidence, concise, review_answer
 from lawbot.api_client import MODEL_RECOVERY, ModelRecoveryError, ModelServerError
 from lawbot.calc_gate import is_calculation_question
+from lawbot.citation import cited_highlights, hit_law
 from lawbot.decree import is_decree
 from lawbot.hits import Timing
 from lawbot.inference import REQUEST_ID, failure_fields
@@ -146,19 +147,30 @@ def sse(event, data):
     return f'event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n'
 
 
-def source_item(h):
-    return {
+def source_item(h, highlights=None):
+    item = {
         'title': view.source_title(h),
         'scores': view.source_scores(h),
         'body': view.source_body(h),
         'decree': is_decree(h),
     }
+    if highlights:
+        item['highlights'] = [list(span) for span in highlights]
+    return item
 
 
-def sources_data(hits, cited=None, refused=False):
+def sources_data(hits, cited=None, refused=False, *, highlights=None):
+    hl_map = highlights or {}
     return {
         'groups': [
-            {'label': label, 'open': opened, 'items': [source_item(h) for h in group]}
+            {
+                'label': label,
+                'open': opened,
+                'items': [
+                    source_item(h, hl_map.get((hit_law(h), h['article_id'])) if label == view.CITED_LABEL else None)
+                    for h in group
+                ],
+            }
             for label, opened, group in view.source_groups(hits, cited, refused)
         ]
     }
@@ -255,11 +267,23 @@ def chat_events(app, question, remember=None, *, precheck=None):
                 yield from out or [(TICK, None)]
                 continue
             with trace.step('display') if trace is not None else nullcontext() as captured:
-                verdict, notice, text, used, refused = answer_display(raw, hits, st, calculated=calculated)
+                review = review_answer(raw, hits, verified=calculator_evidence(st.get('_calculation', {})))
+                verdict, notice, text, used, refused = answer_display(
+                    raw, hits, st, calculated=calculated, review=review
+                )
                 if captured is not None:
                     captured.update(verdict=verdict, text=text, notice=notice, cited=used, refused=refused)
             st['answer_verdict'] = verdict
-            yield 'sources', sources_data(hits) if notice else sources_data(hits, used, refused)
+            hl = (
+                cited_highlights(
+                    raw,
+                    used,
+                    spans=[(review.grounds, review.ground_cites), (review.conclusion, review.conclusion_cites)],
+                )
+                if not notice and not refused and used
+                else None
+            )
+            yield 'sources', sources_data(hits) if notice else sources_data(hits, used, refused, highlights=hl)
             yield from changed('stats', {'text': view.fmt_stats(spec.label, stage, st)})
             tid = None
             if remember is not None and notice is None:

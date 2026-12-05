@@ -364,3 +364,235 @@ def check_spans(
                 verdict = OUTSIDE
             out.append(CitationSpan(start, end, law, no, verdict, hit, attribution))
     return out
+
+
+# ---- clause-level highlight spans ----
+_CIRCLED_PARAGRAPHS = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳㉑㉒㉓㉔㉕㉖㉗㉘㉙㉚㉛㉜㉝㉞㉟㊱㊲㊳㊴㊵㊶㊷㊸㊹㊺㊻㊼㊽㊾㊿'
+_HANGUL_SUBITEMS = '가나다라마바사아자차카타파하'
+_BODY_PARAGRAPH = re.compile(rf'^([{_CIRCLED_PARAGRAPHS}])')
+_BODY_ITEM = re.compile(r'^([1-9]\d*(?:의[1-9]\d*)?)\.\s+')
+_BODY_SUBITEM = re.compile(r'^([가-하])\.\s+')
+_CLAUSE_TAIL = re.compile(
+    rf'(?:\s*(?:'
+    rf'부터\s*{_PART}(?:\s*{_PART})*(?:\s*까지)?'
+    rf'|(?:내지|[~∼～-])\s*{_PART}(?:\s*{_PART})*'
+    rf'|(?:·|ㆍ|・|,|및|와|과|또는)\s*{_PART}(?:\s*{_PART})*'
+    rf'))*'
+)
+_UNSUPPORTED_RANGE = re.compile(r'\s*(?:부터|내지|[~∼～])')
+_CLAUSE_TOKEN = re.compile(
+    r'제\s*(?P<para>\d+)\s*항'
+    r'|제\s*(?P<item>\d+(?:\s*의\s*\d+)?)\s*호(?:\s*의\s*(?P<item_sub>\d+))?'
+    r'|(?P<subitem>[가-하])\s*목'
+    r'|(?P<range>부터|내지|[~∼～-])'
+    r'|(?P<sep>[·ㆍ・,]|및|와|과|또는)'
+)
+
+ClauseRef = tuple[int | None, str | None, str | None]
+_MAX_CLAUSE_RANGE = len(_CIRCLED_PARAGRAPHS)
+
+
+def _expand_clause_range(start: ClauseRef, end: ClauseRef) -> list[ClauseRef] | None:
+    """Expand a simple paragraph, item, or subitem range; return None if unsupported."""
+    p1, i1, s1 = start
+    p2, i2, s2 = end
+    if i1 is None and i2 is None and s1 is None and s2 is None:
+        if p1 is not None and p2 is not None and 1 <= p1 <= p2 <= _MAX_CLAUSE_RANGE:
+            return [(p, None, None) for p in range(p1, p2 + 1)]
+        return None
+    if p1 == p2 and s1 is None and s2 is None:
+        if i1 is not None and i2 is not None and i1.isdigit() and i2.isdigit():
+            n1, n2 = int(i1), int(i2)
+            if 1 <= n1 <= n2 and (n2 - n1) < _MAX_CLAUSE_RANGE:
+                return [(p1, str(i), None) for i in range(n1, n2 + 1)]
+        return None
+    if (
+        p1 == p2
+        and i1 == i2
+        and s1 is not None
+        and s2 is not None
+        and s1 in _HANGUL_SUBITEMS
+        and s2 in _HANGUL_SUBITEMS
+    ):
+        idx1, idx2 = _HANGUL_SUBITEMS.index(s1), _HANGUL_SUBITEMS.index(s2)
+        if idx1 <= idx2:
+            return [(p1, i1, ch) for ch in _HANGUL_SUBITEMS[idx1 : idx2 + 1]]
+    return None
+
+
+def _parse_clause_refs(tail: str) -> list[ClauseRef] | None:
+    """Parse paragraph/item/subitem selectors following an article number.
+
+    Returns None when a range expression cannot be expanded reliably so callers
+    avoid highlighting only the range start.
+    """
+    refs: list[ClauseRef] = []
+    seen: set[ClauseRef] = set()
+    cur_p: int | None = None
+    cur_i: str | None = None
+    cur_s: str | None = None
+    has_part = False
+    range_start: ClauseRef | None = None
+
+    def append_ref(ref: ClauseRef) -> None:
+        if ref not in seen:
+            seen.add(ref)
+            refs.append(ref)
+
+    def flush() -> bool:
+        nonlocal has_part, range_start
+        if not has_part:
+            return True
+        ref = (cur_p, cur_i, cur_s)
+        has_part = False
+        if range_start is not None:
+            expanded = _expand_clause_range(range_start, ref)
+            range_start = None
+            if expanded is None:
+                return False
+            for item in expanded:
+                append_ref(item)
+            return True
+        append_ref(ref)
+        return True
+
+    for m in _CLAUSE_TOKEN.finditer(tail):
+        if m['range']:
+            if range_start is not None:
+                return None
+            if not flush() or not refs:
+                return None
+            range_start = refs[-1]
+        elif m['sep']:
+            if range_start is not None:
+                if not flush():
+                    return None
+                if range_start is not None:
+                    return None
+            elif not flush():
+                return None
+        elif m['para']:
+            if has_part and (cur_p is not None or cur_i is not None or cur_s is not None):
+                if not flush():
+                    return None
+            cur_p = int(m['para'])
+            cur_i = None
+            cur_s = None
+            has_part = True
+        elif m['item']:
+            if has_part and (cur_i is not None or cur_s is not None):
+                if not flush():
+                    return None
+            base = re.sub(r'\s+', '', m['item'])
+            cur_i = f'{base}의{m["item_sub"]}' if m['item_sub'] else base
+            cur_s = None
+            has_part = True
+        elif m['subitem']:
+            if has_part and cur_s is not None:
+                if not flush():
+                    return None
+            cur_s = m['subitem']
+            has_part = True
+
+    if not flush() or range_start is not None:
+        return None
+    return refs
+
+
+def _highlight_body_spans(body: str, refs: list[ClauseRef]) -> list[tuple[int, int]]:
+    """Map parsed clause references to merged character spans inside an article body."""
+    if not body or not refs:
+        return []
+    parsed_lines: list[tuple[int, int, int, str | None, str | None]] = []
+    cur_p = 0
+    cur_i: str | None = None
+    cur_s: str | None = None
+    offset = 0
+    for line in body.splitlines(keepends=True):
+        if mp := _BODY_PARAGRAPH.match(line):
+            cur_p = _CIRCLED_PARAGRAPHS.index(mp[1]) + 1
+            cur_i = None
+            cur_s = None
+        elif mi := _BODY_ITEM.match(line):
+            cur_i = mi[1]
+            cur_s = None
+        elif ms := _BODY_SUBITEM.match(line):
+            cur_s = ms[1]
+        parsed_lines.append((offset, offset + len(line), cur_p, cur_i, cur_s))
+        offset += len(line)
+
+    has_paragraphs = any(p > 0 for _, _, p, _, _ in parsed_lines)
+
+    def matches(p: int, i: str | None, s: str | None, ref: ClauseRef) -> bool:
+        req_p, req_i, req_s = ref
+        if req_p is not None:
+            if has_paragraphs:
+                if p != req_p:
+                    return False
+            elif req_p != 1 or (req_i is None and req_s is None):
+                return False
+        if req_i is not None and i != req_i:
+            return False
+        if req_s is not None and s != req_s:
+            return False
+        return True
+
+    selected: list[tuple[int, int]] = []
+    for start, end, p, i, s in parsed_lines:
+        if any(matches(p, i, s, ref) for ref in refs):
+            if selected and selected[-1][1] == start:
+                selected[-1] = (selected[-1][0], end)
+            else:
+                selected.append((start, end))
+
+    out: list[tuple[int, int]] = []
+    for start, end in selected:
+        trimmed = body[start:end].rstrip('\r\n')
+        if trimmed:
+            out.append((start, start + len(trimmed)))
+    return out
+
+
+def cited_highlights(
+    answer: str,
+    hits: list[Hit],
+    spans: list[tuple[str, list[CitationSpan]]] | None = None,
+) -> dict[tuple[str, str], list[tuple[int, int]]]:
+    """Return body highlight spans keyed by (law, article_id) for cited clauses."""
+    sources = [(answer, check_spans(answer, hits))] if spans is None else spans
+    refs_by_key: dict[tuple[str, str], list[ClauseRef]] = {}
+    hit_by_key: dict[tuple[str, str], Hit] = {}
+
+    for text, cite_spans in sources:
+        for span in cite_spans:
+            if span.verdict != OK or span.hit is None:
+                continue
+            snippet = text[span.start : span.end]
+            head = re.search(rf'{_ARTICLE_HEAD}(?:\s*의\s*\d+)?', snippet)
+            if head is None:
+                continue
+            tail = snippet[head.end() :]
+            extra = _CLAUSE_TAIL.match(text, span.end)
+            tail_end = extra.end() if extra else span.end
+            if extra and extra[0]:
+                tail += extra[0]
+            if _UNSUPPORTED_RANGE.match(text, tail_end):
+                continue
+            refs = _parse_clause_refs(tail)
+            if not refs:
+                continue
+            k = (hit_law(span.hit), span.hit['article_id'])
+            hit_by_key[k] = span.hit
+            bucket = refs_by_key.setdefault(k, [])
+            for ref in refs:
+                if ref not in bucket:
+                    bucket.append(ref)
+
+    result: dict[tuple[str, str], list[tuple[int, int]]] = {}
+    for k, refs in refs_by_key.items():
+        doc = hit_by_key[k].get('doc', '')
+        body = doc.split('\n', 1)[1] if '\n' in doc else doc
+        hl = _highlight_body_spans(body, refs)
+        if hl:
+            result[k] = hl
+    return result
