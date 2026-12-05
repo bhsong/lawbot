@@ -188,3 +188,28 @@ test('preserves original document order when an inserted item precedes a modifie
   expect(afterPre.indexOf('1의2\\. 신설 호')).toBeLessThan(afterPre.indexOf('2\\. 변경 둘째 호'))
   expect(afterPre).not.toContain('…')
 })
+
+test('includes changed article title alongside changed paragraphs in focus view', () => {
+  const titleChanged: CalendarChange = {
+    ...storedChange,
+    article: '제12조',
+    before: [
+      '##### 제12조 (종전 제목)',
+      '',
+      '**①** 첫째 항 구판',
+      '**②** 둘째 항 유지',
+    ].join('\n'),
+    after: [
+      '##### 제12조 (개정 제목)',
+      '',
+      '**①** 첫째 항 신판',
+      '**②** 둘째 항 유지',
+    ].join('\n'),
+  }
+  renderChange(titleChanged)
+  expect(screen.getByText(/실제 변경 구간:.*조문 제목, 제1항/)).toBeVisible()
+  const comparison = screen.getByRole('group', { name: '저장 원문 비교' })
+  expect(comparison.textContent).toContain('개정 제목')
+  expect(comparison.textContent).toContain('첫째 항 신판')
+  expect(comparison.textContent).not.toContain('둘째 항 유지')
+})

@@ -220,6 +220,10 @@ function parseSections(text: string): Section[] {
 
   for (const line of lines) {
     if (!startedBody && HEADER_RE.test(line)) {
+      const trimmed = line.trim()
+      if (trimmed) {
+        sections.push({ key: 'header', label: '조문 제목', text: trimmed, isIntro: false })
+      }
       continue
     }
     const pm = PARA_RE.exec(line)
@@ -273,7 +277,9 @@ export function extractChangedSections(before: string | null, after: string | nu
   }
   const oldSections = parseSections(before)
   const newSections = parseSections(after)
-  if (oldSections.length <= 1 && newSections.length <= 1) {
+  const oldBodyCount = oldSections.filter((s) => s.key !== 'header').length
+  const newBodyCount = newSections.filter((s) => s.key !== 'header').length
+  if (oldBodyCount <= 1 && newBodyCount <= 1) {
     return { hasFocusView: false, labels: [], focusedBefore: before, focusedAfter: after }
   }
 
@@ -312,7 +318,7 @@ export function extractChangedSections(before: string | null, after: string | nu
   }
 
   const selectedKeys = new Set(substantiveKeys.size > 0 ? substantiveKeys : changedKeys)
-  const unchangedCount = order.filter((k) => !selectedKeys.has(k)).length
+  const unchangedCount = order.filter((k) => k !== 'header' && !selectedKeys.has(k)).length
   if (selectedKeys.size === 0 || unchangedCount === 0) {
     return { hasFocusView: false, labels: [], focusedBefore: before, focusedAfter: after }
   }
