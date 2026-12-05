@@ -1,13 +1,22 @@
+import { useState } from 'react'
+import { diffSegments, extractChangedSections, formatChangedLabels } from './diff'
 import type { CalendarChange } from './types'
 
 /** Preserve every code point; highlighting is display-only and never replaces source text. */
 export function highlightedText(text: string, other: string, tag: 'ins' | 'del') {
-  const chars = Array.from(text), reference = Array.from(other)
-  let start = 0, end = chars.length, otherEnd = reference.length
-  while (start < end && start < otherEnd && chars[start] === reference[start]) start++
-  while (end > start && otherEnd > start && chars[end - 1] === reference[otherEnd - 1]) { end--; otherEnd-- }
   const Tag = tag
-  return <>{chars.slice(0, start).join('')}<Tag>{chars.slice(start, end).join('')}</Tag>{chars.slice(end).join('')}</>
+  const segments = diffSegments(text, other)
+  return (
+    <>
+      {segments.map((seg, i) =>
+        seg.changed ? (
+          <Tag key={i}>{seg.text}</Tag>
+        ) : (
+          <span key={i}>{seg.text}</span>
+        ),
+      )}
+    </>
+  )
 }
 
 export function ChangeView({ change, demo, titleId, descriptionId }: {
@@ -15,6 +24,11 @@ export function ChangeView({ change, demo, titleId, descriptionId }: {
 }) {
   const storedComparison = !change.comparable && (change.before !== null || change.after !== null)
   const highlight = change.comparable || (change.before !== null && change.after !== null)
+  const sections = extractChangedSections(change.before, change.after)
+  const [showFull, setShowFull] = useState(false)
+  const focusActive = sections.hasFocusView && !showFull
+  const beforeDisplay = focusActive ? sections.focusedBefore : change.before
+  const afterDisplay = focusActive ? sections.focusedAfter : change.after
   const metadata = [
     ['공포일', change.promulgatedOn], ['시행일', change.effectiveOn],
     ['수집 시각', change.collectedAt], ['검증 시각', change.verifiedAt],
@@ -28,14 +42,23 @@ export function ChangeView({ change, demo, titleId, descriptionId }: {
       {!change.comparable && <p className="lc-warning">{storedComparison
         ? <><strong>저장 원문 비교</strong> · <span>시행 전후 효력 미검증</span></>
         : '비교 불가 · 저장된 원문이 없습니다.'}</p>}
+      {sections.hasFocusView && (
+        <div className="lc-view-bar">
+          <p className="lc-changed-scope">실제 변경 구간: {formatChangedLabels(sections.labels)}</p>
+          <div className="lc-view-toggle" role="group" aria-label="조문 보기 범위">
+            <button type="button" aria-pressed={!showFull} onClick={() => setShowFull(false)}>바뀐 부분만 보기</button>
+            <button type="button" aria-pressed={showFull} onClick={() => setShowFull(true)}>조문 전체 보기</button>
+          </div>
+        </div>
+      )}
       {(change.comparable || storedComparison) && <div className="lc-comparison" role="group"
         aria-label={storedComparison ? '저장 원문 비교' : '검증된 원문 비교'}>
         <section><h3>Before · {storedComparison ? '저장 구판' : '시행 직전'}</h3>
-          {change.before === null ? <p>{storedComparison ? '저장 구판 없음' : '신설 · 이전 조문 없음'}</p>
-            : <pre>{highlight ? highlightedText(change.before, change.after ?? '', 'del') : change.before}</pre>}</section>
+          {beforeDisplay === null ? <p>{storedComparison ? '저장 구판 없음' : '신설 · 이전 조문 없음'}</p>
+            : <pre>{highlight ? highlightedText(beforeDisplay, afterDisplay ?? '', 'del') : beforeDisplay}</pre>}</section>
         <section><h3>After · {storedComparison ? '저장 신판' : '시행 이후'}</h3>
-          {change.after === null ? <p>{storedComparison ? '저장 신판 없음' : '삭제 · 이후 조문 없음'}</p>
-            : <pre>{highlight ? highlightedText(change.after, change.before ?? '', 'ins') : change.after}</pre>}</section>
+          {afterDisplay === null ? <p>{storedComparison ? '저장 신판 없음' : '삭제 · 이후 조문 없음'}</p>
+            : <pre>{highlight ? highlightedText(afterDisplay, beforeDisplay ?? '', 'ins') : afterDisplay}</pre>}</section>
       </div>}
     <dl className="lc-metadata">{metadata.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value ?? '확인되지 않음'}</dd></div>)}</dl>
     {change.sourceUrl && /^https:\/\//.test(change.sourceUrl)
