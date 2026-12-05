@@ -368,59 +368,129 @@ def check_spans(
 
 # ---- clause-level highlight spans ----
 _CIRCLED_PARAGRAPHS = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳㉑㉒㉓㉔㉕㉖㉗㉘㉙㉚㉛㉜㉝㉞㉟㊱㊲㊳㊴㊵㊶㊷㊸㊹㊺㊻㊼㊽㊾㊿'
+_HANGUL_SUBITEMS = '가나다라마바사아자차카타파하'
 _BODY_PARAGRAPH = re.compile(rf'^([{_CIRCLED_PARAGRAPHS}])')
 _BODY_ITEM = re.compile(r'^([1-9]\d*(?:의[1-9]\d*)?)\.\s+')
 _BODY_SUBITEM = re.compile(r'^([가-하])\.\s+')
-_CLAUSE_TAIL = re.compile(rf'(?:\s*(?:·|ㆍ|・|,|및|와|과|또는)\s*{_PART}(?:\s*{_PART})*)*')
+_CLAUSE_TAIL = re.compile(
+    rf'(?:\s*(?:'
+    rf'부터\s*{_PART}(?:\s*{_PART})*(?:\s*까지)?'
+    rf'|(?:내지|[~∼～-])\s*{_PART}(?:\s*{_PART})*'
+    rf'|(?:·|ㆍ|・|,|및|와|과|또는)\s*{_PART}(?:\s*{_PART})*'
+    rf'))*'
+)
+_UNSUPPORTED_RANGE = re.compile(r'\s*(?:부터|내지|[~∼～])')
 _CLAUSE_TOKEN = re.compile(
     r'제\s*(?P<para>\d+)\s*항'
     r'|제\s*(?P<item>\d+(?:\s*의\s*\d+)?)\s*호(?:\s*의\s*(?P<item_sub>\d+))?'
     r'|(?P<subitem>[가-하])\s*목'
+    r'|(?P<range>부터|내지|[~∼～-])'
     r'|(?P<sep>[·ㆍ・,]|및|와|과|또는)'
 )
 
 ClauseRef = tuple[int | None, str | None, str | None]
 
 
-def _parse_clause_refs(tail: str) -> list[ClauseRef]:
-    """Parse paragraph/item/subitem selectors following an article number."""
+def _expand_clause_range(start: ClauseRef, end: ClauseRef) -> list[ClauseRef] | None:
+    """Expand a simple paragraph, item, or subitem range; return None if unsupported."""
+    p1, i1, s1 = start
+    p2, i2, s2 = end
+    if i1 is None and i2 is None and s1 is None and s2 is None:
+        if p1 is not None and p2 is not None and p1 <= p2:
+            return [(p, None, None) for p in range(p1, p2 + 1)]
+        return None
+    if p1 == p2 and s1 is None and s2 is None:
+        if i1 is not None and i2 is not None and i1.isdigit() and i2.isdigit() and int(i1) <= int(i2):
+            return [(p1, str(i), None) for i in range(int(i1), int(i2) + 1)]
+        return None
+    if (
+        p1 == p2
+        and i1 == i2
+        and s1 is not None
+        and s2 is not None
+        and s1 in _HANGUL_SUBITEMS
+        and s2 in _HANGUL_SUBITEMS
+    ):
+        idx1, idx2 = _HANGUL_SUBITEMS.index(s1), _HANGUL_SUBITEMS.index(s2)
+        if idx1 <= idx2:
+            return [(p1, i1, ch) for ch in _HANGUL_SUBITEMS[idx1 : idx2 + 1]]
+    return None
+
+
+def _parse_clause_refs(tail: str) -> list[ClauseRef] | None:
+    """Parse paragraph/item/subitem selectors following an article number.
+
+    Returns None when a range expression cannot be expanded reliably so callers
+    avoid highlighting only the range start.
+    """
     refs: list[ClauseRef] = []
     cur_p: int | None = None
     cur_i: str | None = None
     cur_s: str | None = None
     has_part = False
+    range_start: ClauseRef | None = None
 
-    def flush() -> None:
-        nonlocal has_part
-        if has_part:
-            ref = (cur_p, cur_i, cur_s)
-            if ref not in refs:
-                refs.append(ref)
-            has_part = False
+    def append_ref(ref: ClauseRef) -> None:
+        if ref not in refs:
+            refs.append(ref)
+
+    def flush() -> bool:
+        nonlocal has_part, range_start
+        if not has_part:
+            return True
+        ref = (cur_p, cur_i, cur_s)
+        has_part = False
+        if range_start is not None:
+            expanded = _expand_clause_range(range_start, ref)
+            range_start = None
+            if expanded is None:
+                return False
+            for item in expanded:
+                append_ref(item)
+            return True
+        append_ref(ref)
+        return True
 
     for m in _CLAUSE_TOKEN.finditer(tail):
-        if m['sep']:
-            flush()
+        if m['range']:
+            if range_start is not None:
+                return None
+            if not flush() or not refs:
+                return None
+            range_start = refs[-1]
+        elif m['sep']:
+            if range_start is not None:
+                if not flush():
+                    return None
+                if range_start is not None:
+                    return None
+            elif not flush():
+                return None
         elif m['para']:
             if has_part and (cur_p is not None or cur_i is not None or cur_s is not None):
-                flush()
+                if not flush():
+                    return None
             cur_p = int(m['para'])
             cur_i = None
             cur_s = None
             has_part = True
         elif m['item']:
             if has_part and (cur_i is not None or cur_s is not None):
-                flush()
+                if not flush():
+                    return None
             base = re.sub(r'\s+', '', m['item'])
             cur_i = f'{base}의{m["item_sub"]}' if m['item_sub'] else base
             cur_s = None
             has_part = True
         elif m['subitem']:
             if has_part and cur_s is not None:
-                flush()
+                if not flush():
+                    return None
             cur_s = m['subitem']
             has_part = True
-    flush()
+
+    if not flush() or range_start is not None:
+        return None
     return refs
 
 
@@ -498,8 +568,11 @@ def cited_highlights(
                 continue
             tail = snippet[head.end() :]
             extra = _CLAUSE_TAIL.match(text, span.end)
+            tail_end = extra.end() if extra else span.end
             if extra and extra[0]:
                 tail += extra[0]
+            if _UNSUPPORTED_RANGE.match(text, tail_end):
+                continue
             refs = _parse_clause_refs(tail)
             if not refs:
                 continue
