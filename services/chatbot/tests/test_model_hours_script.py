@@ -504,7 +504,8 @@ def test_use_triggered_start_retries_only_within_sixty_seconds(schedule, elapsed
 
 def test_launch_agent_uses_only_usage_triggers():
     path = ROOT / 'deploy/launchd/com.lawbot.model-hours.plist.example'
-    subprocess.run(['plutil', '-lint', '--', str(path)], check=True, capture_output=True)
+    if sys.platform == 'darwin':
+        subprocess.run(['plutil', '-lint', '--', str(path)], check=True, capture_output=True)
     config = plistlib.loads(path.read_bytes())
     assert config['RunAtLoad'] is True and not config.get('KeepAlive')
     assert config['ProgramArguments'] == [f'__PROD_DIR__/{SCRIPT.relative_to(ROOT)}', 'apply']
