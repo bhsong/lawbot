@@ -1,5 +1,6 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { ChangeView, highlightedText } from './ChangeView'
+import { EventList } from './EventList'
 import type { CalendarChange } from './types'
 
 test('highlighting preserves complete source text, newlines and Unicode', () => {
@@ -48,4 +49,167 @@ test('shows an available stored original without inferring a repeal or highlight
   expect(comparison.querySelector('pre')?.textContent).toBe(storedChange.before)
   expect(comparison.querySelector('del')).toBeNull()
   expect(within(comparison).queryByText(/삭제/)).not.toBeInTheDocument()
+})
+
+test('does not highlight unchanged middle clauses when two distant lines change', () => {
+  const before = [
+    '##### 제12조 (실비변상적 급여의 범위)',
+    '',
+    '다음 각 호의 것을 말한다. <개정 2025.12.31>',
+    '',
+    '  1\\. 안 바뀐 첫째 호 본문',
+    '  2\\. 안 바뀐 둘째 호 본문',
+    '  17\\. 「지방자치분권 및 지역균형발전에 관한 특별법」에 따른 이전지원금',
+  ].join('\n')
+  const after = [
+    '##### 제12조 (실비변상적 급여의 범위)',
+    '',
+    '다음 각 호의 것을 말한다. <개정 2025.12.31, 2026.12.1>',
+    '',
+    '  1\\. 안 바뀐 첫째 호 본문',
+    '  2\\. 안 바뀐 둘째 호 본문',
+    '  17\\. 「지방자치분권 및 균형성장에 관한 특별법」에 따른 이전지원금',
+  ].join('\n')
+
+  const { container } = render(<div>{highlightedText(after, before, 'ins')}</div>)
+  expect(container.textContent).toBe(after)
+  const inserted = Array.from(container.querySelectorAll('ins')).map((el) => el.textContent)
+  expect(inserted.join(' ')).not.toContain('안 바뀐 첫째 호 본문')
+  expect(inserted.join(' ')).not.toContain('안 바뀐 둘째 호 본문')
+  expect(inserted.some((s) => s?.includes('2026.12.1'))).toBe(true)
+  expect(inserted.some((s) => s?.includes('균형성장'))).toBe(true)
+})
+
+test('defaults to changed-only view for multi-clause articles and toggles to full article', () => {
+  const multiClause: CalendarChange = {
+    ...storedChange,
+    lawName: '소득세법 시행령',
+    article: '제12조',
+    summary: '제12조 변경 · 시행일 자동 확인',
+    before: [
+      '##### 제12조 (실비변상적 급여의 범위)',
+      '',
+      '다음 각 호의 것을 말한다. <개정 2025.12.31>',
+      '',
+      '  1\\. 안 바뀐 첫째 호',
+      '  2\\. 안 바뀐 둘째 호',
+      '  17\\. 「지방자치분권 및 지역균형발전에 관한 특별법」 이전지원금',
+    ].join('\n'),
+    after: [
+      '##### 제12조 (실비변상적 급여의 범위)',
+      '',
+      '다음 각 호의 것을 말한다. <개정 2025.12.31, 2026.12.1>',
+      '',
+      '  1\\. 안 바뀐 첫째 호',
+      '  2\\. 안 바뀐 둘째 호',
+      '  17\\. 「지방자치분권 및 균형성장에 관한 특별법」 이전지원금',
+    ].join('\n'),
+  }
+  renderChange(multiClause)
+  expect(screen.getByText(/실제 변경 구간:.*제17호/)).toBeVisible()
+  const comparison = screen.getByRole('group', { name: '저장 원문 비교' })
+  expect(comparison.textContent).toContain('17\\.')
+  expect(comparison.textContent).not.toContain('안 바뀐 첫째 호')
+
+  fireEvent.click(screen.getByRole('button', { name: '조문 전체 보기' }))
+  expect(comparison.textContent).toContain('안 바뀐 첫째 호')
+  expect(comparison.querySelectorAll('pre')[1].textContent).toBe(multiClause.after)
+
+  fireEvent.click(screen.getByRole('button', { name: '바뀐 부분만 보기' }))
+  expect(comparison.textContent).not.toContain('안 바뀐 첫째 호')
+})
+
+test('EventList annotates actual changed clauses on whole-article entries', () => {
+  const multiClause: CalendarChange = {
+    ...storedChange,
+    lawName: '소득세법 시행령',
+    article: '제12조',
+    summary: '제12조 변경 · 시행일 자동 확인',
+    before: '##### 제12조\n\n  1\\. 유지\n  17\\. 지역균형발전',
+    after: '##### 제12조\n\n  1\\. 유지\n  17\\. 균형성장',
+  }
+  render(<EventList changes={[multiClause]} onOpen={vi.fn()} />)
+  expect(screen.getByText(/실제 변경: 제17호/)).toBeVisible()
+})
+
+test('includes substantively changed intro text alongside changed items', () => {
+  const withIntroChange: CalendarChange = {
+    ...storedChange,
+    article: '제12조',
+    before: [
+      '##### 제12조',
+      '',
+      '지급 기한은 10일 이내로 한다.',
+      '',
+      '  1\\. 기존 첫째 호',
+      '  2\\. 안 바뀐 둘째 호',
+    ].join('\n'),
+    after: [
+      '##### 제12조',
+      '',
+      '지급 기한은 20일 이내로 한다.',
+      '',
+      '  1\\. 변경된 첫째 호',
+      '  2\\. 안 바뀐 둘째 호',
+    ].join('\n'),
+  }
+  renderChange(withIntroChange)
+  expect(screen.getByText(/실제 변경 구간:.*본문, 제1호/)).toBeVisible()
+  const comparison = screen.getByRole('group', { name: '저장 원문 비교' })
+  expect(comparison.textContent).toContain('20일')
+  expect(comparison.textContent).toContain('변경된 첫째 호')
+  expect(comparison.textContent).not.toContain('안 바뀐 둘째 호')
+})
+
+test('preserves original document order when an inserted item precedes a modified item', () => {
+  const insertedMiddle: CalendarChange = {
+    ...storedChange,
+    article: '제12조',
+    before: [
+      '##### 제12조',
+      '',
+      '  1\\. 유지 첫째 호',
+      '  2\\. 기존 둘째 호',
+      '  3\\. 유지 셋째 호',
+    ].join('\n'),
+    after: [
+      '##### 제12조',
+      '',
+      '  1\\. 유지 첫째 호',
+      '  1의2\\. 신설 호',
+      '  2\\. 변경 둘째 호',
+      '  3\\. 유지 셋째 호',
+    ].join('\n'),
+  }
+  renderChange(insertedMiddle)
+  expect(screen.getByText(/실제 변경 구간:.*제1호의2, 제2호/)).toBeVisible()
+  const comparison = screen.getByRole('group', { name: '저장 원문 비교' })
+  const afterPre = comparison.querySelectorAll('pre')[1].textContent ?? ''
+  expect(afterPre.indexOf('1의2\\. 신설 호')).toBeLessThan(afterPre.indexOf('2\\. 변경 둘째 호'))
+  expect(afterPre).not.toContain('…')
+})
+
+test('includes changed article title alongside changed paragraphs in focus view', () => {
+  const titleChanged: CalendarChange = {
+    ...storedChange,
+    article: '제12조',
+    before: [
+      '##### 제12조 (종전 제목)',
+      '',
+      '**①** 첫째 항 구판',
+      '**②** 둘째 항 유지',
+    ].join('\n'),
+    after: [
+      '##### 제12조 (개정 제목)',
+      '',
+      '**①** 첫째 항 신판',
+      '**②** 둘째 항 유지',
+    ].join('\n'),
+  }
+  renderChange(titleChanged)
+  expect(screen.getByText(/실제 변경 구간:.*조문 제목, 제1항/)).toBeVisible()
+  const comparison = screen.getByRole('group', { name: '저장 원문 비교' })
+  expect(comparison.textContent).toContain('개정 제목')
+  expect(comparison.textContent).toContain('첫째 항 신판')
+  expect(comparison.textContent).not.toContain('둘째 항 유지')
 })
