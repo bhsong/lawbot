@@ -91,11 +91,17 @@ within_readiness_budget() {
 }
 
 probe() {
-    # macOS /bin/sh gives the background job its own process group, even without a tty.
-    set -m
-    (cd "$prod_dir" && export LAWBOT_MODEL_USE_FILE= && exec uv run --frozen --no-sync python -m lawbot.check_deploy) >/dev/null 2>&1 &
-    probe_pid=$!
-    set +m
+    # Put the probe in its own process group so timeout/interrupt kills descendants on both macOS and Linux.
+    if command -v setsid >/dev/null 2>&1; then
+        setsid sh -c 'cd "$1" && export LAWBOT_MODEL_USE_FILE= && exec uv run --frozen --no-sync python -m lawbot.check_deploy' _ "$prod_dir" >/dev/null 2>&1 &
+        probe_pid=$!
+    else
+        # macOS /bin/sh gives the background job its own process group, even without a tty.
+        set -m
+        (cd "$prod_dir" && export LAWBOT_MODEL_USE_FILE= && exec uv run --frozen --no-sync python -m lawbot.check_deploy) >/dev/null 2>&1 &
+        probe_pid=$!
+        set +m
+    fi
     while [ "$interrupted" -eq 0 ] && within_readiness_budget; do
         if ! kill -0 "$probe_pid" 2>/dev/null; then
             wait "$probe_pid" 2>/dev/null
@@ -103,9 +109,9 @@ probe() {
         fi
         sleep 1
     done
-    if kill -TERM -- "-$probe_pid" 2>/dev/null; then
+    if kill -TERM -"$probe_pid" 2>/dev/null; then
         sleep 1
-        kill -KILL -- "-$probe_pid" 2>/dev/null
+        kill -KILL -"$probe_pid" 2>/dev/null
     fi
     wait "$probe_pid" 2>/dev/null
     return 1

@@ -1,9 +1,13 @@
 # services/model-server/tests/conftest.py  →  모델 서버 테스트 공통 설정 (모델 파일·네트워크 불필요)
 import socket
+import sys
 
 import pytest
 
 from .ms_fakes import reset_fakes
+
+if sys.platform != 'darwin':
+    collect_ignore = ['test_ms_rerank_mlx.py']
 
 ENV_KEYS = (
     'LAWBOT_MODEL_SERVER_PORT',

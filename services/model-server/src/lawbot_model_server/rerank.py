@@ -6,8 +6,8 @@
 from pathlib import Path
 from typing import Any
 
-import mlx.core as mx
-from mlx_lm import load
+import mlx.core as mx  # pyright: ignore[reportMissingImports]
+from mlx_lm import load  # pyright: ignore[reportMissingImports]
 
 # PREFIX·SUFFIX·MAX_LENGTH는 노트북 셀 3을 글자 그대로 옮긴 것 (바꾸면 실험 결과와 비교할 수 없음)
 MAX_LENGTH = 2560
