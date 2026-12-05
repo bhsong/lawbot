@@ -389,6 +389,7 @@ _CLAUSE_TOKEN = re.compile(
 )
 
 ClauseRef = tuple[int | None, str | None, str | None]
+_MAX_CLAUSE_RANGE = len(_CIRCLED_PARAGRAPHS)
 
 
 def _expand_clause_range(start: ClauseRef, end: ClauseRef) -> list[ClauseRef] | None:
@@ -396,12 +397,14 @@ def _expand_clause_range(start: ClauseRef, end: ClauseRef) -> list[ClauseRef] | 
     p1, i1, s1 = start
     p2, i2, s2 = end
     if i1 is None and i2 is None and s1 is None and s2 is None:
-        if p1 is not None and p2 is not None and p1 <= p2:
+        if p1 is not None and p2 is not None and 1 <= p1 <= p2 <= _MAX_CLAUSE_RANGE:
             return [(p, None, None) for p in range(p1, p2 + 1)]
         return None
     if p1 == p2 and s1 is None and s2 is None:
-        if i1 is not None and i2 is not None and i1.isdigit() and i2.isdigit() and int(i1) <= int(i2):
-            return [(p1, str(i), None) for i in range(int(i1), int(i2) + 1)]
+        if i1 is not None and i2 is not None and i1.isdigit() and i2.isdigit():
+            n1, n2 = int(i1), int(i2)
+            if 1 <= n1 <= n2 and (n2 - n1) < _MAX_CLAUSE_RANGE:
+                return [(p1, str(i), None) for i in range(n1, n2 + 1)]
         return None
     if (
         p1 == p2
@@ -424,6 +427,7 @@ def _parse_clause_refs(tail: str) -> list[ClauseRef] | None:
     avoid highlighting only the range start.
     """
     refs: list[ClauseRef] = []
+    seen: set[ClauseRef] = set()
     cur_p: int | None = None
     cur_i: str | None = None
     cur_s: str | None = None
@@ -431,7 +435,8 @@ def _parse_clause_refs(tail: str) -> list[ClauseRef] | None:
     range_start: ClauseRef | None = None
 
     def append_ref(ref: ClauseRef) -> None:
-        if ref not in refs:
+        if ref not in seen:
+            seen.add(ref)
             refs.append(ref)
 
     def flush() -> bool:

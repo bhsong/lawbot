@@ -365,3 +365,5 @@ def test_cited_highlights_expand_ranges_and_skip_unsupported_ranges():
     # Unsupported cross-article or branched ranges must not partially highlight only the start clause.
     assert ci.cited_highlights('근로기준법 제60조제1항부터 제61조제2항까지 적용됩니다.', [h]) == {}
     assert ci.cited_highlights('근로기준법 제60조제4항제1호의2부터 제3호까지 적용됩니다.', [h]) == {}
+    assert ci.cited_highlights('근로기준법 제60조제1항부터 제1000000000항까지 적용됩니다.', [h]) == {}
+    assert ci.cited_highlights('근로기준법 제60조제4항제1호부터 제1000000000호까지 적용됩니다.', [h]) == {}
