@@ -20,6 +20,7 @@ import tempfile
 import time
 from argparse import Namespace
 from datetime import date
+from io import BytesIO
 from pathlib import Path
 
 import httpx
@@ -124,9 +125,10 @@ def wait_web(port: int, timeout: float = READY_TIMEOUT) -> bool:
 # ── 단계 ─────────────────────────────────────────────────────────────
 
 
-def gate(retriever, answer: list[dict], csv: Path) -> list[str]:
+def gate(retriever, answer: list[dict], csv: Path | bytes) -> list[str]:
     """답변 근거가 바뀐 조문 중 자기 제목·본문으로 상위 GATE_K개 안에 검색되지 않는 것"""
-    df = pd.read_csv(csv, encoding='utf-8-sig', dtype=str, keep_default_na=False)
+    source = BytesIO(csv) if isinstance(csv, bytes) else csv
+    df = pd.read_csv(source, encoding='utf-8-sig', dtype=str, keep_default_na=False)
     rows = {r['article_id']: r for r in df[df['deleted'] == '0'].to_dict('records')}
     missing = []
     for c in answer:
@@ -139,6 +141,34 @@ def gate(retriever, answer: list[dict], csv: Path) -> list[str]:
         if not any(h['law'] == r['law'] and h['article_id'] == r['article_no'] for h in hits):
             missing.append(c['article_id'])
     return missing
+
+
+def gate_against_current(
+    answer: list[dict], candidate: Path | bytes, current: Path | bytes, candidate_rows: Path | bytes | None = None
+) -> tuple[list[str], list[str]]:
+    """Return (blocking_articles, known_unreachable_articles) compared against current data.
+
+    Only articles missing from the candidate search are re-checked against the current
+    data using the same rule. Articles already unreachable in the current data are
+    reported without blocking the update; newly degraded or newly added unreachable
+    articles still block.
+    """
+    missing = gate(make_retriever(candidate), answer, candidate if candidate_rows is None else candidate_rows)
+    if not missing:
+        return [], []
+    again = [c for c in answer if c['article_id'] in missing]
+    before = set(gate(make_retriever(current), again, current))
+    return [a for a in missing if a not in before], [a for a in missing if a in before]
+
+
+def gate_note(known: list[str]) -> str:
+    note = f'- 확인: 바뀐 조문이 모두 자기 본문으로 상위 {GATE_K}개 안에 검색됨'
+    if known:
+        note = (
+            f'- 확인: 새로 검색되지 않게 된 조문 없음. 기존 데이터에서도 검색되지 않던 조문 {len(known)}개는 '
+            f'막지 않음: {", ".join(known)}'
+        )
+    return note
 
 
 def _archive_path(archive: Path, name: str, tag: str) -> Path:
@@ -251,7 +281,7 @@ def update(repo: str, asof: str, live: Path, report_dir: Path | None, restart: b
                 )
                 m = reindex.new_manifest(stage / name, live_df, old, args)
                 (stage / man).write_text(json.dumps(m, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-            missing = gate(make_retriever(stage / Path(web).name), r.diff.answer, stage / Path(web).name)
+            missing, known = gate_against_current(r.diff.answer, stage / Path(web).name, live / Path(web).name)
             if missing:
                 raise UpdateError(f'바뀐 조문이 자기 본문으로 상위 {GATE_K}개 안에 검색되지 않음: {", ".join(missing)}')
             tag, moved = switch(live, stage, dataset)
@@ -267,7 +297,7 @@ def update(repo: str, asof: str, live: Path, report_dir: Path | None, restart: b
                     '',
                     f'- 새 데이터: `{live}` (데이터 {version} · 기준일 {asof} · 원문 {r.head[:8]})',
                     '- 보관: ' + ', '.join(f'`archive/{dst.name}`' for _, dst in moved),
-                    f'- 확인: 바뀐 조문이 모두 자기 본문으로 상위 {GATE_K}개 안에 검색됨',
+                    gate_note(known),
                     f'- 재시작: {restarted}',
                     '- 되돌리기: `uv run lawbot-articles-update --rollback --restart`',
                     '',
@@ -399,15 +429,19 @@ def _publish_release(db, dataset, current, result, files):
             stage = Path(folder)
             corpus = _prepare_release(stage, files, dataset, current, result)
             release_id = corpus_store.stage_release(db, corpus, current.release_id)
-            part = corpus.combined if deploy.decree_enabled() else corpus.law
-            missing = gate(make_retriever(files[part.csv.path.name]), result.diff.answer, part.csv.path)
+            decree = deploy.decree_enabled()
+            part = corpus.combined if decree else corpus.law
+            now = current.combined if decree else current.law
+            missing, known = gate_against_current(
+                result.diff.answer, files[part.csv.path.name], now.data, candidate_rows=part.csv.path
+            )
             if missing:
                 raise UpdateError(f'바뀐 조문이 자기 본문으로 상위 {GATE_K}개 안에 검색되지 않음: {", ".join(missing)}')
         corpus_store.validate_and_activate(db, dataset.version, release_id, current.release_id)
     except BaseException as exc:  # Audit cleanup only; always re-raised.
         _record_failed_quietly(db, dataset.version, release_id, current.release_id, exc)
         raise
-    return release_id
+    return release_id, known
 
 
 def _update_db(args, dataset, db, current):
@@ -440,7 +474,7 @@ def _update_db(args, dataset, db, current):
         return 0
 
     with keep_models_in_use():
-        release_id = _publish_release(db, dataset, current, result, files)
+        release_id, known = _publish_release(db, dataset, current, result, files)
         restarted = 'failed'
         try:
             restarted = _restart_db(db, profile, release_id, previous) if args.restart else 'no'
@@ -452,7 +486,7 @@ def _update_db(args, dataset, db, current):
                     '',
                     f'- 새 데이터: 릴리스 `{release_id}` (데이터 {profile}-live-{asof} · 기준일 {asof} · 원문 {result.head[:8]})',
                     f'- 보관: 이전 릴리스 `{previous}`',
-                    f'- 확인: 바뀐 조문이 모두 자기 본문으로 상위 {GATE_K}개 안에 검색됨',
+                    gate_note(known),
                     f'- 재시작: {restarted}',
                     '- 되돌리기: `uv run lawbot-articles-update --rollback --restart`',
                     '',

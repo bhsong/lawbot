@@ -13,7 +13,7 @@ from lawbot.db.corpus_import import prepare_corpus, release_bytes, write_corpus
 from lawbot_tools import articles_update as au
 from lawbot_tools import build_articles as ba
 from lawbot_tools import reindex
-from test_articles_update import NEW, OLD, World, files_of, last_line
+from test_articles_update import NEW, OLD, World, candidate_misses, files_of, last_line
 from test_articles_update import live as live
 from test_build_articles import blob_clones as blob_clones
 from test_migrate_csv_to_sqlite import db_path as db_path
@@ -149,7 +149,7 @@ def test_db_audit_failure_does_not_mask_original_error(seeded, live, tmp_path, e
 
 
 def test_db_gate_failure_reserves_id_and_same_day_uses_suffixes(seeded, live, tmp_path, env, capsys):
-    world = World(env, live, NEW, found=False)
+    world = World(env, live, NEW, found=candidate_misses)
     env.setattr(au, 'make_retriever', lambda data: hit_all(data, world.found))
     legacy = {path.name: path.read_bytes() for path in live.iterdir()}
     assert run(tmp_path, '--restart') == 2
@@ -173,6 +173,17 @@ def test_db_gate_failure_reserves_id_and_same_day_uses_suffixes(seeded, live, tm
         ('activated', active, f'{NEW_ID}_2'),
     ]
     assert {path.name: path.read_bytes() for path in live.iterdir()} == legacy
+
+
+def test_db_gate_allows_article_already_unreachable_in_current_release(seeded, live, tmp_path, env, capsys):
+    World(env, live, NEW)
+    built = []
+    env.setattr(au, 'make_retriever', lambda data: built.append(data) or hit_all(data, False))
+    assert run(tmp_path) == 1
+    assert state(seeded)[0] == NEW_ID
+    assert len(built) == 2 and '바뀐 목적'.encode() not in built[1]  # candidate, then current release
+    report = (tmp_path / 'reports' / f'{ASOF}.md').read_text(encoding='utf-8')
+    assert '기존 데이터에서도 검색되지 않던 조문 1개는 막지 않음: 근로기준법 제1조' in report
 
 
 def test_db_skipped_restart_keeps_new_release(seeded, live, tmp_path, env, capsys):
@@ -208,6 +219,8 @@ def hit_all(data, found=True):
 
     assert isinstance(data, bytes)
     docs = pd.read_csv(BytesIO(data), encoding='utf-8-sig')
+    if callable(found):
+        found = found(data.decode('utf-8-sig'))
 
     class Search:
         def search(self, query, k):
