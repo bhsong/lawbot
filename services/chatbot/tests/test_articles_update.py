@@ -100,7 +100,8 @@ class World:
     def retriever(self, csv):
         self.calls.append(f'embed {csv.name}')
         df = pd.read_csv(csv, encoding='utf-8-sig')
-        hits = [{'law': r.law, 'article_id': r.article_no} for r in df.itertuples()] if self.found else []
+        found = self.found(csv.read_text(encoding='utf-8-sig')) if callable(self.found) else self.found
+        hits = [{'law': r.law, 'article_id': r.article_no} for r in df.itertuples()] if found else []
 
         class R:
             def search(self, q, k=3):
@@ -276,14 +277,45 @@ def test_second_update_same_reference_date_gets_unique_archive_name(live, tmp_pa
     assert 'law_articles_v4_decree_2026-10-20_2.csv' in names and 'manifest_decree_2026-10-20_2.json' in names
 
 
+def candidate_misses(text):
+    """Fake search that finds nothing only in the candidate data (it alone has the changed text)."""
+    return '바뀐 목적' not in text
+
+
 def test_gate_failure_keeps_current_data(live, tmp_path, monkeypatch, capsys):
-    w = World(monkeypatch, live, NEW, found=False)
+    w = World(monkeypatch, live, NEW, found=candidate_misses)
     before = (live / ba.DECREE_CSV).read_bytes()
     assert run(live, tmp_path, '--restart') == 2
     line = last_line(capsys)
     assert '검색되지 않음' in line and '근로기준법 제1조' in line
     assert (live / ba.DECREE_CSV).read_bytes() == before and not (live / 'archive').exists()
     assert 'restart' not in w.calls and not list(live.glob('.staging-*'))
+
+
+def test_gate_allows_article_already_unreachable_in_current_data(live, tmp_path, monkeypatch, capsys):
+    w = World(monkeypatch, live, NEW, found=False)
+    assert run(live, tmp_path) == 1
+    assert 'articles updated=yes' in last_line(capsys)
+    assert w.calls.count(f'embed {ba.DECREE_CSV}') == 2  # candidate, then current data
+    report = (tmp_path / 'reports' / '2026-11-27.md').read_text(encoding='utf-8')
+    assert '기존 데이터에서도 검색되지 않던 조문 1개는 막지 않음: 근로기준법 제1조' in report
+
+
+def test_gate_blocks_new_article_that_is_not_found(live, tmp_path, monkeypatch, capsys):
+    added = frame(
+        {
+            '근로기준법 제1조': '처음 목적',
+            '근로기준법 제2조': '처음 정의',
+            '근로기준법 제3조': '새 조문',
+            '근로기준법 시행령 제1조': '영 목적',
+        }
+    )
+    World(monkeypatch, live, added, found=False)
+    before = (live / ba.DECREE_CSV).read_bytes()
+    assert run(live, tmp_path) == 2
+    line = last_line(capsys)
+    assert '검색되지 않음: 근로기준법 제3조' in line
+    assert (live / ba.DECREE_CSV).read_bytes() == before
 
 
 def test_update_keeps_live_data_when_required_decree_disappears(tmp_path, law_with_decree, env, capsys):
@@ -412,13 +444,17 @@ def test_v5_daily_update_uses_scope_and_restores_all_files(tmp_path, env, capsys
         )
 
     class Search:
+        def __init__(self, hit):
+            self.hit = hit
+
         def search(self, query, k):
-            return [{'law': '소득세법', 'article_id': '제1조'}] if found else []
+            return [{'law': '소득세법', 'article_id': '제1조'}] if self.hit else []
 
     def make_retriever(csv):
         assert csv.name == v5_decree
         assert au.web_csv() == live / v5_decree
-        return Search()
+        # Only the candidate data has the amended text, so the current data still finds the article.
+        return Search(found or '갱신 시험용 개정 본문' not in csv.read_text(encoding='utf-8-sig'))
 
     env.setattr(ba, 'build', build)
     env.setattr(au.ac, 'commits_since', lambda *args: [])
