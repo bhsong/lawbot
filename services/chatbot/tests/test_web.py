@@ -1231,3 +1231,21 @@ def test_fingerprint_ignores_files_outside_sources(tmp_path):
     (root / 'node_modules' / 'x.js').write_text('x', encoding='utf-8')
     (root / 'README.md').write_text('notes', encoding='utf-8')
     web.require_build(dist)
+
+
+def test_sources_data_includes_highlights_only_for_cited_clauses():
+    body = '① 첫째 항 내용\n② 둘째 항 내용'
+    h = {
+        'law': '근로기준법',
+        'article_id': '제60조',
+        'title': '연차 유급휴가',
+        'score': 0.9,
+        'doc': f'근로기준법 제60조(연차 유급휴가)\n{body}',
+    }
+    hl = web.cited_highlights('근로기준법 제60조제2항에 따릅니다.', [h])
+    data = web.sources_data([h], [h], False, highlights=hl)
+    item = data['groups'][0]['items'][0]
+    assert item['highlights'] == [[body.index('②'), len(body)]]
+
+    plain = web.sources_data([h], [h], False)
+    assert 'highlights' not in plain['groups'][0]['items'][0]

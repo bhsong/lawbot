@@ -1,5 +1,5 @@
 /** Shapes of the lawbot-web API (services/chatbot/src/lawbot/web.py). */
-export type SourceItem = { title: string; scores: string; body: string; decree: boolean }
+export type SourceItem = { title: string; scores: string; body: string; decree: boolean; highlights?: [number, number][] }
 export type SourceGroup = { label: string | null; open: boolean; items: SourceItem[] }
 export type Sources = { groups: SourceGroup[] }
 
