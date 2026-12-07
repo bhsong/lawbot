@@ -109,7 +109,12 @@ def test_tax_schedule_is_visible_and_keyboard_accessible(dataset, tmp_path, cale
         page.get_by_role('button', pressed=True).focus()
         page.keyboard.press('ArrowRight')
         expect(day).to_be_focused()
-        panel = page.get_by_role('region', name='세무일정 1건')
+        if width <= 700:
+            expect(page.get_by_role('region', name='세무일정 1건')).to_have_count(0)
+            page.keyboard.press('Enter')
+            panel = page.get_by_role('dialog', name='2026년 11월 30일')
+        else:
+            panel = page.get_by_role('region', name='세무일정 1건')
         expect(panel.get_by_text('2026년 10월 지급분', exact=False)).to_be_visible()
         expect(panel.get_by_role('link', name='국세청 원문', exact=False)).to_have_attribute('href', official)
 
@@ -198,14 +203,19 @@ def test_development_data_mode_reads_a_local_export(dataset, tmp_path, calendar_
 def test_date_selection_and_dialog_focus(demo, width):
     demo.set_viewport_size({'width': width, 'height': 844})
     current = demo.get_by_role('button', pressed=True)
-    current.focus()
-    demo.keyboard.press('ArrowRight')
-    expect(demo.get_by_text('이 날짜에 시행되는 조문이 없습니다.')).to_be_visible()
-    demo.get_by_role('button', name='오늘', exact=True).click()
-    effective = demo.get_by_role('region', name='시행 조문 4건')
-    opener = effective.get_by_role('button').first
+    if width == 390:
+        # Mobile shows a date's items only in the date sheet.
+        current.click()
+        effective = demo.get_by_role('dialog', name=current.get_attribute('aria-label').split(',')[0])
+    else:
+        current.focus()
+        demo.keyboard.press('ArrowRight')
+        expect(demo.get_by_text('이 날짜에 시행되는 조문이 없습니다.')).to_be_visible()
+        demo.get_by_role('button', name='오늘', exact=True).click()
+        effective = demo.get_by_role('region', name='시행 조문 4건')
+    opener = effective.get_by_role('button', name='가상 업무절차법 제1조', exact=False)
     opener.click()
-    dialog = demo.get_by_role('dialog')
+    dialog = demo.get_by_role('dialog').filter(has=demo.get_by_role('button', name='상세 닫기'))
     expect(dialog).to_be_visible()
     expect(dialog.get_by_role('button', name='상세 닫기')).to_be_focused()
     demo.keyboard.press('Shift+Tab')
@@ -236,7 +246,7 @@ def mobile_sheet_page(development, calendar_pages, request):
     if not getattr(request, 'param', True):
         page.add_init_script("Object.defineProperty(window, 'navigation', {value: undefined})")
     page.goto(url + '/?fixture=calendar#calendar')
-    expect(page.get_by_role('region', name='시행 조문 4건')).to_be_visible()
+    expect(page.get_by_role('button', name='2026년 11월 5일, 시행 4건')).to_have_attribute('aria-pressed', 'true')
     yield page
     support.keep_on_failure(request, log, page)
 
@@ -316,7 +326,7 @@ def test_date_sheet_skips_stale_date_in_both_history_directions(mobile_sheet_pag
     page.evaluate("location.hash = 'after'")
     page.clock.set_fixed_time(datetime.datetime(2026, 11, 6, tzinfo=datetime.UTC))
     page.reload(timeout=5000)
-    expect(page.get_by_role('heading', name='2026년 11월 6일')).to_be_visible(timeout=3000)
+    expect(page.get_by_role('button', name='2026년 11월 6일', exact=False, pressed=True)).to_be_visible(timeout=3000)
     page.go_back(timeout=3000)
     # The stale layers share the calendar URL; wait for the original entry before going forward.
     page.wait_for_function('(base) => location.href === base && !history.state?.lawCalendar', arg=base, timeout=3000)
@@ -354,14 +364,23 @@ def test_date_sheet_back_skips_stale_layers_from_unpositioned_hash(mobile_sheet_
     # The stale layers share the calendar URL; wait for the original entry itself.
     page.wait_for_function('(base) => location.href === base && history.state === null', arg=base, timeout=3000)
     expect(page).to_have_url(base, timeout=3000)
-    expect(page.get_by_role('heading', name='2026년 11월 6일', exact=True)).to_be_visible(timeout=3000)
+    expect(page.get_by_role('button', name='2026년 11월 6일', exact=False, pressed=True)).to_be_visible(timeout=3000)
     expect(page.get_by_role('dialog')).to_have_count(0, timeout=3000)
     if tail_hash != 'erp':
         assert tail not in visited
     assert not any(url.endswith('#erp') for url in visited)
 
 
-def test_date_sheet_close_inputs_and_inline_detail_back(mobile_sheet_page):
+def test_mobile_hides_inline_day_results(mobile_sheet_page):
+    page = mobile_sheet_page
+    expect(page.get_by_role('region', name='2026년 11월', exact=True)).to_be_visible()
+    expect(page.get_by_role('heading', name='2026년 11월 5일', exact=True)).to_be_hidden()
+    expect(page.get_by_role('region', name='시행 조문 4건')).to_have_count(0)
+    page.set_viewport_size({'width': 1280, 'height': 844})
+    expect(page.get_by_role('region', name='시행 조문 4건')).to_be_visible()
+
+
+def test_date_sheet_close_inputs(mobile_sheet_page):
     page = mobile_sheet_page
     day = page.get_by_role('button', name='2026년 11월 5일, 시행 4건')
     sheet = page.get_by_role('dialog', name='2026년 11월 5일')
@@ -391,12 +410,7 @@ def test_date_sheet_close_inputs_and_inline_detail_back(mobile_sheet_page):
     page.get_by_role('button', name='다음 달').tap()
     page.get_by_role('button', name='오늘', exact=True).tap()
     expect(sheet).not_to_be_visible()
-    opener = page.get_by_role('region', name='시행 조문 4건').get_by_role('button').first
-    opener.tap()
-    expect(page.get_by_role('button', name='상세 닫기')).to_be_visible()
-    page.go_back()
-    expect(page.get_by_role('dialog')).to_have_count(0)
-    expect(opener).to_be_focused()
+    expect(day).to_have_attribute('aria-pressed', 'true')
 
 
 @pytest.fixture
@@ -415,7 +429,9 @@ def populated_sheet(dataset, tmp_path, calendar_pages, request):
     page.clock.set_fixed_time(datetime.datetime(2026, 11, 5, tzinfo=datetime.UTC))
     with support.serve(tmp_path, development=True, site=site) as (url, log):
         page.goto(url + '/?source=data')
-        expect(page.get_by_role('region', name='시행 조문 17건')).to_be_visible(timeout=3000)
+        expect(page.get_by_role('button', name='2026년 11월 5일, 시행 17건')).to_have_attribute(
+            'aria-pressed', 'true', timeout=3000
+        )
         yield page
         support.keep_on_failure(request, log, page)
 
@@ -531,7 +547,9 @@ def test_desktop_date_click_keeps_inline_results_without_random_uuid(development
     assert demo.evaluate('document.documentElement.scrollWidth - innerWidth') == 0
 
 
-def test_preview_loading_error_and_delay_states(demo):
+@pytest.mark.parametrize('width', [390, 1280])
+def test_preview_loading_error_and_delay_states(demo, width):
+    demo.set_viewport_size({'width': width, 'height': 844})
     demo.get_by_text('개발용 예시 화면 설정', exact=True).click()
     scenario = demo.get_by_label('화면 상태')
     scenario.select_option('loading')
@@ -539,7 +557,8 @@ def test_preview_loading_error_and_delay_states(demo):
     scenario.select_option('error')
     expect(demo.get_by_role('alert')).to_contain_text('불러오지 못했습니다')
     demo.get_by_role('button', name='다시 시도').click()
-    expect(demo.get_by_role('region', name='시행 조문 4건')).to_be_visible()
+    expect(demo.get_by_role('alert')).to_have_count(0)
+    expect(demo.get_by_role('region', name='시행 조문 4건')).to_have_count(0 if width == 390 else 1)
     scenario.select_option('delayed')
     expect(demo.get_by_role('status').filter(has_text='갱신이 지연')).to_be_visible()
 
