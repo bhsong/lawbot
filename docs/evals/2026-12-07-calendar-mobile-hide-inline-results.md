@@ -30,5 +30,5 @@
 | 대역 E2E | `pytest services/law-calendar/tests/test_calendar_ui.py` | 34개 통과 |
 | 단위·통합·대역 E2E | `pytest services/law-calendar/tests packages/lawbot-common/tests` | 357개 통과, 3개 실패. 실패 3개(`test_common_envfile.py`)는 `law_monitor` 미설치로 인한 환경 문제이며 변경 전 코드에서도 같게 실패 |
 | 린트 | `ruff check`, `ruff format --check` (변경한 테스트 파일) | 통과 |
-| 저장소 전체 기본 테스트 | `uv run pytest` | 실행 안 함(루트 의존성 설치 실패). CI에서 확인 필요 |
+| 저장소 전체 기본 테스트 | CI `uv run pytest` (커밋 `4364968`, [실행 기록](https://github.com/bhsong/lawbot/actions/runs/47845797435)) | 3,115개 통과, 10개 선택 제외, 345.82초. 같은 CI에서 ruff·pyright·캘린더 typecheck·Vitest 64개·build 통과. 로컬 컨테이너에서는 루트 의존성 설치 실패로 실행 못 함 |
 | 실제 모델 E2E·모델 스모크·평가 | — | 실행 안 함(모델 호출 없는 변경) |
