@@ -26,7 +26,7 @@ export function EventList({ changes, onOpen }: {
             <span className="lc-item-title">{change.lawName} <span>{change.article}</span></span>
             {scopeNote && <span className="lc-item-scope">{scopeNote}</span>}
             <span className="lc-summary">{change.summary}</span>
-            <span className="lc-item-status">{change.status} <span aria-hidden="true">↗</span></span>
+            <span className="lc-item-status"><span aria-hidden="true">↗</span></span>
           </button>
         </li>
       })}</ul>}

@@ -29,10 +29,11 @@ function renderChange(change: CalendarChange) {
   return render(<ChangeView change={change} demo={false} titleId="lc-detail-title" descriptionId="lc-detail-description" />)
 }
 
-test('shows both stored originals with highlighting and separate verification status', () => {
+test('shows both stored originals with highlighting and no verification labels', () => {
   renderChange(storedChange)
   const comparison = screen.getByRole('group', { name: '저장 원문 비교' })
-  expect(screen.getByText('시행 전후 효력 미검증')).toBeVisible()
+  expect(screen.queryByText(storedChange.status)).not.toBeInTheDocument()
+  expect(screen.queryByText(/효력 미검증|비교 미확인/)).not.toBeInTheDocument()
   expect(within(comparison).getByRole('heading', { name: 'Before · 저장 구판' })).toBeVisible()
   expect(within(comparison).getByRole('heading', { name: 'After · 저장 신판' })).toBeVisible()
   const [before, after] = comparison.querySelectorAll('pre')
@@ -117,6 +118,12 @@ test('defaults to changed-only view for multi-clause articles and toggles to ful
 
   fireEvent.click(screen.getByRole('button', { name: '바뀐 부분만 보기' }))
   expect(comparison.textContent).not.toContain('안 바뀐 첫째 호')
+})
+
+test('EventList items do not show the verification status', () => {
+  render(<EventList changes={[storedChange]} onOpen={vi.fn()} />)
+  expect(screen.getByRole('button', { name: /가상법 제2조.*제2조 삭제/ })).toBeVisible()
+  expect(screen.queryByText(storedChange.status)).not.toBeInTheDocument()
 })
 
 test('EventList annotates actual changed clauses on whole-article entries', () => {
