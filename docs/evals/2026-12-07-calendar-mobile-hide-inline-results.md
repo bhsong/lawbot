@@ -1,6 +1,6 @@
 # 모바일 캘린더 날짜 아래 내역 숨김 검증
 
-[계획](../plans/calendar-mobile-hide-inline-results.md)
+[보관된 계획](../archives/calendar-mobile-hide-inline-results.md)
 
 - 변경: 폭 700px 이하에서 `.lc-results`의 날짜 제목·건수·시행 조문·세무일정·서식 변경 목록을 CSS로 숨긴다. 불러오는 중(`role=status`)·오류(`role=alert`, 다시 시도) 안내는 남긴다. 날짜 칸을 탭하거나 Enter를 누르면 기존 날짜 내역 시트가 열린다. 데스크톱은 그대로다.
 - 실행 환경: 클라우드 컨테이너(Linux). 루트 `uv sync --locked`가 torch 휠 다운로드 실패로 끝나, 캘린더 프로젝트 환경에 pytest·playwright 1.63.0(설치된 Chromium 1243과 맞는 버전)·source-hub를 임시로 더해 실행했다. CI의 playwright 1.64.1과 버전이 다르다.

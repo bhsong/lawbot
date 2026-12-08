@@ -36,12 +36,9 @@ export function ChangeView({ change, demo, titleId, descriptionId }: {
   return <div className="lc-dialog-body">
     {demo && <p className="lc-demo-badge">예시 / 실제 법령 아님</p>}
     <h2 id={titleId}>{change.lawName} {change.article}</h2>
-    <p className="lc-item-status">{change.status}</p>
     {change.summary && <p className="lc-detail-summary">{change.summary}</p>}
     <p id={descriptionId}>{change.comparable && '시행 직전과 이후의 유효 조문 비교입니다. '}부칙·경과조치와 공식 원문을 함께 확인하세요.</p>
-      {!change.comparable && <p className="lc-warning">{storedComparison
-        ? <><strong>저장 원문 비교</strong> · <span>시행 전후 효력 미검증</span></>
-        : '비교 불가 · 저장된 원문이 없습니다.'}</p>}
+      {!change.comparable && !storedComparison && <p className="lc-warning">비교 불가 · 저장된 원문이 없습니다.</p>}
       {sections.hasFocusView && (
         <div className="lc-view-bar">
           <p className="lc-changed-scope">실제 변경 구간: {formatChangedLabels(sections.labels)}</p>
