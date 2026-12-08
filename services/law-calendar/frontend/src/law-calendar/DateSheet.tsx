@@ -71,7 +71,7 @@ export function DateSheet({ date, changes, taxItems, formItems, demo, calendar, 
           }}>
             <span className="lc-item-title">{change.lawName} <span>{change.article}</span></span>
             <span className="lc-summary">{change.summary}</span>
-            <span className="lc-item-status">{change.status} <span aria-hidden="true">↗</span></span>
+            <span className="lc-item-status"><span aria-hidden="true">↗</span></span>
           </button>
         </li>)}</ul>
         {changes.length > visible && <button className="lc-more" type="button" disabled={detailStep} onClick={() => {

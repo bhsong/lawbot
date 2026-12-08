@@ -120,6 +120,12 @@ test('defaults to changed-only view for multi-clause articles and toggles to ful
   expect(comparison.textContent).not.toContain('안 바뀐 첫째 호')
 })
 
+test('EventList items do not show the verification status', () => {
+  render(<EventList changes={[storedChange]} onOpen={vi.fn()} />)
+  expect(screen.getByRole('button', { name: /가상법 제2조.*제2조 삭제/ })).toBeVisible()
+  expect(screen.queryByText(storedChange.status)).not.toBeInTheDocument()
+})
+
 test('EventList annotates actual changed clauses on whole-article entries', () => {
   const multiClause: CalendarChange = {
     ...storedChange,
