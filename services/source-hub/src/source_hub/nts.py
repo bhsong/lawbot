@@ -27,6 +27,7 @@ BOARDS = {
     'nts-withholding': (2425, 30013),
     'nts-tools': (2544, 1099),
 }
+DETAIL_DATE_BOARDS = frozenset({'nts-tax-references', 'nts-withholding'})
 GUIDE_TOPICS = {
     'nts-tax-02': '신고안내(책자)',
     'nts-tax-amendments': '개정세법 요약',
@@ -297,7 +298,9 @@ def collect(
             return tax_schedule.payment_guide(data)
         if source_id in BOARDS:
             articles = parse_board(data, BOARDS[source_id][0])
-            return _fill_detail_dates(articles, rules, database, source_id)
+            if source_id in DETAIL_DATE_BOARDS:
+                return _fill_detail_dates(articles, rules, database, source_id)
+            return articles
         return parse_guide(data, source_id)
 
     return collector.collect(

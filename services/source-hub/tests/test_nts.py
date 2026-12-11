@@ -121,3 +121,27 @@ def test_nts_undated_detail_failure_and_robots_disallow_keep_none(tmp_path, monk
     assert nts.collect(registry, path, 'nts-withholding', now=NOW + timedelta(days=1))['outcome'] == 'ok'
     assert calls == [nts.HOST + '/robots.txt', board_url, detail_url]
     assert materials.documents(path, 'nts-withholding')[0]['published_on'] is None
+
+
+def test_nts_dated_board_never_fetches_detail_even_when_list_date_missing(tmp_path, monkeypatch):
+    registry = Registry(load(), tmp_path / 'registry.db')
+    path = tmp_path / 'materials.db'
+    board_url = nts.HOST + nts.CHANNELS['nts-notice']
+    calls = []
+    list_html = """<div class="bbs_ListA"><table><tbody><tr>
+      <td data-table="subject"><a class="nttInfoBtn" data-id="999" title="공지"></a></td>
+      <td data-table="date"></td></tr></tbody></table></div>""".encode()
+
+    def read(url, media, limit):
+        calls.append(url)
+        if url.endswith('/robots.txt'):
+            return b'User-agent: *\nAllow: /'
+        if url == board_url:
+            return list_html
+        raise AssertionError(f'Detail lookup must not run for nts-notice: {url}')
+
+    monkeypatch.setattr(nts, 'read_response', read)
+    setting(registry, 'source', 'nts-notice', True)
+    assert nts.collect(registry, path, 'nts-notice', now=NOW)['outcome'] == 'ok'
+    assert calls == [nts.HOST + '/robots.txt', board_url]
+    assert materials.documents(path, 'nts-notice')[0]['published_on'] is None
