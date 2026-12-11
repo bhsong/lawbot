@@ -83,6 +83,32 @@ def last_board_attempt(path: Path, source_id: str) -> str | None:
     return row[0] if row else None
 
 
+def known_published_dates(path: Path, source_id: str) -> dict[str, str]:
+    """Return latest stored published_on values per upstream_id for a source."""
+    if not path.is_file():
+        return {}
+    with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)) as conn:
+        check_database(conn)
+        rows = conn.execute(
+            """SELECT r.upstream_id, r.metadata
+            FROM revisions r
+            JOIN (
+                SELECT source_id, upstream_id, MAX(revision) AS revision
+                FROM revisions WHERE source_id=? GROUP BY source_id, upstream_id
+            ) latest
+              ON latest.source_id=r.source_id
+             AND latest.upstream_id=r.upstream_id
+             AND latest.revision=r.revision""",
+            (source_id,),
+        ).fetchall()
+    result: dict[str, str] = {}
+    for upstream_id, raw in rows:
+        published = json.loads(raw).get('published_on')
+        if isinstance(published, str) and published:
+            result[upstream_id] = published
+    return result
+
+
 def save(
     path: Path,
     articles: list[Article],

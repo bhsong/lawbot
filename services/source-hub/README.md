@@ -56,13 +56,13 @@ RSS와 목록에서 같은 `bbs_seq`는 한 게시물로 저장합니다. 첫 �
 
 ## 재정경제부 수동 수집
 
-`mofe-laws`(법령자료실), `mofe-notice`(고시·공고·지침), `mofe-tax-reform`(입법·행정예고)은 각 공식 목록 첫 쪽을 읽습니다. 각 출처는 기본 OFF입니다. 제목·게시일·공식 링크를 내부 DB에 저장하고 날짜가 없는 항목은 빈 값으로 둡니다. [저작권 정책](https://mofe.go.kr/mn/siteguide/drmp.do?menuNo=2030000)
+`mofe-laws`(법령자료실), `mofe-notice`(고시·공고·지침), `mofe-tax-reform`(입법·행정예고)은 각 공식 목록 첫 쪽을 읽습니다. 각 출처는 기본 OFF입니다. 제목·게시일·공식 링크를 내부 DB에 저장합니다. `mofe-tax-reform`처럼 목록에 예고기간만 있고 게시일이 없는 경우, `robots.txt`가 허용하는 범위에서 게시일이 미확인인 신규 글에 한해 상세 페이지를 1회 조회해 등록일만 추출하고 HTML 본문은 즉시 폐기합니다. [저작권 정책](https://mofe.go.kr/mn/siteguide/drmp.do?menuNo=2030000)
 
-`mofe-publications`는 간추린 개정세법 목록의 연도판 제목과 공식 상세 링크를 수집합니다. `mofe-qa`(세제 문답자료)는 공식 수집 경로 미확인으로 비활성·수동 검토 상태를 유지합니다.
+`mofe-publications`는 간추린 개정세법 목록의 연도판 제목·게시일과 공식 상세 링크를 수집합니다(상세 요청 없음). `mofe-qa`(세제 문답자료)는 공식 수집 경로 미확인으로 비활성·수동 검토 상태를 유지합니다.
 
 ## 국세청 수동 수집
 
-`nts-notice`, `nts-rules`, `nts-tax-references`, `nts-withholding`, `nts-tools`는 공식 목록 첫 쪽을 읽습니다. `nts-tax-02`, `nts-tax-amendments`, `nts-developer-notices`는 연말정산 종합 안내에서 해당 자료 제목과 안내 페이지 링크를 기록합니다. 게시일이 제공되지 않으면 비워 둡니다. 모든 출처는 기본 OFF이고, 저장 범위는 내부 메타데이터입니다. [국세청 저작권 정책](https://www.nts.go.kr/nts/cm/cntnts/cntntsView.do?mi=6791&cntntsId=8169) · [연말정산 종합 안내](https://www.nts.go.kr/nts/cm/cntnts/cntntsView.do?mi=2304&cntntsId=238938)
+`nts-notice`, `nts-rules`, `nts-tax-references`, `nts-withholding`, `nts-tools`는 공식 목록 첫 쪽을 읽습니다. `nts-tax-references`, `nts-withholding`처럼 목록에 날짜 열이 없는 게시판은 `robots.txt`가 허용하는 범위에서 게시일이 미확인인 신규 글에 한해 상세 페이지를 1회 조회해 작성일자만 추출하고 HTML 본문은 즉시 폐기합니다. `nts-tax-02`, `nts-tax-amendments`, `nts-developer-notices`는 연말정산 종합 안내에서 해당 자료 제목과 안내 페이지 링크를 기록하며 게시일은 비워 둡니다. 모든 출처는 기본 OFF이고, 저장 범위는 내부 메타데이터입니다. [국세청 저작권 정책](https://www.nts.go.kr/nts/cm/cntnts/cntntsView.do?mi=6791&cntntsId=8169) · [연말정산 종합 안내](https://www.nts.go.kr/nts/cm/cntnts/cntntsView.do?mi=2304&cntntsId=238938)
 
 `nts-calendar`는 올해와 다음 해 공식 세무일정 표의 원천세·지급명세서·연말정산 기한을 통합 스냅샷에 제공합니다. 확인에 실패하면 마지막 정상 일정과 확인 시각을 사용합니다. `nts-payment-reports`는 지급명세서 제출 안내 링크와 관련 표의 변경 감지용 해시를 기록합니다.
 

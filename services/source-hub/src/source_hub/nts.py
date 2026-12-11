@@ -2,19 +2,21 @@
 
 import hashlib
 import re
+from dataclasses import replace
 from datetime import date, datetime
 from html.parser import HTMLParser
 from pathlib import Path
 from time import sleep
 
 from lawbot_common.tax_schedule import NTS_SCHEDULE_PATH, year_path
-from source_hub import collector, robots, tax_schedule
+from source_hub import collector, materials, robots, tax_schedule
 from source_hub.collector import FetchError
 from source_hub.materials import Article
 from source_hub.moel import read_response
 from source_hub.store import KST, Registry
 
 HOST = 'https://www.nts.go.kr'
+DETAIL_DELAY = 1.0
 LIST = '/nts/na/ntt/selectNttList.do'
 DETAIL = '/nts/na/ntt/selectNttInfo.do'
 GUIDE = '/nts/cm/cntnts/cntntsView.do?mi=2304&cntntsId=238938'
@@ -25,6 +27,7 @@ BOARDS = {
     'nts-withholding': (2425, 30013),
     'nts-tools': (2544, 1099),
 }
+DETAIL_DATE_BOARDS = frozenset({'nts-tax-references', 'nts-withholding'})
 GUIDE_TOPICS = {
     'nts-tax-02': '신고안내(책자)',
     'nts-tax-amendments': '개정세법 요약',
@@ -139,6 +142,114 @@ class GuideParser(HTMLParser):
                 self.articles[post_id] = Article(post_id, title, HOST + GUIDE, None, None)
 
 
+def _parse_dot_date(text: str) -> str | None:
+    raw = text.strip()
+    if not re.fullmatch(r'\d{4}\.\d{2}\.\d{2}\.?', raw):
+        return None
+    try:
+        return date.fromisoformat(raw.rstrip('.').replace('.', '-')).isoformat()
+    except ValueError:
+        return None
+
+
+class DetailDateParser(HTMLParser):
+    """Extract only the published date from an NTS detail page; body HTML is discarded."""
+
+    def __init__(self):
+        super().__init__()
+        self.view_depth = 0
+        self.list_depth = 0
+        self.in_item = False
+        self.in_label = False
+        self.label: list[str] = []
+        self.value: list[str] = []
+        self.published: str | None = None
+
+    def handle_starttag(self, tag, attrs):
+        if self.published is not None:
+            return
+        values = dict(attrs)
+        classes = (values.get('class') or '').split()
+        if tag == 'div':
+            if self.view_depth:
+                self.view_depth += 1
+            elif 'bbs_ViewA' in classes:
+                self.view_depth = 1
+        elif self.view_depth and tag == 'ul':
+            if self.list_depth:
+                self.list_depth += 1
+            elif 'bbsV_data' in classes:
+                self.list_depth = 1
+        elif self.list_depth == 1 and tag == 'li':
+            self.in_item = True
+            self.in_label = False
+            self.label, self.value = [], []
+        elif self.in_item and tag == 'strong':
+            self.in_label = True
+
+    def handle_data(self, data):
+        if not self.in_item:
+            return
+        if self.in_label:
+            self.label.append(data)
+        else:
+            self.value.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == 'strong' and self.in_label:
+            self.in_label = False
+        elif tag == 'li' and self.in_item:
+            self.in_item = False
+            if self.published is None and ''.join(self.label).strip() == '작성일자':
+                self.published = _parse_dot_date(''.join(self.value))
+        elif tag == 'ul' and self.list_depth:
+            self.list_depth -= 1
+        elif tag == 'div' and self.view_depth:
+            self.view_depth -= 1
+
+
+def parse_detail_date(data: bytes) -> str | None:
+    parser = DetailDateParser()
+    parser.feed(data.decode('utf-8-sig', errors='replace'))
+    parser.close()
+    return parser.published
+
+
+def _fill_detail_dates(
+    articles: list[Article],
+    rules: list[str],
+    database: Path,
+    source_id: str,
+) -> list[Article]:
+    """Fetch published_on once for undated board posts, discarding the detail HTML immediately."""
+    if all(article.published_on is not None for article in articles):
+        return articles
+    known = materials.known_published_dates(database, source_id)
+    updated: list[Article] = []
+    for article in articles:
+        if article.published_on is not None:
+            updated.append(article)
+            continue
+        if cached := known.get(article.upstream_id):
+            updated.append(replace(article, published_on=cached))
+            continue
+        if not article.canonical_url.startswith(HOST + '/'):
+            updated.append(article)
+            continue
+        detail_path = article.canonical_url.removeprefix(HOST)
+        if robots.access_failure(rules, detail_path):
+            updated.append(article)
+            continue
+        sleep(DETAIL_DELAY)
+        try:
+            # Extract published_on only; discard the detail HTML bytes without storing them.
+            published = parse_detail_date(read_response(article.canonical_url, {'text/html'}, 2_097_152))
+        except FetchError:
+            published = None
+        updated.append(replace(article, published_on=published) if published else article)
+    return updated
+
+
 def parse_guide(data: bytes, source_id: str) -> list[Article]:
     parser = GuideParser(GUIDE_TOPICS[source_id])
     parser.feed(data.decode('utf-8-sig'))
@@ -185,7 +296,12 @@ def collect(
         data = get(rules, path)
         if source_id == 'nts-payment-reports':
             return tax_schedule.payment_guide(data)
-        return parse_board(data, BOARDS[source_id][0]) if source_id in BOARDS else parse_guide(data, source_id)
+        if source_id in BOARDS:
+            articles = parse_board(data, BOARDS[source_id][0])
+            if source_id in DETAIL_DATE_BOARDS:
+                return _fill_detail_dates(articles, rules, database, source_id)
+            return articles
+        return parse_guide(data, source_id)
 
     return collector.collect(
         registry,
