@@ -130,7 +130,7 @@ uv workspace 모노레포입니다. 서비스끼리는 서로 import하지 않�
 - Apple Silicon 맥 (27B 답변 모델은 메모리 32GB 권장)
 - [uv](https://docs.astral.sh/uv/) (Python 3.14는 `uv sync`가 자동 설치)
 - Node.js 26 (`services/chatbot/frontend/.nvmrc`, 화면 빌드용)
-- git 2.44 이상 (조문 데이터 생성 도구)
+- git 2.44 이상 (필수: 조문 데이터 생성, 법령 변경 수집기, 테스트)
 
 #### 설치 명령
 
@@ -141,7 +141,7 @@ uv sync                                                      # 모든 서비스�
 (cd services/chatbot/frontend && npm ci && npm run build)    # 챗봇 화면 빌드 (dist/)
 ```
 
-압축 파일로 받았다면 먼저 `git init`을 한 번 실행하세요. 웹앱은 피드백·DB 경로가 `.gitignore`에 걸리는지 git으로 확인하고, 걸리지 않으면 질문 원문이 커밋될 수 있다며 실행을 거부합니다.
+압축 파일로 받았다면 먼저 `git init`을 한 번 실행하세요. 웹앱은 피드백·DB 경로가 `.gitignore`에 걸리는지 git으로 확인하고, 걸리지 않으면 질문 원문이 커밋될 수 있다며 실행을 거부합니다. 기본 테스트도 git과 git 저장소가 있어야 통과합니다(수집기·조문 생성 테스트는 임시 git 저장소를 만들어 검증합니다).
 
 화면 코드를 고친 뒤에는 다시 빌드해야 합니다. 빌드 결과가 지금 소스와 다르면 웹앱이 시작을 거부합니다.
 
@@ -389,7 +389,7 @@ The first row was measured on a narrower scope (415 articles of 7 labor Acts). T
 - Apple Silicon Mac (32 GB of memory recommended for the 27B answer model)
 - [uv](https://docs.astral.sh/uv/) (`uv sync` installs Python 3.14 automatically)
 - Node.js 26 (`services/chatbot/frontend/.nvmrc`, to build the UI)
-- git 2.44 or later (article data generation tool)
+- git 2.44 or later (required: article data generation, the law change collector, tests)
 
 #### Install
 
@@ -400,7 +400,7 @@ uv sync                                                      # install every ser
 (cd services/chatbot/frontend && npm ci && npm run build)    # build the chatbot UI (dist/)
 ```
 
-If you received the code as an archive, run `git init` once first. The web app uses git to check that feedback and DB paths are covered by `.gitignore`, and refuses to start otherwise because question text could end up committed.
+If you received the code as an archive, run `git init` once first. The web app uses git to check that feedback and DB paths are covered by `.gitignore`, and refuses to start otherwise because question text could end up committed. The default tests also need git and a git repository (the collector and article generation tests build temporary git repositories).
 
 Rebuild after changing UI code. If the build does not match the current source, the web app refuses to start.
 
