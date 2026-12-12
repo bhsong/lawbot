@@ -1,4 +1,5 @@
-# tests/test_reindex.py  →  재인덱싱 명령 (lawbot_tools.reindex): 새 조문 CSV 검사 → 매니페스트 → 임베딩 캐시 → 재시작 안내
+"""Reindex command (lawbot_tools.reindex): check the new article CSV -> manifest -> embedding cache -> restart notice."""
+
 import json
 import shutil
 
@@ -14,7 +15,7 @@ E = dict(encoding='utf-8-sig')
 
 @pytest.fixture
 def folder(tmp_path):
-    """data/v4처럼 조문 CSV와 매니페스트가 있는 폴더 (복사본)"""
+    """A folder with an article CSV and manifest, like data/v4 (a copy)."""
     d = tmp_path / 'v4'
     d.mkdir()
     for f in (V4_ARTICLES, V4_ARTICLES.with_name('manifest.json')):
@@ -23,7 +24,7 @@ def folder(tmp_path):
 
 
 def amend(csv, n_new=1):
-    """개정 흉내: 조문 하나 본문을 바꾸고 근로기준법에 새 조문을 n_new개 추가"""
+    """Mimic an amendment: change the text of one article and add ``n_new`` new articles to the Labor Standards Act."""
     d = pd.read_csv(csv, **E)
     d.loc[0, 'text'] = d.loc[0, 'text'] + ' (개정)'
     new = [
@@ -41,12 +42,12 @@ def test_amended_csv_gets_new_manifest_and_old_is_kept(folder, capsys):
     before = json.loads((folder / 'manifest.json').read_text(encoding='utf-8'))
     amend(csv)
     with pytest.raises(RuntimeError, match='매니페스트와 다릅니다'):
-        manifest.check(csv)  # 웹앱은 이 상태로 시작을 거부
+        manifest.check(csv)  # the web app refuses to start in this state
     assert reindex.main([str(csv), *ARGS]) == 0
-    m = manifest.check(csv)  # 이제 통과
+    m = manifest.check(csv)  # passes now
     assert (m['dataset_version'], m['reference_date'], m['articles_total']) == ('v4.1', '2026-12-08', 416)
     assert m['articles_by_law']['근로기준법'] == 131 and m['source'] == before['source']
-    assert m['trained_on'] == before['trained_on']  # 모델이 학습한 데이터 버전은 그대로
+    assert m['trained_on'] == before['trained_on']  # the data version the model was trained on stays unchanged
     assert json.loads((folder / 'manifest.json.prev').read_text(encoding='utf-8')) == before
     out = capsys.readouterr().out
     assert '근로기준법 +1' in out and 'launchctl kickstart' in out and '학습한 데이터(v4)와 다릅니다' in out
@@ -83,12 +84,12 @@ def test_new_csv_name_gets_its_own_manifest(folder):
     shutil.copy(folder / V4_ARTICLES.name, csv)
     assert reindex.main([str(csv), *ARGS]) == 0
     assert (folder / 'manifest_articles_v5.json').is_file() and manifest.check(csv)['articles_file'] == csv.name
-    assert manifest.load(folder / V4_ARTICLES.name)['dataset_version'] == 'v4'  # 원래 매니페스트는 그대로
+    assert manifest.load(folder / V4_ARTICLES.name)['dataset_version'] == 'v4'  # the original manifest is unchanged
 
 
 def test_builds_embedding_cache_with_model_server(folder, env, tmp_path, model_server):
-    # 캐시를 미리 만들어 두면 웹앱 재시작 때 확인용 1개만 임베딩한다
-    from conftest import TEST_TOKEN  # noqa: F401 (conftest의 가짜 모델 서버 설정)
+    # with a prebuilt cache, a web app restart embeds only the one check vector
+    from conftest import TEST_TOKEN  # noqa: F401 (fake model server settings from conftest)
 
     csv = folder / V4_ARTICLES.name
     amend(csv)
@@ -99,7 +100,7 @@ def test_builds_embedding_cache_with_model_server(folder, env, tmp_path, model_s
     files = list((tmp_path / 'cache').glob('*.npz'))
     assert len(files) == 1
     calls = [c for c in model_server.instances[-1].calls if c[0] == 'embed']
-    assert [c[2] for c in calls] == [416, 1]  # 전체 + 확인용
+    assert [c[2] for c in calls] == [416, 1]  # all documents + check vector
 
 
 def test_reindex_loads_env_file_and_keeps_exported_values(folder, env, tmp_path, model_server):
@@ -118,8 +119,10 @@ def test_reindex_loads_env_file_and_keeps_exported_values(folder, env, tmp_path,
 
 
 def test_decree_cache_uses_the_decree_max_seq_setting(env, tmp_path, model_server):
-    """하위법령 캐시는 웹앱과 같은 max_seq로 (LAWBOT_DECREE_MAX_SEQ). 상수 3072로 만들면 웹앱이 캐시를 못 쓰고 다시 임베딩한다
-    (2026-11-04 4단계 A에서 발견)"""
+    """The decree cache uses the web app's max_seq (LAWBOT_DECREE_MAX_SEQ).
+
+    Building it with a constant 3072 would make the web app ignore the cache and re-embed.
+    """
     d = tmp_path / 'v4'
     d.mkdir()
     for f in (V4_DECREE_ARTICLES, V4_DECREE_ARTICLES.with_name('manifest_decree.json')):
@@ -133,7 +136,8 @@ def test_decree_cache_uses_the_decree_max_seq_setting(env, tmp_path, model_serve
     env.setattr(reindex, 'ModelServerClient', model_server)
     assert reindex.main([str(d / V4_DECREE_ARTICLES.name), *ARGS[:-1]]) == 0
     calls = [c for c in model_server.instances[-1].calls if c[0] == 'embed']
-    assert [(c[2], c[4]) for c in calls if c[2] > 1] == [(415, 2560), (397, 5120)]  # 확인용 1개 호출은 빼고
+    # excluding the single check-vector call
+    assert [(c[2], c[4]) for c in calls if c[2] > 1] == [(415, 2560), (397, 5120)]
 
 
 def test_decree_csv(tmp_path):
@@ -145,13 +149,14 @@ def test_decree_csv(tmp_path):
     assert reindex.main([str(d / V4_DECREE_ARTICLES.name), *ARGS]) == 0
     m = manifest.check(d / V4_DECREE_ARTICLES.name)
     assert m['articles_by_kind'] == {'법률': 415, '시행령': 273, '시행규칙': 124}
-    assert m['articles_by_law'] == before['articles_by_law']  # 종류 열이 있어도 법령별 조문 수를 쓴다 (21개 문서)
-    assert list(m) == list(before)  # 항목 순서도 기존 매니페스트와 같다
+    # per-law article counts are used even with a kind column (21 documents)
+    assert m['articles_by_law'] == before['articles_by_law']
+    assert list(m) == list(before)  # entry order matches the existing manifest
     assert (d / 'manifest_decree.json.prev').is_file()
 
 
 def test_same_data_rewrites_identical_manifest_except_source_ref(tmp_path):
-    """생성기가 같은 본문으로 CSV를 다시 만든 경우: 데이터 버전·날짜를 그대로 주면 매니페스트는 sha256과 source.ref만 바뀐다"""
+    """When the generator rebuilds a CSV with the same text and the data version and date are kept, only sha256 and source.ref change in the manifest."""
     d = tmp_path / 'v4'
     d.mkdir()
     for f in (V4_DECREE_ARTICLES, V4_DECREE_ARTICLES.with_name('manifest_decree.json')):
@@ -168,7 +173,7 @@ def test_same_data_rewrites_identical_manifest_except_source_ref(tmp_path):
 
 
 def test_check_deploy_follows_new_manifest(folder, env):
-    # 조문이 늘어난 CSV도 재인덱싱 뒤에는 check_deploy가 통과 (기대 조문 수는 매니페스트에서)
+    # after reindexing, check_deploy passes even for a CSV with more articles (expected counts come from the manifest)
     from lawbot import check_deploy, deploy
 
     csv = folder / V4_ARTICLES.name
@@ -185,7 +190,7 @@ def test_check_deploy_follows_new_manifest(folder, env):
 
 
 def test_addendum_article_numbers_are_valid(folder, capsys):
-    """생성기의 부칙 특례 행(article_no '부칙<제N호>제M조')은 정상 번호다. 자동 갱신(lawbot-articles-update)도 이 검사를 쓴다"""
+    """Supplementary special-case rows of the generator (article_no '부칙<제N호>제M조') are valid numbers; automatic updates (lawbot-articles-update) use this check too."""
     from types import SimpleNamespace
 
     from lawbot import check_deploy

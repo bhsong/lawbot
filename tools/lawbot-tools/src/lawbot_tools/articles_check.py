@@ -1,13 +1,17 @@
-"""조문 데이터 점검: 오늘 시행 중인 법으로 만든 조문과 지금 데이터(data/v4)를 비교한다 (계획: docs/archives/monitor-article-check.md)
+"""Article data check: compare articles built from the law in effect today with the current data (data/v4).
 
-    uv run lawbot-articles-check --repo <legalize-kr 클론> [--asof YYYY-MM-DD] [--data-dir data/v4] [--report-dir DIR]
+    uv run lawbot-articles-check --repo <legalize-kr clone> [--asof YYYY-MM-DD] [--data-dir data/v4] [--report-dir DIR]
 
-- 생성기(build_articles)로 기준일(기본 오늘, 한국 시간)에 시행 중인 조문을 메모리에서 만들고 법률+하위법령 CSV와 비교한다.
-  파일은 쓰지 않는다 (보고서만). CSV 교체·재인덱싱·재시작은 사람이 한다 (본문이 바뀌면 임베딩·4B를 val로 다시 봐야 함)
-- 보고서: 답변 근거가 다른 조문(추가·없어짐·본문·제목·삭제 여부), 그 밖 열 변화 개수, 시행 예정 개정,
-  유효기간 판정 보류 문장, 데이터를 만든 뒤(매니페스트 source.ref 이후) 들어온 개정, 다르면 다시 만드는 명령
-- 마지막 줄: `articles same=yes|no changed=N pending=N next=날짜 new=N [→ 보고서]` (차후 law-monitor가 이 줄을 요약에 붙일 예정)
-- 종료 코드: 0 같음, 1 답변 근거가 다른 조문 있음, 2 실행 실패
+- Builds in memory, with the generator (build_articles), the articles in effect on the reference date (default
+  today, Korea time) and compares them with the law + decree CSVs. Writes no files (report only). Replacing the
+  CSV, reindexing and restarting are done by a person (changed text means the embedding model and 4B must be
+  rechecked on val).
+- Report: articles whose answer basis differs (added, removed, text, title, deleted flag), counts of other column
+  changes, upcoming amendments, validity-period sentences left undecided, amendments that arrived after the data
+  was built (after the manifest's source.ref), and the command to rebuild when different.
+- Last line: `articles same=yes|no changed=N pending=N next=<date> new=N [→ report]` (law-monitor adds this line
+  to its summary).
+- Exit codes: 0 same, 1 articles with a different answer basis, 2 run failure.
 """
 
 from __future__ import annotations
@@ -28,12 +32,15 @@ from lawbot import deploy, envfile, manifest, paths
 from lawbot_tools import build_articles as ba
 from lawbot_tools.build_articles import commits_since
 
-ANSWER_COLS = ('title', 'text', 'deleted')  # 런타임(검색·프롬프트·화면)이 쓰는 열 (law·article_id는 키)
+# columns used at runtime (retrieval, prompt, UI); law and article_id are keys
+ANSWER_COLS = ('title', 'text', 'deleted')
 DIFF_LINES = 8
 
 
 @dataclass(frozen=True)
 class Dataset:
+    """Article data set (v4 or v5): source, live and scope paths and its manifests."""
+
     version: str = 'v4'
 
     @property
@@ -66,7 +73,7 @@ def today() -> str:
 @dataclass
 class Diff:
     answer: list[dict] = field(default_factory=list)  # [{article_id, kind, effective_date, old, new}]
-    meta: dict[str, int] = field(default_factory=dict)  # 그 밖 열 → 바뀐 조문 수
+    meta: dict[str, int] = field(default_factory=dict)  # other columns -> number of changed articles
 
 
 def _norm(df: pd.DataFrame) -> pd.DataFrame:
@@ -74,7 +81,7 @@ def _norm(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def compare(old: pd.DataFrame, new: pd.DataFrame) -> Diff:
-    """조문 단위 비교. 답변 근거 변화는 어느 한쪽에서라도 살아 있는(deleted=0) 조문만"""
+    """Compare per article. Answer-basis changes count only articles alive (deleted=0) on at least one side."""
     old, new = _norm(old), _norm(new)
     diff = Diff()
     others = [c for c in new.columns if c in old.columns and c not in (*ANSWER_COLS, 'law', 'article_id')]
@@ -92,7 +99,7 @@ def compare(old: pd.DataFrame, new: pd.DataFrame) -> Diff:
                 parts.append('본문')
             if o['title'] != n['title']:
                 parts.append('제목')
-            if '0' not in (o['deleted'], n['deleted']):  # 양쪽 다 삭제 조문: 답변과 무관
+            if '0' not in (o['deleted'], n['deleted']):  # deleted on both sides: irrelevant to answers
                 parts = []
             for c in others:
                 if o[c] != n[c]:
@@ -111,7 +118,7 @@ def compare(old: pd.DataFrame, new: pd.DataFrame) -> Diff:
 
 
 def pending(versions) -> list[dict]:
-    """생성기가 시행 전이라 넣지 않은 조문 → [{date, doc, 공포번호, articles}] 시행일 순"""
+    """Articles the generator left out because they are not yet in effect -> [{date, doc, 공포번호, articles}] by effective date."""
     groups: dict[tuple, list[str]] = {}
     for v in versions:
         for no, date in v.get('pending') or []:
@@ -124,6 +131,8 @@ def pending(versions) -> list[dict]:
 
 @dataclass
 class Result:
+    """Result of comparing the laws in force on a date with the current article data."""
+
     repo: str
     asof: str
     head: str
@@ -141,7 +150,7 @@ class Result:
 
 
 def check(repo, asof, data_dir=V4.source_dir, dataset=V4) -> dict:
-    """비교 결과 (Result의 필드). 파일을 쓰지 않는다"""
+    """Comparison result (fields of Result). Writes no files."""
     return check_with_files(repo, asof, data_dir, dataset)[0]
 
 
@@ -208,7 +217,7 @@ def _short_diff(old: str, new: str) -> list[str]:
 
 
 def render(r: Result, next_steps: bool = True) -> str:
-    """보고서 md. next_steps: 다르면 손으로 다시 만드는 명령 (자동 갱신 보고서에서는 뺌)"""
+    """Report markdown. ``next_steps``: commands to rebuild by hand when different (omitted in automatic update reports)."""
     d = r.data
     data = (
         f'`{d["path"]}` (데이터 {d["dataset_version"]} · 기준일 {d["reference_date"]} · 원문 {(d["ref"] or "?")[:8]})'
@@ -282,7 +291,8 @@ def main(argv=None):
         envfile.load()
         dataset = Dataset(deploy.profile_name())
         r = Result(**check(a.repo, asof, a.data_dir or dataset.source_dir, dataset))
-    except Exception as e:  # 생성기 실패(부칙을 못 읽음 등)·git·파일 오류: 한 줄로 알리고 종료 코드 2
+    # generator failure (unreadable supplementary provision, etc.), git or file error: one-line message and exit code 2
+    except Exception as e:
         print(f'articles error={" ".join(str(e).split())}')
         return 2
     if a.report_dir:

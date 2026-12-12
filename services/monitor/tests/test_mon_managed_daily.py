@@ -1,3 +1,5 @@
+"""Tests for the managed daily run of the law change collector."""
+
 import json
 from types import SimpleNamespace
 

@@ -53,7 +53,7 @@ def law_md(
     addenda: list[str] | None = None,
     mst: str | None = None,
 ) -> str:
-    """legalize-kr 법령 파일 모양: 머리말(YAML) + # 제목 + ##### 제N조 + ## 부칙. mst가 있으면 법제처 보강 대상."""
+    """Shape of a legalize-kr law file: front matter (YAML) + # title + ##### 제N조 + ## 부칙. With ``mst`` it is an enrichment target."""
     lines = [
         '---',
         f'제목: {title}',
@@ -86,7 +86,7 @@ def admrule_md(
     attachments: list[dict] | None = None,
     serial: str | None = None,
 ) -> str:
-    """admrule-kr 본문.md 모양. serial(행정규칙일련번호)은 법제처 상세 조회 키."""
+    """Shape of an admrule-kr 본문.md. ``serial`` (rule serial number) is the detail lookup key."""
     lines = [
         '---',
         f"행정규칙ID: '{rule_id}'",
@@ -125,7 +125,7 @@ def _attachments_yaml(items: list[dict] | None) -> list[str]:
 
 
 class SourceRepo:
-    """원격 역할을 하는 일반 git 저장소. 커밋 날짜를 마음대로 정할 수 있다 (legalize-kr은 커밋 날짜가 공포일)."""
+    """A regular git repository acting as the remote. Commit dates can be set freely (legalize-kr commit dates are promulgation dates)."""
 
     def __init__(self, path: Path):
         self.path = path
@@ -133,7 +133,8 @@ class SourceRepo:
         git(path, 'init', '-q', '-b', 'main')
         git(path, 'config', 'user.name', 'test')
         git(path, 'config', 'user.email', 'test@example.com')
-        git(path, 'config', 'uploadpack.allowFilter', 'true')  # 부분 클론(--filter=blob:none) 경로를 그대로 시험
+        # exercise the partial clone (--filter=blob:none) path as is
+        git(path, 'config', 'uploadpack.allowFilter', 'true')
         git(path, 'config', 'uploadpack.allowAnySHA1InWant', 'true')
 
     @property
@@ -141,7 +142,7 @@ class SourceRepo:
         return self.path.as_uri()
 
     def commit(self, files: dict[str, str | None], message: str, date: str = '2026-01-01T12:00:00+09:00') -> str:
-        """files: 경로 → 내용 (None이면 삭제). 커밋 해시를 돌려준다."""
+        """``files``: path -> content (None deletes). Returns the commit hash."""
         for rel, text in files.items():
             target = self.path / rel
             if text is None:
@@ -164,7 +165,7 @@ class SourceRepo:
         return git(self.path, 'rev-parse', 'HEAD')
 
     def rewrite_history(self, message: str = '재구성') -> str:
-        """force-push 흉내: 지금 내용 그대로 부모 없는 커밋 하나로 main을 바꾼다 (모든 커밋 해시가 바뀜)."""
+        """Mimic a force push: replace main with one parentless commit of the current content (every commit hash changes)."""
         git(self.path, 'checkout', '-q', '--orphan', 'rebuilt')
         git(self.path, 'commit', '-q', '-m', message)
         git(self.path, 'branch', '-q', '-M', 'rebuilt', 'main')
@@ -206,12 +207,12 @@ def make_config(
 
 
 def make_monitor(tmp_path: Path, config, *, collectors=None, now=FIXED_NOW, lawgo=None, llm=None) -> Monitor:
-    """lawgo가 없으면 빈 가짜 법제처 서버 (머리말에 법령MST·일련번호가 없는 파일은 호출 자체가 없음). llm은 요약 모델."""
+    """Without ``lawgo``, an empty fake ministry server (files without law MST or serial in front matter make no calls). ``llm`` is the summary model."""
     client = lawgo if lawgo is not None else FakeLawGo().client()
     return Monitor(Paths(tmp_path / 'home'), config, collectors=collectors, now=lambda: now, lawgo=client, llm=llm)
 
 
-# ---- 가짜 법제처 서버 ----
+# ---- Fake Ministry of Government Legislation server ----
 
 FIXTURES = Path(__file__).parent / 'fixtures' / 'lawgo'
 TEST_OC = 'TESTOC77'
@@ -219,7 +220,7 @@ PDF, HWP = b'%PDF-1.4 fake ', b'\xd0\xcf\x11\xe0 fake '
 
 
 def fixture(name: str) -> dict:
-    """스파이크(docs/evals/2026-11-01-monitor-spike.md) 응답을 줄인 견본."""
+    """Trimmed sample of the probe responses."""
     return json.loads((FIXTURES / f'{name}.json').read_text(encoding='utf-8'))
 
 
@@ -234,7 +235,7 @@ def modified(body: dict, edit) -> dict:
 
 
 class FakeLawGo:
-    """httpx.MockTransport 처리기. 법령은 MST, 행정규칙은 ID(일련번호)로 응답한다. 요청은 모두 기록한다."""
+    """httpx.MockTransport handler: laws answer by MST, administrative rules by ID (serial). Records every request."""
 
     def __init__(
         self,

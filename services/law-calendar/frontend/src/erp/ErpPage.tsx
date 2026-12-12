@@ -112,6 +112,7 @@ function HistoryDialog({ feed, onClose }: { feed: ErpUpdates; onClose: () => voi
   </Modal>
 }
 
+/** ERP page: approved ERP items, rule editions and the month's law changes. */
 export default function ErpPage({ loader = loadErp, ruleLoader = loadErpRules, lawLoader = loadCalendar, today = todayKst() }: {
   loader?: ErpLoader; ruleLoader?: ErpRuleLoader; lawLoader?: CalendarLoader; today?: string
 }) {

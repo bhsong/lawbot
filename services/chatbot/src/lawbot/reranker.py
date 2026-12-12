@@ -1,24 +1,30 @@
-# lawbot/reranker.py  →  임베딩 상위 후보를 모델 서버의 리랭커(Qwen3-Reranker-4B, /v1/rerank)로 다시 정렬
-# 채점(프롬프트·토큰 자르기·P(yes))은 모델 서버가 실험 노트북과 같게 한다. 여기서는 작업 설명(TASK)을 보내고
-# 점수 내림차순으로 정렬한다 (동점은 임베딩 순위: 하위법령 필터와 같은 rank_order)
+"""Rerank embedding top candidates with the model server's reranker (Qwen3-Reranker-4B, /v1/rerank).
+
+The model server scores (prompt, token truncation, P(yes)) exactly as the experiment notebook did. This module
+sends the task instruction (TASK) and sorts by descending score (ties by embedding rank, the same rank_order
+as the decree filter).
+"""
+
 from typing import cast
 
 from lawbot.consult_trace import capture_call, current
 from lawbot.decree import rank_order
 from lawbot.hits import Hit
 
-# lawbot_v4_reranker.ipynb 셀 3의 작업 설명을 글자 그대로 (바꾸면 실험 결과와 비교할 수 없음)
+# task instruction copied verbatim from the reranker experiment (changing it breaks comparison with those results)
 TASK = 'Given a Korean labor-law question, retrieve the statutory article that directly provides the legal basis for answering it.'
 CANDIDATES = 10
 
 
 class Reranker:
+    """Rerank retrieval hits with the model server's reranker."""
+
     def __init__(self, client, model, candidates=CANDIDATES, timeout=None):
         self.client, self.model, self.candidates = client, model, candidates
-        self.timeout = timeout  # 질문 처리 중 호출의 시간 상한 (api_client.request_timeout)
+        self.timeout = timeout  # time limit for calls while answering (api_client.request_timeout)
 
     def score(self, question, docs):
-        """문서마다 P(yes). 0~1 밖(NaN 등)이면 정렬 결과를 믿을 수 없으므로 오류 (서버도 검사함)"""
+        """Return P(yes) per document. Values outside 0-1 (NaN etc.) make the ranking unreliable, so they raise (the server checks too)."""
         with capture_call() as capture:
             scores = self.client.rerank(self.model, question, docs, TASK, timeout=self.timeout)
             bad = [i for i, s in enumerate(scores) if not (isinstance(s, (int, float)) and 0.0 <= s <= 1.0)]
@@ -28,8 +34,11 @@ class Reranker:
         return scores
 
     def rerank(self, question: str, candidates: list[Hit], top_k: int = 3) -> list[Hit]:
-        """Retriever.search 결과(dict 목록, 임베딩 순) → 리랭킹 상위 top_k개
-        각 조문 dict는 복사해 그대로 두고 rerank_score(P(yes))·emb_rank(임베딩 순위, 1부터)만 더한다"""
+        """Retriever.search hits (list of dicts, embedding order) -> top_k after reranking.
+
+        Each article dict is copied unchanged with only rerank_score (P(yes)) and emb_rank (embedding rank,
+        from 1) added.
+        """
         if not isinstance(question, str) or not question.strip():
             raise ValueError('질문이 비어 있습니다')
         if not isinstance(top_k, int) or top_k < 1:

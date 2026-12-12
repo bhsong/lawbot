@@ -1,3 +1,5 @@
+"""Tests for collecting National Tax Service boards and guides."""
+
 from datetime import timedelta
 
 from source_hub import cli, materials, nts

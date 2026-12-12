@@ -28,6 +28,8 @@ class Runtime(NamedTuple):
 
 
 class Model:
+    """Client for the optional model summaries in the ERP email digest."""
+
     def __init__(self, http: httpx.Client, url: str, token: str):
         self.http, self.url = http, url.rstrip('/')
         self.headers = {'Authorization': f'Bearer {token}'}
@@ -45,6 +47,7 @@ class Model:
             return None
 
     def summarize(self, snapshot: dict, *, preflight: bool = False) -> dict[str, str]:
+        """Summarize the ERP excerpts of a snapshot with the generation server; return {} when unavailable."""
         excerpts: dict[str, str] = {}
         for row in snapshot['changes']:
             if row['kind'] == 'erp' and row.get('excerpt') and len(excerpts) < 12:

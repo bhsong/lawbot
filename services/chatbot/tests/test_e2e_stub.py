@@ -1,6 +1,9 @@
-# Browser E2E: the real web app, a protected generation HTTP fake, and fake embedding/rerank models.
-# These tests never load real models and are not evidence of real-model E2E success.
-# 화면 요소는 역할·라벨·테스트 id로 찾는다 (e2e_support). 접속은 127.0.0.1만
+"""Browser E2E: the real web app, a protected generation HTTP fake, and fake embedding/rerank models.
+
+These tests never load real models and are not evidence of real-model E2E success. UI elements are found by
+role, label and test id (e2e_support); connections go to 127.0.0.1 only.
+"""
+
 import base64
 import csv
 import hashlib
@@ -25,7 +28,7 @@ pytestmark = pytest.mark.e2e_stub
 
 QUESTION = '해고 예고 없이 갑자기 해고되면 어떻게 하나요?'
 FAKE_ANSWER = '가짜 모델 답변입니다.'
-READ_TIMEOUT_S = 2  # 웹앱 LAWBOT_MODEL_READ_TIMEOUT (slow 모드의 토큰 간격 5초보다 짧게)
+READ_TIMEOUT_S = 2  # web app LAWBOT_MODEL_READ_TIMEOUT (shorter than the 5 s token gap of slow mode)
 PHONE = {'viewport': {'width': 390, 'height': 844}, 'is_mobile': True, 'has_touch': True}
 
 
@@ -55,7 +58,7 @@ def alert(page, text, timeout=e2e.ANSWER_TIMEOUT):
 
 @pytest.fixture
 def ui(stack, page, request):
-    """정상 모드 모델 서버 + 로그인한 화면. 실패하면 진단 산출물을 results/e2e_stub/에 남긴다"""
+    """Model server in normal mode plus a logged-in page. On failure, keep diagnostics in results/e2e_stub/."""
     stack.ensure('normal')
     e2e.login(page, stack.url)
     e2e.textbox(page).wait_for()
@@ -277,11 +280,11 @@ def test_feedback_button_saves_turn(stack, ui, feedback_db):
         )
 
 
-# ---- 로그인 ----
+# ---- Login ----
 def test_login_required(stack, fresh):
     fresh.goto(stack.url)
     fresh.get_by_label('비밀번호').wait_for()
-    assert e2e.textbox(fresh).count() == 0  # 로그인 전에는 질문 입력창이 없다
+    assert e2e.textbox(fresh).count() == 0  # there is no question input before logging in
     e2e.login(fresh, stack.url, pw='wrong-pw')
     fresh.get_by_role('alert').wait_for()
     assert e2e.textbox(fresh).count() == 0
@@ -544,9 +547,9 @@ def test_consult_trace_router_http_purposes(admin_stack, page):
     )
 
 
-# ---- 정상 질문 ----
+# ---- Normal question ----
 def test_question_streams_answer(stack, ui):
-    stack.ensure('stream')  # 토큰 사이 지연: 답이 조각으로 늘어나는지 보이게
+    stack.ensure('stream')  # delay between tokens: shows the answer growing in pieces
     e2e.ask(ui, QUESTION)
     seen = []
     body = e2e.answer_body(ui)
@@ -558,7 +561,7 @@ def test_question_streams_answer(stack, ui):
             seen.append(text)
         ui.wait_for_timeout(50)
     assert FAKE_ANSWER in body.inner_text()
-    assert any(FAKE_ANSWER not in t and t.strip() for t in seen)  # 끝나기 전 중간 상태가 화면에 보였음
+    assert any(FAKE_ANSWER not in t and t.strip() for t in seen)  # an intermediate state was visible before finishing
 
 
 def test_cold_generation_shows_preparing_then_answers(stack, ui):
@@ -610,12 +613,12 @@ def test_sources_and_stats_shown(stack, ui):
     for part in ('Lawbot Pro', '검색', '리랭킹', '첫 토큰', '완료'):
         assert part in st, (part, st)
     src = e2e.sources(ui)
-    assert src.get_by_text('✅ 답변에서 인용한 조문').count() == 1  # 가짜 답은 첫 번째 조문을 인용
+    assert src.get_by_text('✅ 답변에서 인용한 조문').count() == 1  # the fake answer cites the first article
     assert src.get_by_text('검색만 된 조문').count() == 1
     cards = [c.inner_text() for c in src.get_by_test_id('source-card').all()]
     law_cards = e2e.law_cards(ui)
-    assert len(law_cards) == 3, cards  # 법률 조문 3개 (하위법령 카드는 〔시행령〕·〔시행규칙〕 표시)
-    assert len(cards) > 3, cards  # 하위법령 카드도 있는 상태에서 법률 카드만 셈 (e2e_live와 같은 헬퍼)
+    assert len(law_cards) == 3, cards  # three law articles (decree cards carry 〔시행령〕/〔시행규칙〕)
+    assert len(cards) > 3, cards  # count only law cards while decree cards are present (same helper as e2e_live)
     assert all('리랭커' in c for c in law_cards)
 
 
@@ -665,12 +668,13 @@ def test_request_log_api_mode(stack, ui):
     e2e.wait_done(ui)
     row = e2e.wait_request_log(ui, stack.request_log, before)
     assert row['mode'] == 'api' and row['status'] == 'ok' and row['error_type'] is None
-    assert QUESTION not in stack.request_log.read_text(encoding='utf-8')  # 질문 원문은 남기지 않음
+    assert QUESTION not in stack.request_log.read_text(encoding='utf-8')  # question text is not stored
 
 
 @pytest.mark.parametrize('action', ['중지', '로그아웃'])
 def test_leaving_a_running_answer_cancels_generation(stack, ui, action, feedback_db):
-    stack.ensure('long')  # 결론 뒤 설명이 길다: 간결형은 그동안 화면 글이 바뀌지 않음
+    # long explanation after the conclusion: the concise form keeps the screen text unchanged meanwhile
+    stack.ensure('long')
     before = len(e2e.request_log(stack.request_log))
     ended_before = sum(line.startswith('e2e chat end') for line in stack.chat.output().splitlines())
     e2e.ask(ui, QUESTION)
@@ -711,7 +715,7 @@ def test_leaving_a_running_answer_cancels_generation(stack, ui, action, feedback
     assert sent < total, ends
 
 
-# ---- 휴대폰 ----
+# ---- Phone ----
 def test_phone_sources_sheet(stack, browser, request):
     stack.ensure('normal')
     ctx = browser.new_context(**PHONE)
@@ -720,7 +724,7 @@ def test_phone_sources_sheet(stack, browser, request):
         e2e.login(page, stack.url)
         e2e.ask(page, QUESTION)
         e2e.wait_done(page)
-        assert not page.get_by_role('complementary', name='근거 조문').is_visible()  # 옆 패널은 숨김
+        assert not page.get_by_role('complementary', name='근거 조문').is_visible()  # the side panel is hidden
         page.get_by_role('button', name='근거 조문').last.click()
         sheet = page.get_by_role('dialog', name='근거 조문')
         sheet.get_by_text('✅ 답변에서 인용한 조문').wait_for()
@@ -731,7 +735,7 @@ def test_phone_sources_sheet(stack, browser, request):
         ctx.close()
 
 
-# ---- 오류 안내 ----
+# ---- Error messages ----
 @pytest.mark.parametrize('question', [QUESTION, '2026년 총급여 5천만 원, 의료비 300만 원이면 세액공제액은 얼마인가요?'])
 def test_error_generation_busy(stack, ui, question, feedback_db):
     stack.ensure('busy')

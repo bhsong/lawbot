@@ -38,7 +38,7 @@ from lawbot_tools import reindex
 
 ROOT = paths.ROOT
 MANIFESTS = ac.V4.manifests
-READY_TIMEOUT = 180  # 초: 재시작 뒤 웹앱이 응답할 때까지
+READY_TIMEOUT = 180  # seconds until the web app responds after a restart
 GATE_K = 10
 LABEL = os.environ.get('LAWBOT_WEB_LAUNCHD_LABEL', 'com.lawbot.web')
 log = logger('lawbot', 'lawbot')
@@ -53,7 +53,7 @@ def _names(dataset):
     return [*manifests, *manifests.values()]
 
 
-# ── 웹앱·모델 서버·launchd (테스트에서 바꿔 끼움) ─────────────────────
+# ── Web app, model server and launchd (swapped in tests) ──────────────
 
 
 def web_csv() -> Path:
@@ -68,7 +68,7 @@ def web_port() -> int:
 
 
 def make_retriever(csv: Path | bytes):
-    """웹앱과 같은 방식의 검색기. 만들면서 임베딩 캐시(cache/embeddings)를 남겨 재시작한 웹앱이 그대로 쓴다"""
+    """Retriever built like the web app's. Building it leaves the embedding cache (cache/embeddings) for the restarted web app to reuse."""
     from lawbot import settings
     from lawbot.api_client import Embedder, ModelServerClient, request_timeout, wait_ready
     from lawbot.embed_cache import EmbedCache
@@ -94,7 +94,7 @@ def launchd_workdir(text: str) -> str | None:
 
 
 def restart_web() -> tuple[bool, str]:
-    """(재시작했는지, 설명). launchd 작업의 작업 폴더가 이 레포가 아니면 하지 않는다 (개발 worktree에서 운영 웹앱 재시작 방지)"""
+    """Return (restarted, description). Skipped when the launchd job's working directory is not this repo (prevents a development worktree from restarting the production web app)."""
     target = f'gui/{os.getuid()}/{LABEL}'
     p = subprocess.run(['launchctl', 'print', target], capture_output=True, text=True, check=False)
     if p.returncode != 0:
@@ -109,7 +109,7 @@ def restart_web() -> tuple[bool, str]:
 
 
 def wait_web(port: int, timeout: float = READY_TIMEOUT) -> bool:
-    """웹앱이 응답할 때까지 (조문 인덱스는 캐시라 금방, 모델 서버 준비 대기 포함)"""
+    """Wait until the web app responds (quick because the article index is cached; includes waiting for the model server)."""
     deadline = time.monotonic() + timeout
     time.sleep(3)
     while time.monotonic() < deadline:
@@ -122,18 +122,18 @@ def wait_web(port: int, timeout: float = READY_TIMEOUT) -> bool:
     return False
 
 
-# ── 단계 ─────────────────────────────────────────────────────────────
+# ── Steps ──────────────────────────────────────────────────────────────
 
 
 def gate(retriever, answer: list[dict], csv: Path | bytes) -> list[str]:
-    """답변 근거가 바뀐 조문 중 자기 제목·본문으로 상위 GATE_K개 안에 검색되지 않는 것"""
+    """Articles with a changed answer basis that are not retrieved within the top GATE_K by their own title and text."""
     source = BytesIO(csv) if isinstance(csv, bytes) else csv
     df = pd.read_csv(source, encoding='utf-8-sig', dtype=str, keep_default_na=False)
     rows = {r['article_id']: r for r in df[df['deleted'] == '0'].to_dict('records')}
     missing = []
     for c in answer:
         r = rows.get(c['article_id'])
-        if r is None:  # 없어짐·삭제됨: 검색할 조문이 아님
+        if r is None:  # removed or deleted: not an article to retrieve
             continue
         query = f'{r["title"]}\n{r["text"][:300]}'
         decree = r.get('kind', '법률') != '법률'
@@ -241,6 +241,7 @@ def _restart_or_restore(revert) -> str:
 
 
 def update(repo: str, asof: str, live: Path, report_dir: Path | None, restart: bool, dataset: ac.Dataset) -> int:
+    """Rebuild the live article data when the laws in force differ, check it, switch it in and optionally restart the web app."""
     if not all((live / n).is_file() for n in _names(dataset)):
         raise UpdateError(f'{live}가 비어 있습니다. 먼저 lawbot-articles-update --init을 실행하세요.')
     web = web_csv()
@@ -312,6 +313,7 @@ def update(repo: str, asof: str, live: Path, report_dir: Path | None, restart: b
 
 
 def init(live: Path, dataset: ac.Dataset) -> int:
+    """Copy the source article data into the live folder for automatic updates."""
     names = _names(dataset)
     if any((live / n).exists() for n in names):
         raise UpdateError(f'이미 {live}에 조문 데이터가 있습니다 (되돌리려면 --rollback)')
@@ -330,6 +332,7 @@ def init(live: Path, dataset: ac.Dataset) -> int:
 
 
 def rollback(live: Path, restart: bool, dataset: ac.Dataset, report_dir: Path | None = None) -> int:
+    """Restore the latest archived article data set and optionally restart the web app."""
     archive = live / 'archive'
     _, combined = ba.csv_names(dataset.version)
     stem = Path(combined).stem
@@ -569,7 +572,7 @@ def main(argv=None):
             if not a.repo:
                 raise UpdateError('--repo가 필요합니다')
             return update(a.repo, a.asof or ac.today(), live, a.report_dir, a.restart, dataset)
-    except Exception as e:  # 생성기·검사·모델 서버·파일 오류: 한 줄로, 지금 데이터 그대로
+    except Exception as e:  # generator, check, model server or file error: one line, current data kept
         print(f'articles updated=no error={" ".join(str(e).split())}')
         return 2
 

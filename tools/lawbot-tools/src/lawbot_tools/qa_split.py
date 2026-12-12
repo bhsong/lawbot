@@ -1,18 +1,20 @@
-"""질문 평가셋 합치기·ID·train/val/test 분할 (계획: docs/archives/v5-tax-scope.md 3-1)
+"""Merge question sets, assign IDs and split train/val/test.
 
-    uv run lawbot-qa-split --batches <배치 산출물 폴더> --articles data/v5/law_articles_v5_decree.csv \\
+    uv run lawbot-qa-split --batches <batch output folder> --articles data/v5/law_articles_v5_decree.csv \\
         --prefix T --name tax_v5 --out-dir data/v5
 
-분할 규칙은 v4 노트북(Colab `lawbot_v4_emb_1.ipynb` 셀 ①)의 신규 질문 분할을 그대로 옮겼다. 레포의 v4 데이터로 돌리면
-`data/v4/split_v4.csv`의 B_newlaw 5,016문항과 같다 (tests/test_qa_split.py).
+The split rule is the new-question split of the v4 notebook (Colab `lawbot_v4_emb_1.ipynb`, cell ①). Run on the
+repo's v4 data it reproduces the 5,016 B_newlaw questions of `data/v4/split_v4.csv` (tests/test_qa_split.py).
 
-1. 순서: 법령(조문 CSV `law`가 처음 나온 순서) → 조문(조문 CSV 행 순서) → 질문 유형(TYPES) 순으로 안정 정렬, ID를 차례로
-2. test: (조문, 질문 유형)마다 1개 (`groupby.sample(1, random_state=42)`). 그룹마다 2개 이상이어야 한다
-3. test를 뺀 나머지에서 임베딩 val 20% (조문별 층화), 따로 sLLM val 10% (법령별 층화), 둘 다 random_state=42
-4. 라벨: test → val → train (`split_emb`, `split_sllm`). 같은 문장이 서로 다른 분할에 있으면 실패
+1. Order: stable sort by law (first appearance of `law` in the article CSV) -> article (article CSV row order)
+   -> question type (TYPES), then assign IDs in order
+2. test: one per (article, question type) (`groupby.sample(1, random_state=42)`); each group needs at least 2
+3. From the rest, embedding val 20% (stratified by article) and separately sLLM val 10% (stratified by law),
+   both with random_state=42
+4. Labels: test -> val -> train (`split_emb`, `split_sllm`). Fails when the same sentence lands in different splits
 
-입력 배치 폴더: `qa_<배치>.csv`·`answer_key_<배치>.csv` (질문 생성 세션 산출물, 배치 안 id는 `rid`로 남긴다)
-출력: `qa_<name>.csv`, `answer_key_<name>.csv`, `split_<name>.csv` (UTF-8 BOM)
+Input batch folders: `qa_<batch>.csv` and `answer_key_<batch>.csv` (question generation output; in-batch ids are
+kept as `rid`). Output: `qa_<name>.csv`, `answer_key_<name>.csv`, `split_<name>.csv` (UTF-8 BOM).
 """
 
 from __future__ import annotations
@@ -32,7 +34,7 @@ E = dict(encoding='utf-8-sig', dtype=str, keep_default_na=False)
 
 
 def order(qa: pd.DataFrame, articles: pd.DataFrame) -> pd.DataFrame:
-    """법령 → 조문 → 질문 유형 순 안정 정렬. 조문 CSV에 없는 법령·조문이나 모르는 유형이면 실패"""
+    """Stable sort by law -> article -> question type. Fails on laws or articles missing from the article CSV or unknown types."""
     laws = list(dict.fromkeys(articles['law']))
     rank = {a: i for i, a in enumerate(articles['article_id'])}
     for col, known in (('law', set(laws)), ('article_id', set(rank)), ('question_type', set(TYPES))):
@@ -51,7 +53,7 @@ def order(qa: pd.DataFrame, articles: pd.DataFrame) -> pd.DataFrame:
 
 
 def assign_ids(qa: pd.DataFrame, prefix: str, width: int = 5) -> pd.DataFrame:
-    """id를 prefix + 번호(1부터)로. 원래 id는 rid 열에"""
+    """Set ids to prefix + number (from 1); the original id goes to the rid column."""
     out = qa.copy()
     out.insert(len(out.columns), 'rid', out['id'])
     out['id'] = [f'{prefix}{i:0{width}d}' for i in range(1, len(out) + 1)]
@@ -59,7 +61,7 @@ def assign_ids(qa: pd.DataFrame, prefix: str, width: int = 5) -> pd.DataFrame:
 
 
 def split(qa: pd.DataFrame, seed: int = SEED) -> pd.DataFrame:
-    """[id, eval_cat, split_emb, split_sllm]. qa 순서 그대로 (노트북: 통합 질문 순서)"""
+    """[id, eval_cat, split_emb, split_sllm] in qa order (the notebook's merged question order)."""
     groups = qa.groupby(['article_id', 'question_type']).size()
     if groups.empty or groups.min() < 2:
         raise ValueError(f'조문×유형별 질문이 2개 미만인 그룹이 있습니다: {groups[groups < 2].index.tolist()[:5]}')
@@ -89,7 +91,7 @@ def split(qa: pd.DataFrame, seed: int = SEED) -> pd.DataFrame:
 
 
 def read_batches(folder: Path):
-    """배치 산출물 → (질문, 정답 키). 질문·정답 키 연결과 중복을 검사한다"""
+    """Batch outputs -> (questions, answer keys). Checks question/answer-key links and duplicates."""
     qa_files = sorted(folder.glob('qa_B*.csv'))
     key_files = sorted(folder.glob('answer_key_B*.csv'))
     if not qa_files or len(qa_files) != len(key_files):

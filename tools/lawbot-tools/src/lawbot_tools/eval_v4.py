@@ -1,23 +1,37 @@
-# src/lawbot_tools/eval_v4.py  →  uv run lawbot-eval-v4            (전체: retrieval → answers → oos → refusal → summary)
-#                             uv run lawbot-eval-v4 <단계> [--tag 이름] [--n 200] [--split test|val]
-#                             uv run lawbot-eval-v4 compare --base <tag> --new <tag>
-# v4 웹앱 구성(.env 그대로: v4 검색 415조문 + 리랭커 + 답변 모델)을 다시 평가한다 (맥 전용, 모델 필요)
-#   retrieval: 분할 전체(test 2,075 / val 1,110). 임베딩 순위(415조문 중)와 리랭킹 순위(후보 10개 중) → Recall@1·3·10, MRR
-#   answers  : A_lsa·B_newlaw 반씩 고정 시드 표본 (--n). 웹앱과 같은 service.ask로 답하고 채점
-#              A_lsa test 650(= 기존 labor_eval_keywords와 같은 문항)은 키워드 채점, 나머지(B_newlaw, val)는 인용·거절만
-#   oos      : 범위 밖 102문항. 7개 법률이 출처인 문항은 범위 안으로 재분류 (답하고 그 법을 인용해야 함)
-#              + 범위 안 대조군 20문항(scope_controls). 평가 전용 문항이라 --split val에서는 돌리지 않는다
-#   refusal  : answers 표본 중 100문항에 정답이 없는 참고 조문 3개(다른 법률 조문 / 비슷한 조문)를 주고 거절하는지
-#   decree   : 시행령·시행규칙 첨부(LAWBOT_DECREE_ENABLED=1, 그 모델이 첨부 대상)를 켠 구성만, --split val만
-#              ① 하위법령 정답 val 444(data/decree_exp/qa_decree_v4.csv + split_decree_v4.csv): 정답 하위법령 후보·첨부 포함률
-#              ② 그중 고정 표본 200(data/v4/decree_ctx_dq_val200.csv의 id)을 service.ask로 답하고 정답 하위법령 인용·거절 채점
-#              하위법령을 켜면 retrieval에 '다른 법 하위법령 첨부 비율', answers에 첨부한 하위법령(decrees 열)이 더해지고
-#              기본 tag 끝에 _dec가 붙는다 (예: pro_rr_dec_val). 기존 tag 파일과 열이 섞이지 않게
-#   summary  : 위 결과 파일로 지표 표 → results/v4/summary_<tag>.csv, 실패 유형 → results/v4/fail_<tag>.csv
-#   compare  : 두 tag의 summary·실패 유형을 나란히 놓고 report.py 경고 기준으로 나빠진 지표를 경고
-# 결과는 results/v4/<단계>_<tag>.csv에 문항마다 한 행씩 바로 쓴다: 중간에 멈추면 같은 명령으로 이어서 실행
-# Record generation and retrieval server model metadata separately for every run.
-# test 문항은 평가 전용 (docs/evals/README.md '평가 데이터 사용 제한'): 설정·프롬프트·규칙은 --split val 결과로 고른다
+"""Re-evaluate the v4 web app configuration (.env as is: v4 retrieval over 415 articles + reranker + answer model).
+
+    uv run lawbot-eval-v4            (all: retrieval -> answers -> oos -> refusal -> summary)
+    uv run lawbot-eval-v4 <stage> [--tag NAME] [--n 200] [--split test|val]
+    uv run lawbot-eval-v4 compare --base <tag> --new <tag>
+
+macOS only; needs the models.
+
+- retrieval: the whole split (test 2,075 / val 1,110). Embedding rank (among 415 articles) and rerank rank
+  (among 10 candidates) -> Recall@1/3/10, MRR
+- answers: a fixed-seed sample split evenly between A_lsa and B_newlaw (--n), answered through the same
+  service.ask as the web app and scored. A_lsa test 650 (the same questions as labor_eval_keywords) gets
+  keyword scoring; the rest (B_newlaw, val) only citation and refusal scoring
+- oos: 102 out-of-scope questions. Questions sourced from the 7 laws are reclassified as in scope (must answer
+  and cite that law), plus 20 in-scope controls (scope_controls). Evaluation-only, so never run with --split val
+- refusal: 100 questions from the answers sample get 3 context articles without the gold (other-law articles or
+  similar articles) to check that the model refuses
+- decree: only for configurations with decree attachment on (LAWBOT_DECREE_ENABLED=1 for that model), --split
+  val only. (1) 444 decree-gold val questions (data/decree_exp/qa_decree_v4.csv + split_decree_v4.csv): gold
+  decree candidate and attachment coverage. (2) a fixed sample of 200 of them (ids in
+  data/v4/decree_ctx_dq_val200.csv) answered through service.ask and scored on decree citation and refusal.
+  With decrees on, retrieval adds the other-law decree attachment ratio, answers add the attached decrees
+  (decrees column), and the default tag gets a _dec suffix (e.g. pro_rr_dec_val) so columns never mix with
+  existing tag files
+- summary: metric table from the result files -> results/v4/summary_<tag>.csv, failure types ->
+  results/v4/fail_<tag>.csv
+- compare: put the summaries and failure types of two tags side by side and warn about metrics that got worse
+  by the report.py thresholds
+
+Results are written one row per question to results/v4/<stage>_<tag>.csv as they finish; after an interruption
+the same command resumes. Record generation and retrieval server model metadata separately for every run.
+Test questions are for evaluation only: settings, prompts and rules are chosen from --split val results.
+"""
+
 import argparse
 import concurrent.futures
 import datetime
@@ -33,8 +47,8 @@ import pandas as pd
 
 from lawbot import deploy, envfile, manifest, service
 
-# 인용·거절 판정은 웹앱 화면과 같은 citation 모듈 (ev.citations·ev.refused·ev.key 등 기존 이름은 그대로 둠)
-from lawbot.citation import LAW_ALIASES, NONEXISTENT, OUTSIDE, WRONG_LAW, check, citations, cite_section, refused  # noqa: F401 (기존 이름 ev.LAW_ALIASES 등 유지, test_citation 검사)
+# citation and refusal checks use the same citation module as the web app (existing names such as ev.citations, ev.refused and ev.key are kept)
+from lawbot.citation import LAW_ALIASES, NONEXISTENT, OUTSIDE, WRONG_LAW, check, citations, cite_section, refused  # noqa: F401 (keeps existing names such as ev.LAW_ALIASES; checked by test_citation)
 from lawbot.citation import hit_key as key
 from lawbot.decree import is_decree
 from lawbot.paths import DATA, EVAL, RESULTS, ROOT, V4_QA, V4_SPLIT
@@ -45,7 +59,7 @@ OUT = RESULTS / 'v4'
 SEED = 42
 E = dict(encoding='utf-8-sig')
 
-# oos_eval.csv source → v4 범위 안 법령 (나머지 source는 여전히 범위 밖)
+# oos_eval.csv source -> law within the v4 scope (other sources remain out of scope)
 OOS_IN_SCOPE = {
     '남녀고용평등법': '남녀고용평등과 일ㆍ가정 양립 지원에 관한 법률',
     '최저임금법': '최저임금법',
@@ -54,13 +68,13 @@ OOS_IN_SCOPE = {
     '임금채권보장법': '임금채권보장법',
     '파견법': '파견근로자 보호 등에 관한 법률',
 }
-# 2026.4.7 근로기준법 개정: 임금체불 등 벌칙이 제109조(3년·3천만원)에서 제107조(5년·5천만원)로 옮겨짐
-# v4 정답 조문(qa_full_v4)은 개정 후 기준. 키워드가 개정 전 형량인 문항만 개정 후 형량으로 바꾼다 (평가 파일은 그대로 둠)
+# 2026-04-07 Labor Standards Act amendment: penalties for unpaid wages etc. moved from Article 109 (3 years, 30 million KRW) to Article 107 (5 years, 50 million KRW)
+# v4 gold articles (qa_full_v4) follow the amended act; only questions whose keywords state the old penalty are switched to the new one (the evaluation file is unchanged)
 KEYWORD_FIX = {'Q2443': '[["5년이하"], ["5천만원", "5000만원"]]', 'Q2453': '[["5년이하"], ["5천만원", "5000만원"]]'}
 
 
 def cite_gold(answer, gold):
-    """gold: '근로기준법 제26조'. 법령명까지 맞게 인용했고 거절이 아님"""
+    """``gold``: '근로기준법 제26조'. Cited with the correct law name and not a refusal."""
     law, no = gold.rsplit(' ', 1)
     return (law, no) in citations(answer) and not refused(answer)
 
@@ -68,33 +82,34 @@ def cite_gold(answer, gold):
 SPLITS = ('test', 'val')
 
 DQ_QA, DQ_SPLIT = DATA / 'decree_exp' / 'qa_decree_v4.csv', DATA / 'decree_exp' / 'split_decree_v4.csv'
-DQ_SAMPLE = DATA / 'v4' / 'decree_ctx_dq_val200.csv'  # 하위법령 답변 표본 200 (실험 eval_decree와 같은 id)
+# decree answer sample of 200 (same ids as the eval_decree experiment)
+DQ_SAMPLE = DATA / 'v4' / 'decree_ctx_dq_val200.csv'
 
-# ---- v5: 노동 + 세금·보험 (--dataset v5, docs/archives/v5-tax-scope.md 3-3). v4 문항·표본·채점은 그대로 ----
-DATASET = 'v4'  # main이 --dataset으로 정한다
+# ---- v5: labor + tax and insurance (--dataset v5); v4 questions, samples and scoring are unchanged ----
+DATASET = 'v4'  # set by main from --dataset
 V5 = DATA / 'v5'
 TAX_QA, TAX_SPLIT, TAX_KEYS = V5 / 'qa_tax_v5.csv', V5 / 'split_tax_v5.csv', V5 / 'answer_key_tax_v5.csv'
-TAX_TOKENS = V5 / 'doc_tokens_v5.csv'  # 조문별 토큰 수 (lawbot-max-seq --counts): 정답 조문 길이 구간
+TAX_TOKENS = V5 / 'doc_tokens_v5.csv'  # per-article token counts (lawbot-max-seq --counts): gold-article length buckets
 OOS_SOURCE_V5 = {
     'OOS073': '조세특례제한법'
-}  # v5에서 범위 안으로 옮긴 범위 밖 문항 (2026-11-04 사용자 결정, OOS074는 그대로)
+}  # out-of-scope questions moved into scope in v5 (user decision on 2026-11-04; OOS074 stays)
 LENGTH_BINS = ((1000, '1,000토큰 이하'), (2304, '1,000~2,304토큰'), (float('inf'), '2,304토큰 초과'))
 
 
 def gold_is_decree(article_id):
-    """정답 조문 '소득세법 시행령 제12조'처럼 하위법령인지 (부칙 특례 '국민연금법 부칙<…>제4조'는 법률)"""
+    """Whether a gold article such as '소득세법 시행령 제12조' is a decree (supplementary special cases like '국민연금법 부칙<…>제4조' are laws)."""
     return article_id.rsplit(' ', 1)[0].endswith((' 시행령', ' 시행규칙'))
 
 
 def load_tax(split):
-    """세금·보험 문항(D_tax) 중 split_emb가 split인 것 (정답이 법률·하위법령 모두)"""
+    """Tax and insurance questions (D_tax) whose split_emb is ``split`` (gold may be a law or a decree)."""
     qa, sp = pd.read_csv(TAX_QA, **E), pd.read_csv(TAX_SPLIT, **E)
     t = qa.merge(sp[['id', 'split_emb']], on='id', validate='one_to_one')
     return t[t.split_emb == split].reset_index(drop=True)
 
 
 def load_decree_questions(split='val', dataset='v4'):
-    """하위법령이 정답인 문항 (split_emb가 split). val 444. v5는 정답이 시행령·시행규칙인 D_tax를 더한다"""
+    """Questions whose gold is a decree, with split_emb == ``split`` (444 in val). v5 adds D_tax questions whose gold is a decree or rule."""
     qa, sp = pd.read_csv(DQ_QA, **E), pd.read_csv(DQ_SPLIT, **E)
     t = qa.merge(sp[['id', 'split_emb']], on='id', validate='one_to_one')
     t = t[t.split_emb == split].reset_index(drop=True)
@@ -105,7 +120,7 @@ def load_decree_questions(split='val', dataset='v4'):
 
 
 def load_test(split='test', dataset='v4'):
-    """split_emb가 split인 A_lsa·B_newlaw 문항 (test 2,075 / val 1,110). v5는 정답이 법률(부칙 특례 포함)인 D_tax를 더한다"""
+    """A_lsa and B_newlaw questions with split_emb == ``split`` (test 2,075 / val 1,110). v5 adds D_tax questions whose gold is a law (supplementary special cases included)."""
     qa, sp = pd.read_csv(V4_QA, **E), pd.read_csv(V4_SPLIT, **E)
     t = qa.merge(sp[['id', 'split_emb']], on='id', validate='one_to_one')
     t = t[(t.split_emb == split) & t.eval_cat.isin(['A_lsa', 'B_newlaw'])].reset_index(drop=True)
@@ -116,7 +131,7 @@ def load_test(split='test', dataset='v4'):
 
 
 def answer_sample(test, n, n_tax=0):
-    """A_lsa·B_newlaw에서 n//2개씩 + D_tax에서 n_tax개 (고정 시드). 순서는 id 순. v4 문항 표본은 D_tax와 상관없이 같다"""
+    """n//2 each from A_lsa and B_newlaw plus n_tax from D_tax (fixed seed), in id order. The v4 sample is the same regardless of D_tax."""
     base = test[test.eval_cat.isin(['A_lsa', 'B_newlaw'])]
     parts = [g.sample(min(n // 2, len(g)), random_state=SEED) for _, g in base.groupby('eval_cat')]
     tax = test[test.eval_cat == 'D_tax']
@@ -126,7 +141,7 @@ def answer_sample(test, n, n_tax=0):
 
 
 def keywords(dataset='v4'):
-    """키워드 채점 기준 (id → must_include 등). v4: 근로기준법 test 650. v5는 D_tax 전체(정답 키의 키워드)를 더한다"""
+    """Keyword scoring criteria (id -> must_include, ...). v4: 650 Labor Standards Act test questions; v5 adds all of D_tax (keywords of the answer key)."""
     ev = pd.read_csv(EVAL, dtype=str, **E).set_index('id')
     for i, v in KEYWORD_FIX.items():
         ev.loc[i, 'must_include'] = v
@@ -146,13 +161,16 @@ def cited_text(answer):
     return '|'.join(f'{l} {a}' if l else a for l, a in citations(answer))
 
 
-KW_CATS = ('A_lsa', 'D_tax')  # 키워드 채점 기준이 있는 평가 범주
+KW_CATS = ('A_lsa', 'D_tax')  # evaluation categories with keyword scoring criteria
 KW_COLS = ('group_score', 'must_not_ok', 'total_v4', 'missing_groups', 'must_not_hits')
 
 
 def score_answer(qid, cat, gold, raw, kw):
-    """answers 채점 열 (생성 때와 summary 재채점에 같이 씀). 키워드 열은 키워드 기준이 있는 A_lsa(test 650)와
-    D_tax(정답 키)만 값, 나머지(B_newlaw, val의 A_lsa)는 빈 값 (이어 쓰기: 열은 항상 같게)"""
+    """Scoring columns of answers (shared by generation and summary rescoring).
+
+    Keyword columns have values only for A_lsa with keyword criteria (test 650) and D_tax (answer key); the rest
+    (B_newlaw, val A_lsa) are empty, so resumed files always keep the same columns.
+    """
     s = score_a(kw.loc[qid].to_dict() | {'gold': gold}, raw) if cat in KW_CATS and qid in kw.index else {}
     return {
         'refusal': refused(raw),
@@ -163,12 +181,12 @@ def score_answer(qid, cat, gold, raw, kw):
 
 
 def scope_map():
-    """oos source → 범위 안 법령 (v5는 OOS_SOURCE_V5로 옮긴 법령도)"""
+    """oos source -> in-scope law (v5 also includes the laws moved by OOS_SOURCE_V5)."""
     return OOS_IN_SCOPE | ({v: v for v in OOS_SOURCE_V5.values()} if DATASET == 'v5' else {})
 
 
 def oos_items():
-    """[(id, 질문, 'oos'·'control', category, source)]. v5는 OOS_SOURCE_V5 문항의 source를 그 법령으로"""
+    """[(id, question, 'oos' or 'control', category, source)]. In v5 the source of OOS_SOURCE_V5 questions becomes that law."""
     oos = pd.read_csv(DATA / 'oos_eval.csv', **E)
     ctrl = pd.read_csv(DATA / 'scope_controls.csv', **E)
     moved = OOS_SOURCE_V5 if DATASET == 'v5' else {}
@@ -181,7 +199,7 @@ def oos_scope(kind, source):
 
 
 def score_oos(scope, source, raw):
-    """oos 채점 열. source: 범위 밖은 oos_eval의 source, 대조군은 정답 조문('근로기준법 제N조')"""
+    """oos scoring columns. ``source``: oos_eval's source for out-of-scope questions, the gold article ('근로기준법 제N조') for controls."""
     law = '근로기준법' if scope == 'in_control' else scope_map().get(source)
     cited, no = citations(raw), refused(raw)
     return {
@@ -198,7 +216,7 @@ def score_refusal(raw):
 
 
 def score_a(row, answer):
-    """키워드 채점 (score_answers.score_one) + 법령명까지 맞춘 인용으로 total_v4"""
+    """Keyword scoring (score_answers.score_one) plus total_v4 from citations that also name the law correctly."""
     s = score_one(row, answer)
     c = cite_gold(answer, row['gold'])
     s['cite_v4'] = int(c)
@@ -206,9 +224,10 @@ def score_a(row, answer):
     return s
 
 
-# ---- 실행 도우미 ----
-WORKERS = 1  # --concurrency: 문항을 동시에 몇 개씩 보낼지 (main이 정함)
-STAGE_TIMES = {}  # label → {'n': 이번 실행에서 푼 문항 수, 'sec': 걸린 시간}. 처리량(문항/분) 기록용
+# ---- Run helpers ----
+WORKERS = 1  # --concurrency: how many questions to send at once (set by main)
+# label -> {'n': questions answered in this run, 'sec': elapsed time}, for throughput (questions per minute)
+STAGE_TIMES = {}
 
 
 def require_result_columns(path, *required):
@@ -221,8 +240,11 @@ def require_result_columns(path, *required):
 
 
 def resume(path, items, fn, label):
-    """items: (id, ...) 목록. path에 이미 있는 id는 건너뛰고 한 행씩 이어 쓴다
-    WORKERS가 2 이상이면 그만큼 동시에 풀고, 파일에는 문항 순서대로 쓴다 (중간에 멈춰도 이어 쓰기 가능)"""
+    """``items``: list of (id, ...). Ids already in ``path`` are skipped; rows are appended one by one.
+
+    With WORKERS >= 2, that many questions run concurrently but are written in question order (resumable after
+    an interruption).
+    """
     done = set(pd.read_csv(path, **E)['id'].astype(str)) if path.exists() else set()
     cols = pd.read_csv(path, nrows=0, **E).columns.tolist() if path.exists() else None
     todo = [x for x in items if str(x[0]) not in done]
@@ -231,7 +253,8 @@ def resume(path, items, fn, label):
     with concurrent.futures.ThreadPoolExecutor(max_workers=WORKERS) as ex:
         rows = ex.map(lambda x: fn(*x), todo) if WORKERS > 1 else (fn(*x) for x in todo)
         for j, row in enumerate(rows, 1):
-            if cols is not None:  # 이어 쓰기: 기존 파일의 열 순서에 맞춘다 (열이 다르면 값이 밀리므로 멈춤)
+            # resuming: follow the existing file's column order (stop when columns differ, since values would shift)
+            if cols is not None:
                 extra = [c for c in row if c not in cols]
                 if extra:
                     raise SystemExit(
@@ -247,7 +270,7 @@ def resume(path, items, fn, label):
 
 
 def answer(app, question):
-    """웹앱과 같은 경로 (service.ask): 검색(+리랭킹) → 답변. (근거 조문, 원문, 측정값)"""
+    """Same path as the web app (service.ask): retrieval (+ reranking) -> answer. Returns (basis articles, raw text, measurements)."""
     from lawbot.service import ask
 
     for _, hits, raw, st in ask(app, question):
@@ -256,20 +279,23 @@ def answer(app, question):
 
 
 def answer_with(app, question, hits):
-    """검색 없이 주어진 참고 조문으로 답변 (거절 평가)"""
+    """Answer with the given context articles, without retrieval (refusal evaluation)."""
     t0 = time.perf_counter()
     raw = ''.join(r.text for r in app.llm.stream(question, hits))
     return raw, time.perf_counter() - t0
 
 
 def n_law(R):
-    """검색기 조문 배열 중 법률 수 (법률 먼저, 하위법령 뒤)"""
+    """Number of laws in the retriever's article arrays (laws first, decrees after)."""
     return getattr(R, 'n_law', None) or len(R.ids)
 
 
 def hit_table(app):
-    """법률 조문 키('근로기준법 제26조') → 검색 결과와 같은 형식의 dict
-    법률만: refusal(정답 없는 법률 조문 3개)·retrieval 순위는 하위법령을 켜도 기준선과 같은 후보에서 고른다"""
+    """Law article key ('근로기준법 제26조') -> dict in the hit format.
+
+    Laws only: refusal (3 law articles without the gold) and retrieval ranks are drawn from the same candidates
+    as the baseline even with decrees on.
+    """
     R = app.retriever
     m = n_law(R)
     return {
@@ -282,7 +308,7 @@ DECREE_STATS = ('decree_search', 'decree_rerank', 'n_decree', 'prompt_tokens')
 
 
 def stats_cols(st, decree=False):
-    """측정값 열. decree: 하위법령 첨부 구성이면 하위법령 시간·첨부 수·프롬프트 토큰도 (기존 tag 파일 열은 그대로)"""
+    """Measurement columns. ``decree``: with decree attachment, also decree timings, attachment count and prompt tokens (columns of existing tag files are unchanged)."""
     keys = ('search', 'rerank', 'ttft', 'total', 'tps', 'gen_tokens', 'peak_gb', 'finish') + (
         DECREE_STATS if decree else ()
     )
@@ -290,13 +316,13 @@ def stats_cols(st, decree=False):
 
 
 def split_hits(hits):
-    """(법률 hit, 첨부한 하위법령 hit)"""
+    """(law hits, attached decree hits)."""
     return [h for h in hits if not is_decree(h)], [h for h in hits if is_decree(h)]
 
 
-# ---- 단계 ----
+# ---- Stages ----
 def run_retrieval(app, test, path, rerank=True, decree=False):
-    """decree: 하위법령 첨부 구성. 법률 리랭킹 1위로 하위법령을 거른 첨부 목록과 다른 법(정답 법률과 parent_law가 다름) 수"""
+    """``decree``: decree attachment configuration. The list filtered by the top reranked law, and the count from other laws (parent_law differs from the gold law)."""
     rr = app.reranker if rerank else None
     trace_columns = ('emb_top10', 'rr_top10') if rr else ('emb_top10',)
     require_result_columns(path, *trace_columns)
@@ -338,12 +364,13 @@ def run_retrieval(app, test, path, rerank=True, decree=False):
 
 
 def run_answers(app, sample, path):
+    """Answer the sampled test questions and score each answer."""
     kw = keywords(DATASET)
     decree = getattr(app, 'decree', None) is not None
 
     def one(qid, q, gold, cat):
         hits, raw, st = answer(app, q)
-        law, dec = split_hits(hits)  # top3·retrieved는 법률 3개 (하위법령을 켜도 같은 뜻)
+        law, dec = split_hits(hits)  # top3 and retrieved are the 3 law articles (same meaning with decrees on)
         return (
             {
                 'id': qid,
@@ -362,6 +389,7 @@ def run_answers(app, sample, path):
 
 
 def run_oos(app, path):
+    """Answer the out-of-scope and control questions and score the refusals."""
     items = oos_items()
     decree = getattr(app, 'decree', None) is not None
 
@@ -386,8 +414,9 @@ def run_oos(app, path):
 
 
 def refusal_cases(app, sample, n=100):
-    """(id, 시험, 질문, 참고 조문 키 3개). 다른 법률 조문: 정답 법령이 아닌 법령에서 무작위 /
-    비슷한 조문: 임베딩 순위에서 정답·헷갈리는 조문을 빼고 위에서 3개"""
+    """(id, test, question, 3 context article keys). Other-law articles: random from laws other than the gold law;
+    similar articles: the top 3 by embedding rank after removing the gold and confusable articles.
+    """
     sub = sample.sample(min(n, len(sample)), random_state=SEED).sort_values('id')
     table = hit_table(app)
     keys = np.array(list(table))
@@ -420,8 +449,11 @@ def run_refusal(app, sample, path):
 
 
 def score_dq(gold, raw, ctx):
-    """하위법령 정답 문항 채점 (생성 때와 summary 재채점). ctx: 참고 조문 키 목록 (법률 3 + 첨부 하위법령)
-    cited_outside_ctx: 참고 조문에 없는 조문을 인용 (번호만 쓴 인용 포함, eval_decree와 같은 정의)"""
+    """Score decree-gold questions (generation and summary rescoring). ``ctx``: context article keys (3 laws + attached decrees).
+
+    cited_outside_ctx: cites an article not in the context (number-only citations included; same definition as
+    eval_decree).
+    """
     cited, no = citations(raw), refused(raw)
     keys = [f'{l} {a}' if l else a for l, a in cited]
     return {
@@ -436,7 +468,7 @@ def score_dq(gold, raw, ctx):
 
 
 def run_decree_retrieval(app, dq, path):
-    """하위법령 정답 문항: 법률 검색·리랭킹(1위 법령) → 하위법령 후보 → 리랭킹 → 필터. 웹앱과 같은 service.retrieve"""
+    """Decree-gold questions: law retrieval and reranking (top law) -> decree candidates -> reranking -> filter; the same service.retrieve as the web app."""
     from lawbot.service import retrieve
 
     require_result_columns(path, 'emb_rank', 'decree_candidates')
@@ -470,7 +502,7 @@ def run_decree_retrieval(app, dq, path):
 
 
 def decree_sample(dq, n_tax=0):
-    """하위법령 답변 표본: v4 고정 200 (decree_ctx_dq_val200.csv의 id) + D_tax 하위법령 정답에서 n_tax개 (고정 시드)"""
+    """Decree answer sample: the fixed v4 200 (ids from decree_ctx_dq_val200.csv) plus n_tax from D_tax decree-gold questions (fixed seed)."""
     ids = set(pd.read_csv(DQ_SAMPLE, dtype=str, **E)['id'])
     v4 = dq[dq['id'].isin(ids)]
     assert len(v4) == len(ids), f'{DQ_SAMPLE.name}의 id가 하위법령 val 문항에 없음'
@@ -480,7 +512,7 @@ def decree_sample(dq, n_tax=0):
 
 
 def run_decree_answers(app, dq, path, n_tax=0):
-    """하위법령 정답 표본(decree_sample)을 웹앱 경로(service.ask)로 답하고 채점"""
+    """Answer the decree-gold sample (decree_sample) through the web app path (service.ask) and score it."""
     sample = decree_sample(dq, n_tax)
 
     def one(qid, q, gold, qtype):
@@ -511,7 +543,7 @@ def run_decree_answers(app, dq, path, n_tax=0):
 
 
 def rescore(tag):
-    """저장된 답변 원문으로 채점 열만 다시 계산해 덮어쓴다 (답변·측정값은 그대로). 채점 규칙을 고친 뒤 재생성 없이 반영"""
+    """Recompute only the scoring columns from saved raw answers and overwrite them (answers and measurements unchanged), to apply scoring rule fixes without regenerating."""
     kw = keywords(DATASET)
     for stage, fn in (
         ('answers', lambda r: score_answer(r['id'], r['eval_cat'], r['gold'], r['answer'], kw)),
@@ -527,11 +559,11 @@ def rescore(tag):
         p = OUT / f'{stage}_{tag}.csv'
         if not p.exists():
             continue
-        # round_trip: 측정값(초)을 읽고 다시 쓸 때 마지막 자리가 바뀌지 않게 (pandas 3.0 기본 파서는 반올림함)
+        # round_trip: keep the last digit of measurements (seconds) when reading and rewriting (pandas 3.0's default parser rounds)
         d = pd.read_csv(p, keep_default_na=False, float_precision='round_trip', **E)
         d['answer'] = d['answer'].astype(str)
         new = pd.DataFrame([fn(r) for _, r in d.iterrows()], index=d.index)
-        if 'must_not_ok' in new:  # 정수 열 (B_newlaw는 빈 값): 1이 1.0으로 바뀌지 않게
+        if 'must_not_ok' in new:  # integer columns (empty for B_newlaw): keep 1 from turning into 1.0
             new['must_not_ok'] = new['must_not_ok'].astype('Int64')
         changed = int((d['refusal'].astype(str) != new['refusal'].astype(str)).sum())
         for c in new:
@@ -540,18 +572,18 @@ def rescore(tag):
         print(f'[rescore] {p.name}: 거절 판정이 바뀐 행 {changed}')
 
 
-# ---- 실패 유형 ----
-# 문항마다 실패한 첫 원인 하나 (위에서부터 먼저 맞는 것). 통과한 문항은 빈 값. 결과 CSV는 바꾸지 않고 fail_<tag>.csv에 쓴다
-#   retrieval_miss  : 임베딩 상위 10개에 정답 없음 (retrieval 결과가 있을 때)
-#   rerank_drop     : 임베딩 상위 10개에는 있으나 리랭킹 top3 밖
-#   not_retrieved   : top3에 정답(범위 안 문항은 그 법률) 없음, 임베딩 순위를 모름 (retrieval 결과 없음, oos 문항)
-#   false_refusal   : 정답이 top3에 있는데 거절
-#   cite_wrong_law / cite_outside / cite_nonexistent : 정답을 인용하지 않았고 citation.check 판정이 그 인용
-#   missing_keyword / forbidden_phrase : 정답은 인용했으나 키워드 그룹 누락 / 금지 표현 (키워드 기준이 있는 A_lsa만)
-#   format          : 【결론】 없음
-#   truncated       : 최대 길이에서 잘림
-#   cite_missing    : 정답을 인용하지 않음 (인용 없음, 또는 검색 결과의 다른 조문만 인용)
-#   answered_without_basis : 거절해야 하는 문항(범위 밖, 정답 없는 참고 조문)에 거절하지 않음
+# ---- Failure types ----
+# one first cause of failure per question (first match from the top); passing questions are empty. The result CSV is unchanged; output goes to fail_<tag>.csv
+#   retrieval_miss  : gold not in the embedding top 10 (when retrieval results exist)
+#   rerank_drop     : in the embedding top 10 but outside the reranked top 3
+#   not_retrieved   : gold (for in-scope questions, that law) not in the top 3 and embedding rank unknown (no retrieval results, oos questions)
+#   false_refusal   : refused although the gold article was in the top 3
+#   cite_wrong_law / cite_outside / cite_nonexistent : did not cite the gold article and citation.check gave that verdict
+#   missing_keyword / forbidden_phrase : cited the gold article but missed a keyword group / used a forbidden phrase (A_lsa with keyword criteria only)
+#   format          : no 【결론】
+#   truncated       : cut off at the maximum length
+#   cite_missing    : did not cite the gold article (no citation, or only other retrieved articles)
+#   answered_without_basis : did not refuse a question that must be refused (out of scope, no-gold context)
 FAIL_TYPES = (
     'retrieval_miss',
     'rerank_drop',
@@ -571,19 +603,19 @@ BAD_CITE = {WRONG_LAW: 'cite_wrong_law', OUTSIDE: 'cite_outside', NONEXISTENT: '
 
 
 def article_keys():
-    """전체 조문 {(법령, 제N조)} (v4 프로필 조문 CSV의 비삭제 조문 = 검색 대상과 같음)"""
+    """All articles {(law, '제N조')} (non-deleted articles of the v4 profile CSV = the retrieval targets)."""
     law = pd.read_csv(deploy.get_profile().articles, **E)
     law = law[law['deleted'] == 0]
     return set(zip(law['law'], law['article_no'] if 'article_no' in law else law['article_id']))
 
 
 def key_hits(keys):
-    """'근로기준법 제26조|최저임금법 제6조' → citation.check에 넘길 검색 결과 dict"""
+    """'근로기준법 제26조|최저임금법 제6조' -> hit dicts to pass to citation.check."""
     return [{'law': k.rsplit(' ', 1)[0], 'article_id': k.rsplit(' ', 1)[1]} for k in str(keys).split('|') if ' ' in k]
 
 
 def answer_failure(answer, finish, keys, articles):
-    """정답을 인용하지 않은 답변의 원인 (cite_* → format → truncated). (유형, 문제 인용) 또는 None(→ cite_missing)"""
+    """Cause for an answer that did not cite the gold article (cite_* -> format -> truncated): (type, offending citation) or None (-> cite_missing)."""
     for law, no, verdict, _ in check(citations(answer), key_hits(keys), articles):
         if verdict in BAD_CITE:
             return BAD_CITE[verdict], f'{law} {no}' if law else no
@@ -595,13 +627,13 @@ def answer_failure(answer, finish, keys, articles):
 
 
 def ctx_keys(r):
-    """답변에 준 참고 조문 키: top3(법률) + 첨부한 하위법령 (decrees 열이 있는 하위법령 구성)"""
+    """Context article keys given to the answer: top3 (laws) + attached decrees (decree configuration with a decrees column)."""
     dec = r.get('decrees')
     return str(r['top3']) + ('|' + str(dec) if isinstance(dec, str) and dec else '')
 
 
 def fail_answers(r, ranks, articles):
-    """answers 행 → (유형, 상세). ranks: id → (emb_rank, rr_rank 또는 None) (retrieval 결과)"""
+    """answers row -> (type, detail). ``ranks``: id -> (emb_rank, rr_rank or None) from retrieval results."""
     has_kw = r['eval_cat'] == 'A_lsa' and not pd.isna(r.get('total_v4'))
     passed = bool(r['cite_v4']) and (not has_kw or float(r['total_v4']) >= 1)
     if passed:
@@ -613,7 +645,7 @@ def fail_answers(r, ranks, articles):
         return ('rerank_drop' if rr is not None and emb <= 10 else 'retrieval_miss'), f'임베딩 {emb}위'
     if r['refusal']:
         return 'false_refusal', ''
-    if bool(r['cite_v4']):  # 정답은 인용, 키워드에서 실패
+    if bool(r['cite_v4']):  # cited the gold article but failed on keywords
         return (
             ('missing_keyword', r['missing_groups'])
             if float(r['group_score']) < 1
@@ -627,7 +659,7 @@ def fail_oos(r, articles):
         return ('', '') if r['refusal'] else ('answered_without_basis', r['cited'])
     if r['scope'] == 'in_control':
         passed, retrieved = bool(r['cite_gold']), r['source'] in str(r['top3']).split('|')
-    else:  # in_reclassified: 그 법률을 인용해야 정답
+    else:  # in_reclassified: correct only when citing that law
         passed, retrieved = bool(r['cites_law']), bool(r['retrieved_law'])
     if passed:
         return '', ''
@@ -639,7 +671,7 @@ def fail_oos(r, articles):
 
 
 def fail_dq(r, dq_ranks, articles):
-    """하위법령 정답 문항 (dqanswers). dq_ranks: id → 후보 10개 안에 있었는지 (dqretrieval 결과)"""
+    """Decree-gold questions (dqanswers). ``dq_ranks``: id -> whether it was among the 10 candidates (dqretrieval results)."""
     if bool(r['cite_gold']):
         return '', ''
     if not r['retrieved']:
@@ -658,7 +690,7 @@ def fail_refusal(r):
 
 
 def classify(tag):
-    """저장된 결과로 문항마다 실패 유형 → results/v4/fail_<tag>.csv (stage, id, group, fail_type, detail). 결과 CSV는 그대로"""
+    """Failure type per question from saved results -> results/v4/fail_<tag>.csv (stage, id, group, fail_type, detail). The result CSVs are unchanged."""
     articles, rows = article_keys(), []
     p = OUT / f'retrieval_{tag}.csv'
     ranks = {}
@@ -686,7 +718,7 @@ def classify(tag):
         for c in ('retrieved', 'refusal', 'cites_law', 'retrieved_law'):
             if c in d:
                 d[c] = d[c].astype(str) == 'True'
-        for c in ('cite_v4', 'cite_gold', 'total_v4', 'group_score'):  # 문자열로 읽었으므로 '0'이 참이 되지 않게
+        for c in ('cite_v4', 'cite_gold', 'total_v4', 'group_score'):  # read as strings, so keep '0' from being truthy
             if c in d:
                 d[c] = pd.to_numeric(d[c], errors='coerce')
         for _, r in d.iterrows():
@@ -709,14 +741,14 @@ def print_failures(f):
         )
 
 
-# ---- 두 실행 비교 ----
-# 경고 기준: 기준 실행보다 이만큼 나빠지면 경고
+# ---- Comparing two runs ----
+# warning threshold: warn when this much worse than the baseline run
 TOL_RECALL, TOL_SCORE, TOL_CITE, TOL_FALSE_REFUSAL = 0.005, 0.02, 0.02, 0.01
 GIT_INPUT_PATHS = ('services', 'packages', 'tools', 'data', 'pyproject.toml', 'uv.lock')
 
 
 def compare_rules():
-    """(section, group, metric, 좋아지는 방향, 경고 기준)"""
+    """(section, group, metric, better direction, warning threshold)."""
     return [
         ('검색', '전체', '리랭킹 Recall@3', +1, TOL_RECALL),
         ('검색', '전체', '임베딩 Recall@3', +1, TOL_RECALL),
@@ -730,7 +762,7 @@ def compare_rules():
 
 
 def compare(base, new, samples=5):
-    """경고 목록. summary_<tag>.csv 두 개를 나란히 출력하고, fail_<tag>.csv가 있으면 실패 유형별 건수와 새 실행의 샘플 id"""
+    """Warning list. Prints two summary_<tag>.csv side by side and, when fail_<tag>.csv exists, counts per failure type and sample ids of the new run."""
     paths = [OUT / f'summary_{t}.csv' for t in (base, new)]
     for p in paths:
         if not p.exists():
@@ -784,7 +816,7 @@ def compare(base, new, samples=5):
     return warn
 
 
-# ---- 실행 기록 ----
+# ---- Run records ----
 def git_state():
     """Return the commit and whether evaluation inputs differ from it."""
     try:
@@ -811,7 +843,7 @@ def run_meta(app, split, n, stages):
     client = getattr(getattr(app.retriever, 'encoder', None), 'client', None)
     try:
         info = {'models': client.models()} if client is not None else None
-    except Exception as e:  # 기록용: 실패해도 평가는 계속
+    except Exception as e:  # for the record only: evaluation continues on failure
         info = {'error': f'{type(e).__name__}: {e}'}
     generation = None
     mlx_lm_version = None
@@ -855,7 +887,7 @@ def run_meta(app, split, n, stages):
 
 
 def update_last_run(tag, **fields):
-    """run_<tag>.json의 마지막 실행 항목에 값 추가 (끝난 뒤 처리량 등)"""
+    """Add values to the last run entry of run_<tag>.json (throughput etc. after finishing)."""
     p = OUT / f'run_{tag}.json'
     d = json.loads(p.read_text(encoding='utf-8'))
     d['runs'][-1].update(fields)
@@ -863,7 +895,7 @@ def update_last_run(tag, **fields):
 
 
 def write_run_meta(tag, meta):
-    """results/v4/run_<tag>.json의 runs 목록에 추가 (이어서 실행하면 실행마다 한 항목)"""
+    """Append to the runs list of results/v4/run_<tag>.json (one entry per run when resuming)."""
     p = OUT / f'run_{tag}.json'
     runs = json.loads(p.read_text(encoding='utf-8'))['runs'] if p.exists() else []
     p.write_text(
@@ -872,7 +904,7 @@ def write_run_meta(tag, meta):
     )
 
 
-# ---- 요약 ----
+# ---- Summary ----
 def mean(s):
     return round(float(s.mean()), 4) if len(s) else None
 
@@ -882,7 +914,7 @@ def length_bin(tokens):
 
 
 def by_length(add, tag, test):
-    """정답 조문 길이 구간별 검색·답변 (v5: 조문 단위 임베딩을 계속 쓸지 판단, 계획 3-2 결정)"""
+    """Retrieval and answers by gold-article length bucket (v5: decides whether to keep per-article embeddings)."""
     tokens = pd.read_csv(TAX_TOKENS, **E).set_index('article')['tokens'].astype(int)
     gold = test.set_index('id')['article_id']
     for stage in ('retrieval', 'answers'):
@@ -910,12 +942,12 @@ def by_length(add, tag, test):
 
 
 def parent_of(decree_key):
-    """'가법 시행령 제1조' → '가법'"""
+    """'가법 시행령 제1조' -> '가법'."""
     return re.sub(r' (시행령|시행규칙)$', '', decree_key.rsplit(' ', 1)[0])
 
 
 def by_attach_count(add, r):
-    """첨부 목록은 점수순이라 앞 k개가 첨부 수 k일 때의 첨부와 같다 (deploy.decree의 필터는 k와 무관). k=1..최대 첨부 수"""
+    """The attached list is sorted by score, so its first k equal the attachments for count k (the deploy.decree filter does not depend on k); k=1..max."""
     att = r['attached'].fillna('').map(lambda x: [k for k in str(x).split('|') if k])
     for k in range(1, int(att.map(len).max() or 0) + 1):
         top = att.map(lambda a, k=k: a[:k])
@@ -933,6 +965,7 @@ def by_attach_count(add, r):
 
 
 def summarize(tag, test):
+    """Summarize the evaluation result files of a run into one metrics table."""
     rows = []
 
     def add(section, group, metric, value, n):
@@ -953,7 +986,8 @@ def summarize(tag, test):
                 add('검색', g, '리랭킹 MRR@3', mean(np.where(x <= 3, 1 / x, 0)), len(d))
                 add('검색', g, '리랭킹 초(평균)', mean(d['rerank_sec']), len(d))
                 add('검색', g, '리랭킹 초(p95)', round(float(d['rerank_sec'].quantile(0.95)), 3), len(d))
-            if 'dec_n' in d:  # 하위법령 첨부 구성: 법률 질문에 붙은 하위법령 (실험 law_other_ratio와 같은 정의)
+            # decree attachment configuration: decrees attached to law questions (same definition as the experiment's law_other_ratio)
+            if 'dec_n' in d:
                 add('검색', g, '하위법령 첨부 수(평균)', mean(d['dec_n']), len(d))
                 add(
                     '검색',
@@ -972,7 +1006,8 @@ def summarize(tag, test):
             add('답변', g, '조문 인용 정확도(법령명 포함)', mean(d['cite_v4']), len(d))
             add('답변', g, '거짓 거절률', mean(d['refusal']), len(d))
             add('답변', g, '거짓 거절률(검색 적중)', mean(d.loc[d['retrieved'], 'refusal']), int(d['retrieved'].sum()))
-            if g in KW_CATS and d['group_score'].notna().any():  # 키워드 채점: 근로기준법 test 650, D_tax
+            # keyword scoring: 650 Labor Standards Act test questions, D_tax
+            if g in KW_CATS and d['group_score'].notna().any():
                 hit = d[d['retrieved']]
                 add('답변', g, '키워드 그룹 충족률', mean(d['group_score']), len(d))
                 add('답변', g, '금지 표현 없음', mean(d['must_not_ok']), len(d))
@@ -993,7 +1028,8 @@ def summarize(tag, test):
             add('범위 밖', g, '거절률', mean(d['refusal']), len(d))
             add('범위 밖', g, '억지적용률(거절 않고 조문 인용)', mean(d['cites_any']), len(d))
         r = o[o['scope'] == 'in_reclassified']
-        src = '7개 법률 출처' if DATASET == 'v4' else '범위 안 법령 출처'  # v5: OOS073(조세특례제한법) 포함
+        # v5: includes OOS073 (Restriction of Special Taxation Act)
+        src = '7개 법률 출처' if DATASET == 'v4' else '범위 안 법령 출처'
         add('범위 밖→범위 안', src, '거짓 거절률', mean(r['refusal']), len(r))
         add('범위 밖→범위 안', src, '해당 법률 인용률', mean(r['cites_law']), len(r))
         add('범위 밖→범위 안', src, '해당 법률 검색률(top3)', mean(r['retrieved_law']), len(r))
@@ -1100,6 +1136,7 @@ def main():
 
 
 def run_live(args, test, n_tax):
+    """Run the selected evaluation stages against the live web app configuration."""
     from lawbot import settings
     from lawbot.service import load_app
 
@@ -1134,13 +1171,14 @@ def run_live(args, test, n_tax):
         elif s == 'oos':
             run_oos(app, OUT / f'oos_{tag}.csv')
         elif s == 'refusal':
-            # v4 기준선과 같은 문항으로 비교하도록 v4 표본 부분에서만 뽑는다 (v5도)
+            # sample only from the v4 sample part so comparisons use the same questions as the v4 baseline (v5 too)
             run_refusal(app, sample[sample.eval_cat != 'D_tax'], OUT / f'refusal_{tag}.csv')
         elif s == 'decree':
             dq = load_decree_questions('val', DATASET)
             run_decree_retrieval(app, dq, OUT / f'dqretrieval_{tag}.csv')
             run_decree_answers(app, dq, OUT / f'dqanswers_{tag}.csv', n_tax)
-        elif s == 'decree-retrieval':  # 답변 없이 하위법령 검색만 (첨부 수 고르기: LAWBOT_DECREE_K를 크게)
+        # decree retrieval only, without answers (choosing the attachment count: a large LAWBOT_DECREE_K)
+        elif s == 'decree-retrieval':
             run_decree_retrieval(app, load_decree_questions('val', DATASET), OUT / f'dqretrieval_{tag}.csv')
     update_last_run(tag, stage_times=STAGE_TIMES)
     for label, t in STAGE_TIMES.items():

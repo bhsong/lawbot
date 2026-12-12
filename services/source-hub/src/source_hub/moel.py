@@ -42,6 +42,7 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 def read_response(url: str, media: set[str], limit: int) -> bytes:
+    """GET an official URL without redirects and return the body; raise FetchError on any unexpected response."""
     request = Request(url, headers={'User-Agent': USER_AGENT, 'Accept': ', '.join(sorted(media))})
     opener = build_opener(NoRedirect())
     try:
@@ -96,6 +97,7 @@ def published_date(value: str) -> str | None:
 
 
 def parse_feed(data: bytes, article_path: str) -> list[Article]:
+    """Parse a Ministry of Employment and Labor RSS feed into articles."""
     root = ElementTree.fromstring(data, parser=ElementTree.XMLParser(target=RssTree()))
     entries = root.findall('./channel/item')
     if root.tag != 'rss' or not entries or len(entries) > 100:
@@ -125,6 +127,7 @@ def parse_feed(data: bytes, article_path: str) -> list[Article]:
 def reconcile_board(
     rules: list[str], board_path: str, article_path: str, articles: list[Article]
 ) -> tuple[list[Article] | None, dict]:
+    """Read the first one or two board pages to reconcile the feed with the board listing."""
     page_count = 0
     try:
         first = moel_board.parse_board(checked_read(rules, board_path, {'text/html'}), HOST + board_path, article_path)
@@ -164,6 +167,7 @@ def collect(
     reconcile: bool = False,
     plan: dict | None = None,
 ) -> dict:
+    """Collect one Ministry of Employment and Labor source (RSS feed or board)."""
     if source_id in BOARDS:
         path, detail, key = BOARDS[source_id]
         source, version, outcome = collector.source_plan(registry, source_id, 'moel', 'html', HOST + path, plan=plan)

@@ -1,3 +1,5 @@
+"""Tests for amount parsing, the calculation gate and calculator routing."""
+
 import json
 from decimal import Decimal
 from pathlib import Path

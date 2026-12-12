@@ -1,4 +1,5 @@
-# tests/test_layers.py  →  패키지 의존 방향: 웹앱 런타임(lawbot)은 평가 도구(lawbot_tools)를 import하지 않는다
+"""Package dependency direction: the web app runtime (lawbot) does not import the evaluation tools (lawbot_tools)."""
+
 import ast
 import subprocess
 import sys

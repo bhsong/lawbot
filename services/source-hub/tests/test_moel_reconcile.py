@@ -1,3 +1,5 @@
+"""Tests for reconciling the Ministry of Employment and Labor feed with its board."""
+
 import json
 import sqlite3
 from contextlib import closing

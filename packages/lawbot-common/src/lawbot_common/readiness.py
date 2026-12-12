@@ -52,6 +52,10 @@ class Readiness:
         self.on_wait = on_wait
 
     async def get(self, url: str, token: str, role: str, *, ready: Callable[[dict], bool] | None = None) -> dict:
+        """Poll ``url`` until it answers (and ``ready`` accepts the payload) or the deadline passes.
+
+        Retryable failures are retried until the deadline; others raise at once. With ``seconds == 0`` it probes once.
+        """
         last = ReadinessError(role, 'ReadinessTimeout')
         while True:
             remaining = self.deadline - monotonic()

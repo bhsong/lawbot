@@ -1,5 +1,8 @@
-# Test-only HTTP servers: protected generation fake and the real embedding/rerank app with fake models.
-# Generation never imports the model-server package, MLX, or model loaders.
+"""Test-only HTTP servers: protected generation fake and the real embedding/rerank app with fake models.
+
+Generation never imports the model-server package, MLX, or model loaders.
+"""
+
 import asyncio
 import base64
 import hmac
@@ -11,7 +14,7 @@ from fcntl import LOCK_EX, flock
 from pathlib import Path
 
 STREAM_S, SLOW_S = 0.4, 5.0
-FIRST = re.compile(r'^\[1\] (.+?)\(', re.M)  # build_prompt의 첫 조문 '[1] 근로기준법 제26조(해고의 예고)'
+FIRST = re.compile(r'^\[1\] (.+?)\(', re.M)  # first article of build_prompt: '[1] 근로기준법 제26조(해고의 예고)'
 
 
 class WireCapture:

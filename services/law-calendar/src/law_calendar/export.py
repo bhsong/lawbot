@@ -100,6 +100,7 @@ class ExportError(ValueError):
 
 
 def link_code(value: str, url: SplitResult, agency: Agency | None, *, law: bool) -> str | None:
+    """Return an error code when a link is not an allowed official https URL, else None."""
     if url.scheme != 'https':
         return 'url_scheme'
     if any(char.isspace() or ord(char) < 32 or char in '\\\x7f' for char in value):
@@ -161,6 +162,7 @@ def url_text_code(url: SplitResult) -> str | None:
 
 
 def text_code(value: str) -> str | None:
+    """Return an error code when text contains private data (local paths, private hosts, secrets), else None."""
     start = 0
     for link in WEB_URL.finditer(value):
         if code := private_text_code(unquote(value[start : link.start()])):
@@ -187,6 +189,7 @@ def text_code(value: str) -> str | None:
 
 
 def check_strings(value, path: str, agency: Agency | None, *, law: bool, field: str = '$', link: bool = False) -> None:
+    """Check every string in a JSON payload for private data and disallowed links; raise ExportError on the first one."""
     if isinstance(value, dict):
         for key, item in value.items():
             check_strings(item, path, agency, law=law, field=f'{field}.{key}', link=key in URL_FIELDS)
@@ -212,6 +215,7 @@ def check_file(path: str, size: int, count: int) -> None:
 
 
 def build_files(dist: Path) -> list[Path]:
+    """Return the frontend build files to export; raise ExportError on unexpected files or symlinks."""
     pending = list(dist.iterdir())
     if not BUILD_FILES <= {path.name for path in pending}:
         raise ExportError('<frontend>', 'build')
@@ -247,6 +251,7 @@ def schema_error(path: str, errors, *, response: bool = False) -> ExportError:
 async def get[M: BaseModel](
     client: httpx.AsyncClient, route: str, model: type[M], *, path: str | None = None, **params: str | int
 ) -> tuple[M, dict]:
+    """GET an API route and validate the response against ``model``; return (parsed, JSON dict)."""
     path = path or f'{route}.json'
     try:
         response = await client.get('/api/' + route, params=params)
@@ -269,6 +274,7 @@ async def get[M: BaseModel](
 async def all_pages[M: (ChangePage, HoldPage)](
     client: httpx.AsyncClient, route: str, model: type[M], page_size: int, *, path: str, **params: str
 ) -> dict:
+    """Fetch every page of a paged list and check the pages are consistent."""
     first, result = await get(client, route, model, path=path, page=1, page_size=page_size, **params)
     items = result['items']
     for page in range(1, max(1, (first.total + page_size - 1) // page_size) + 1):
@@ -291,6 +297,8 @@ async def all_pages[M: (ChangePage, HoldPage)](
 
 
 async def write_data(app: FastAPI, data: Path, count: int) -> int:
+    """Export every public API response as a static JSON file under ``data`` and return the file count."""
+
     def save(path: str, payload: dict, *, agency: Agency | None = None, law: bool = False) -> None:
         nonlocal count
         check_strings(payload, path, agency, law=law)
@@ -381,6 +389,7 @@ def output_lock(timeout: float | None = None) -> Iterator[None]:
 
 
 def install_site(site: Path, out: Path) -> None:
+    """Replace ``out`` with ``site`` atomically (rename swap on macOS and Linux)."""
     if not replaceable(out):
         site.rename(out)
         return
@@ -454,6 +463,7 @@ def exported_site(
 
 @contextmanager
 def snapshot_app(database: Path, daily_feed: Path) -> Iterator[FastAPI]:
+    """Yield a calendar app over a copy of the database and the daily feed, so every export request sees the same state."""
     from law_calendar.server import create_app
 
     # All requests must see the same approval state and daily snapshot, even during a refresh.

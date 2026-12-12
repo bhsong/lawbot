@@ -1,14 +1,20 @@
-# src/lawbot_tools/feedback_review.py  →  uv run python -m lawbot_tools.feedback_review <피드백 폴더·파일>... [--out 검수.csv] [--keep 이전 검수.csv]
-# Build a human review CSV from SQLite feedback or legacy JSONL records.
-# 1. 같은 turn_id는 마지막 줄만, 'cleared'(선택 해제)는 뺀다
-# 2. Compare with eval questions after lowercasing and removing non-word characters and underscores.
-#    Drop exact matches and scores at or above the similarity threshold (default 0.9).
-#    Exclude val overlaps because val guides tuning and selection of models trained on feedback.
-#    Report IDs without printing question text.
-# 3. 검수 CSV(엑셀·Numbers용 utf-8-sig) + 같은 이름의 .jsonl(내보내기가 읽는 전체 기록)을 쓴다. 둘 다 권한 600
-#    Escape formula-leading external text only in the review CSV; the JSONL retains training originals.
-#    사람이 채울 열: h_ok(맞음/틀림/모름), h_gold(정답 조문 '법령명 제N조', 여러 개면 ;), h_scope(범위 안/범위 밖), h_note
-# 출력 파일에는 질문 원문이 있다: 레포 안이면 .gitignore에 걸리는 경로만 허용 (feedback_review_*는 gitignore)
+"""Build a review CSV: ``uv run python -m lawbot_tools.feedback_review <feedback folder or file>... [--out review.csv] [--keep previous.csv]``.
+
+Build a human review CSV from SQLite feedback or legacy JSONL records.
+1. Keep only the last row per turn_id and drop 'cleared' (deselected) rows.
+2. Compare with eval questions after lowercasing and removing non-word characters and underscores.
+   Drop exact matches and scores at or above the similarity threshold (default 0.9).
+   Exclude val overlaps because val guides tuning and selection of models trained on feedback.
+   Report IDs without printing question text.
+3. Write the review CSV (utf-8-sig for Excel and Numbers) and the .jsonl of the same name (the full records
+   the export reads), both with permission 600.
+   Escape formula-leading external text only in the review CSV; the JSONL retains training originals.
+   Columns for people to fill: h_ok (맞음/틀림/모름), h_gold (gold articles '법령명 제N조', several separated
+   by ;), h_scope (범위 안/범위 밖), h_note.
+The output files contain question text: inside the repo only .gitignore'd paths are allowed (feedback_review_*
+is gitignored).
+"""
+
 import argparse
 import datetime
 import json
@@ -28,7 +34,7 @@ from lawbot.qa_rules import norm as norm
 DECREE_QA, DECREE_SPLIT = (
     DATA / 'decree_exp' / 'qa_decree_v4.csv',
     DATA / 'decree_exp' / 'split_decree_v4.csv',
-)  # 하위법령 질문 (eval_v4.DQ_QA와 같은 파일)
+)  # decree questions (same file as eval_v4.DQ_QA)
 
 E = dict(encoding='utf-8-sig')
 HUMAN = ('h_ok', 'h_gold', 'h_scope', 'h_note')
@@ -45,7 +51,7 @@ COLUMNS = (
     'answer_shown',
     *HUMAN,
 )
-SHOW_IDS = 30  # 뺀 문항 id를 이만큼만 출력
+SHOW_IDS = 30  # print at most this many excluded question ids
 
 
 def _split_questions(source, qa_path, split_path, splits=LEAK_SPLITS, *, categories=None):
@@ -88,7 +94,7 @@ def eval_sets():
 
 
 def files(paths):
-    """폴더면 feedback_*.jsonl (이름순), 파일이면 그대로"""
+    """feedback_*.jsonl for a folder (by name), the file itself otherwise."""
     out = []
     for p in map(Path, paths):
         p = p.expanduser()
@@ -102,7 +108,7 @@ def files(paths):
 
 
 def load(paths):
-    """(기록 목록, 깨진 줄 수). 쓰는 중에 멈춘 마지막 줄 등은 건너뛴다"""
+    """Return (records, number of broken lines). Skips lines such as a last line cut off while writing."""
     rows, bad = [], 0
     for f in files(paths):
         for line in f.read_text(encoding='utf-8').splitlines():
@@ -125,7 +131,7 @@ def _csv_text(value):
 
 
 def review_frame(rows, keep=None):
-    """검수 CSV 표. keep: 이전 검수 CSV(feedback_id로 사람이 채운 열을 이어받음)"""
+    """Review CSV table. ``keep``: the previous review CSV (columns filled by people carry over by feedback_id)."""
     prev = {}
     if keep is not None:
         k = pd.read_csv(keep, dtype=str, keep_default_na=False, **E)
@@ -146,7 +152,7 @@ def review_frame(rows, keep=None):
 
 
 def private_write(path, text):
-    """권한 600으로 새로 쓴다"""
+    """Write anew with permission 600."""
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, 'w', encoding='utf-8', newline='') as f:
         f.write(text)
@@ -154,12 +160,12 @@ def private_write(path, text):
 
 
 def companion(csv_path):
-    """검수 CSV와 같은 이름의 전체 기록 JSONL"""
+    """Full-record JSONL with the same name as the review CSV."""
     return Path(csv_path).with_suffix('.jsonl')
 
 
 def review(paths, out, keep=None, threshold=THRESHOLD, evals=None, *, db=None):
-    """요약 줄 목록을 돌려주고 out(CSV)·companion(out)(JSONL)을 쓴다"""
+    """Write ``out`` (CSV) and ``companion(out)`` (JSONL) and return the summary lines."""
     out = Path(out)
     check_private(out, 'feedback_review 출력', folder=False)
     check_private(companion(out), 'feedback_review 출력', folder=False)

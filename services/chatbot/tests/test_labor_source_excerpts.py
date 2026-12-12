@@ -1,3 +1,5 @@
+"""Tests for parsing labor calculator inputs from question excerpts."""
+
 import json
 from fractions import Fraction
 

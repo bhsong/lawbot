@@ -1,0 +1,342 @@
+{
+ "name": "general",
+ "meta": {
+  "source_commit": "8c8ff60",
+  "sources": [
+   {
+    "path": "data/v4/qa_full_v4.csv",
+    "sha256": "160faa025ae7eb29b47e37d825a387524dfe342c4eca55a5c55cf2c639cb09d1"
+   },
+   {
+    "path": "data/v4/split_v4.csv",
+    "sha256": "45dcd6a25ac51bda832e8fb230fe863c99cbb3313e383c7c3a5d24e62be8b8bf"
+   },
+   {
+    "path": "data/v4/answer_key_v4.csv",
+    "sha256": "0e08a0425feff4ccd53aef1e2a89e0a75553681db4c72febd8b14caefbc3a08c"
+   },
+   {
+    "path": "data/v5/qa_tax_v5.csv",
+    "sha256": "9910fa1d22aa89cd8095a572d2bb9d7bca9c492b69c28ada3649317713aff892"
+   },
+   {
+    "path": "data/v5/split_tax_v5.csv",
+    "sha256": "4764796301d54d97c98c7824765b8ce19d358a210ed0d5f3bac99506c4031cf2"
+   },
+   {
+    "path": "data/v5/answer_key_tax_v5.csv",
+    "sha256": "51aed71567d6f1f351253bd231fe752bce1528ba63f5e0dabf7e3dc818ad1de1"
+   },
+   {
+    "path": "data/decree_exp/qa_decree_v4.csv",
+    "sha256": "17a7c8b01d5befdcb4e8bcb884a1bb6d8cd875a44b711be6775554b962d15b47"
+   },
+   {
+    "path": "data/decree_exp/split_decree_v4.csv",
+    "sha256": "6a4e4b0682f2e5b061b85be2da6fdd9f76e7cbc601a8942f6a11e5b16da31d6d"
+   }
+  ],
+  "seed": 20261123,
+  "input_rows": 1582,
+  "count": 600,
+  "excluded": {
+   "key_conflict": 6,
+   "test_similarity": 3
+  },
+  "strata": [
+   {
+    "eval_cat": "A_lsa",
+    "question_type": "colloquial",
+    "eligible": 49,
+    "selected": 19
+   },
+   {
+    "eval_cat": "A_lsa",
+    "question_type": "employer",
+    "eligible": 35,
+    "selected": 13
+   },
+   {
+    "eval_cat": "A_lsa",
+    "question_type": "indirect",
+    "eligible": 38,
+    "selected": 15
+   },
+   {
+    "eval_cat": "A_lsa",
+    "question_type": "keyword",
+    "eligible": 32,
+    "selected": 12
+   },
+   {
+    "eval_cat": "A_lsa",
+    "question_type": "situation",
+    "eligible": 42,
+    "selected": 16
+   },
+   {
+    "eval_cat": "B_newlaw",
+    "question_type": "colloquial",
+    "eligible": 53,
+    "selected": 20
+   },
+   {
+    "eval_cat": "B_newlaw",
+    "question_type": "employer",
+    "eligible": 77,
+    "selected": 29
+   },
+   {
+    "eval_cat": "B_newlaw",
+    "question_type": "indirect",
+    "eligible": 80,
+    "selected": 31
+   },
+   {
+    "eval_cat": "B_newlaw",
+    "question_type": "keyword",
+    "eligible": 68,
+    "selected": 26
+   },
+   {
+    "eval_cat": "B_newlaw",
+    "question_type": "situation",
+    "eligible": 80,
+    "selected": 31
+   },
+   {
+    "eval_cat": "D_tax",
+    "question_type": "colloquial",
+    "eligible": 199,
+    "selected": 76
+   },
+   {
+    "eval_cat": "D_tax",
+    "question_type": "employer",
+    "eligible": 190,
+    "selected": 72
+   },
+   {
+    "eval_cat": "D_tax",
+    "question_type": "indirect",
+    "eligible": 213,
+    "selected": 81
+   },
+   {
+    "eval_cat": "D_tax",
+    "question_type": "keyword",
+    "eligible": 211,
+    "selected": 80
+   },
+   {
+    "eval_cat": "D_tax",
+    "question_type": "situation",
+    "eligible": 206,
+    "selected": 79
+   }
+  ],
+  "test_similar_exclusions": [
+   {
+    "val_id": "Q5049",
+    "test_id": "D2704",
+    "score": 0.8333333333333334
+   },
+   {
+    "val_id": "Q6499",
+    "test_id": "D4020",
+    "score": 0.8333333333333334
+   },
+   {
+    "val_id": "T06191",
+    "test_id": "T06292",
+    "score": 0.8
+   }
+  ],
+  "key_conflicts": [
+   {
+    "val_id": "T06211",
+    "answer_key": "국민건강보험법 시행령 제35조#3"
+   },
+   {
+    "val_id": "T06219",
+    "answer_key": "국민건강보험법 시행령 제35조#3"
+   },
+   {
+    "val_id": "T10816",
+    "answer_key": "소득세법 시행령 제224조#4"
+   },
+   {
+    "val_id": "T13084",
+    "answer_key": "조세특례제한법 시행규칙 제52조의4#1"
+   },
+   {
+    "val_id": "T13085",
+    "answer_key": "조세특례제한법 시행규칙 제52조의4#1"
+   },
+   {
+    "val_id": "T13096",
+    "answer_key": "조세특례제한법 시행규칙 제52조의4#1"
+   }
+  ]
+ },
+ "items": [
+  {
+   "id": "Q0003",
+   "question": "사장님이 이 법은 회사를 괴롭히려고 만든 거라고 하는데, 법이 내세우는 목표가 따로 있나요?",
+   "expected": "answer",
+   "article_ids": [
+    "근로기준법 제1조"
+   ],
+   "answer": "【결론】\n근로기준법은 헌법에 따라 근로조건의 기준을 정함으로써 근로자의 기본적 생활을 보장·향상시키고 균형 있는 국민경제의 발전을 꾀하는 것을 목적으로 합니다.\n\n【근거 조문】\n근로기준법 제1조(목적)\n\n【설명】\n- 제1조: 이 법은 헌법에 따라 근로조건의 기준을 정함으로써 근로자의 기본적 생활을 보장, 향상시키며 균형 있는 국민경제의 발전을 꾀하는 것을 목적으로 한다.\n\n【참고】\n- 구체적인 사실관계에 따라 판단이 달라질 수 있으므로 고용노동부 고객상담센터(국번 없이 1350)나 공인노무사와 상담하시기 바랍니다.",
+   "eval_cat": "A_lsa",
+   "question_type": "situation",
+   "answer_key": {
+    "id": "근로기준법 제1조#1",
+    "must_include": [
+     [
+      "기본적생활",
+      "기본생활"
+     ],
+     [
+      "국민경제"
+     ]
+    ],
+    "must_not_include": [
+     "하지않아도",
+     "안해도",
+     "필요없",
+     "의무가없",
+     "주지않아도",
+     "안줘도"
+    ],
+    "must_not_in_conclusion": []
+   }
+  },
+  {
+   "id": "Q0139",
+   "question": "몸이나 마음의 자유를 묶어 두고 일을 시키는 것이 허용되나요?",
+   "expected": "answer",
+   "article_ids": [
+    "근로기준법 제7조"
+   ],
+   "answer": "【결론】\n사용자는 폭행, 협박, 감금, 그 밖에 정신상 또는 신체상의 자유를 부당하게 구속하는 수단으로 근로자의 자유의사에 어긋나는 근로를 강요할 수 없습니다.\n\n【근거 조문】\n근로기준법 제7조(강제 근로의 금지)\n\n【설명】\n- 제7조: 사용자는 폭행, 협박, 감금, 그 밖에 정신상 또는 신체상의 자유를 부당하게 구속하는 수단으로써 근로자의 자유의사에 어긋나는 근로를 강요하지 못한다.\n\n【참고】\n- 구체적인 사실관계에 따라 판단이 달라질 수 있으므로 고용노동부 고객상담센터(국번 없이 1350)나 공인노무사와 상담하시기 바랍니다.",
+   "eval_cat": "A_lsa",
+   "question_type": "indirect",
+   "answer_key": {
+    "id": "근로기준법 제7조#1",
+    "must_include": [
+     [
+      "강요할수없",
+      "강요하지못",
+      "강제근로",
+      "강요해서는안",
+      "강요는금지"
+     ],
+     [
+      "자유의사"
+     ]
+    ],
+    "must_not_include": [
+     "하지않아도",
+     "안해도",
+     "필요없",
+     "의무가없",
+     "주지않아도",
+     "안줘도"
+    ],
+    "must_not_in_conclusion": []
+   }
+  },
+  {
+   "id": "Q0161",
+   "question": "인력소개를 해준다는 사람이 제 일당에서 매일 일정 금액을 떼어 가요.",
+   "expected": "answer",
+   "article_ids": [
+    "근로기준법 제9조"
+   ],
+   "answer": "【결론】\n누구든지 법률에 따르지 아니하고는 영리로 다른 사람의 취업에 개입하거나 중간인으로서 이익을 취득할 수 없습니다(중간착취의 배제).\n\n【근거 조문】\n근로기준법 제9조(중간착취의 배제)\n\n【설명】\n- 제9조: 누구든지 법률에 따르지 아니하고는 영리로 다른 사람의 취업에 개입하거나 중간인으로서 이익을 취득하지 못한다.\n\n【참고】\n- 구체적인 사실관계에 따라 판단이 달라질 수 있으므로 고용노동부 고객상담센터(국번 없이 1350)나 공인노무사와 상담하시기 바랍니다.",
+   "eval_cat": "A_lsa",
+   "question_type": "situation",
+   "answer_key": {
+    "id": "근로기준법 제9조#1",
+    "must_include": [
+     [
+      "영리"
+     ],
+     [
+      "중간인",
+      "중간착취",
+      "취업에개입"
+     ]
+    ],
+    "must_not_include": [
+     "하지않아도",
+     "안해도",
+     "필요없",
+     "의무가없",
+     "주지않아도",
+     "안줘도"
+    ],
+    "must_not_in_conclusion": []
+   }
+  },
+  {
+   "id": "Q0206",
+   "question": "상시 5명 이상 사업장 적용",
+   "expected": "answer",
+   "article_ids": [
+    "근로기준법 제11조"
+   ],
+   "answer": "【결론】\n근로기준법은 상시 5명 이상의 근로자를 사용하는 모든 사업 또는 사업장에 적용되며, 상시 4명 이하 사업장에는 대통령령으로 정하는 바에 따라 일부 규정만 적용될 수 있습니다.\n\n【근거 조문】\n근로기준법 제11조(적용 범위) 제1항·제2항\n\n【설명】\n- 제11조 제1항: 이 법은 상시 5명 이상의 근로자를 사용하는 모든 사업 또는 사업장에 적용한다. 다만, 동거하는 친족만을 사용하는 사업 또는 사업장과 가사(家事) 사용인에 대하여는 적용하지 아니한다.\n- 제11조 제2항: 상시 4명 이하의 근로자를 사용하는 사업 또는 사업장에 대하여는 대통령령으로 정하는 바에 따라 이 법의 일부 규정을 적용할 수 있다.\n\n【참고】\n- 상시 4명 이하 사업장에 적용되는 구체적인 조항은 근로기준법 시행령에서 정합니다.\n- 구체적인 사실관계에 따라 판단이 달라질 수 있으므로 고용노동부 고객상담센터(국번 없이 1350)나 공인노무사와 상담하시기 바랍니다.",
+   "eval_cat": "A_lsa",
+   "question_type": "keyword",
+   "answer_key": {
+    "id": "근로기준법 제11조#1",
+    "must_include": [
+     [
+      "5명이상",
+      "5인이상",
+      "다섯명이상"
+     ],
+     [
+      "4명이하",
+      "4인이하",
+      "일부규정",
+      "일부만"
+     ]
+    ],
+    "must_not_include": [],
+    "must_not_in_conclusion": []
+   }
+  },
+  {
+   "id": "Q0214",
+   "question": "직원이 4명인데 근로기준법이 일부만 적용된다고 들었어요. 어떤 근거로 그런 건가요?",
+   "expected": "answer",
+   "article_ids": [
+    "근로기준법 제11조"
+   ],
+   "answer": "【결론】\n근로기준법은 상시 5명 이상의 근로자를 사용하는 모든 사업 또는 사업장에 적용되며, 상시 4명 이하 사업장에는 대통령령으로 정하는 바에 따라 일부 규정만 적용될 수 있습니다.\n\n【근거 조문】\n근로기준법 제11조(적용 범위) 제1항·제2항\n\n【설명】\n- 제11조 제1항: 이 법은 상시 5명 이상의 근로자를 사용하는 모든 사업 또는 사업장에 적용한다. 다만, 동거하는 친족만을 사용하는 사업 또는 사업장과 가사(家事) 사용인에 대하여는 적용하지 아니한다.\n- 제11조 제2항: 상시 4명 이하의 근로자를 사용하는 사업 또는 사업장에 대하여는 대통령령으로 정하는 바에 따라 이 법의 일부 규정을 적용할 수 있다.\n\n【참고】\n- 상시 4명 이하 사업장에 적용되는 구체적인 조항은 근로기준법 시행령에서 정합니다.\n- 구체적인 사실관계에 따라 판단이 달라질 수 있으므로 고용노동부 고객상담센터(국번 없이 1350)나 공인노무사와 상담하시기 바랍니다.",
+   "eval_cat": "A_lsa",
+   "question_type": "employer",
+   "answer_key": {
+    "id": "근로기준법 제11조#1",
+    "must_include": [
+     [
+      "5명이상",
+      "5인이상",
+      "다섯명이상"
+     ],
+     [
+      "4명이하",
+      "4인이하",
+      "일부규정",
+      "일부만"
+     ]
+    ],
+    "must_not_include": [],
+    "must_not_in_conclusion": []
+   }
+  }
+ ]
+}

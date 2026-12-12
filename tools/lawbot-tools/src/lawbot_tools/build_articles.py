@@ -1,36 +1,48 @@
-"""Legalize KR 원문과 기준일로 조문 CSV 두 개를 만든다 (계획: docs/archives/article-generator.md, docs/archives/v5-tax-scope.md)
+"""Build the two article CSVs from the Legalize KR source and a reference date.
 
     git clone --bare --filter=blob:none https://github.com/legalize-kr/legalize-kr ../legalize-kr
-    uv run lawbot-build-articles --repo ../legalize-kr --asof 2026-10-20 --out-dir data/v4 [--check] [--scope 목록.csv]
+    uv run lawbot-build-articles --repo ../legalize-kr --asof 2026-10-20 --out-dir data/v4 [--check] [--scope list.csv]
 
-출력 (UTF-8 BOM, 행 끝 LF)
-- articles_<버전>.csv: 공통 범위의 전체 법률과 --scope로 선택한 조문. 버전은 --version (기본 v4)
-- law_articles_<버전>_decree.csv: 법률 + 시행령·시행규칙 (행 순서는 docs())
-- --check: 파일을 쓰지 않고 out-dir의 기존 파일과 바이트 단위로 비교 (다르면 종료 코드 1)
-- --scope: CSV(law·kind·article_no)에 있는 법령은 목록 조문과 부칙 특례만 전체 법령 문서 뒤에 배치
-- --scope 생략: 고정 v4 매니페스트에 있는 법령의 전체 문서만 생성
+Output (UTF-8 BOM, LF line endings)
+- articles_<version>.csv: every law in the shared scope plus articles selected with --scope; version is
+  --version (default v4)
+- law_articles_<version>_decree.csv: laws + enforcement decrees and rules (row order from docs())
+- --check: write nothing and compare byte for byte with the existing files in out-dir (exit code 1 when different)
+- --scope: for laws listed in the CSV (law, kind, article_no), only the listed articles and their supplementary
+  special cases, placed after the whole-law documents
+- without --scope: only whole documents of the laws in the fixed v4 manifest
 
-규칙 (모든 문서에 같다)
-- 파일: kr/<법령명 띄어쓰기 없이>/ 안에서 기준일 버전의 머리말 `제목`이 문서명이고 폐지 커밋이 아닌 파일
-- 조합: 파일 이력(커밋 날짜 = 공포일)에서 공포일 ≤ 기준일인 버전을 오래된 것부터 보며, 직전 버전과 달라진 조문
-  (신설·삭제 포함)과 장 제목에 그 개정의 시행일을 붙이고 시행일 ≤ 기준일인 변경만 반영한다. 시행일은 머리말
-  `시행일자`, 부칙 제1조 '다만'에 적힌 조문·장은 그 날짜 (조문 일부만 적혀 있어도 조문 전체, 규모별이면 가장 이른 날)
-- 시작: 기준일에 시행 중인 마지막 전부개정(제정) 버전부터. 그 앞 버전은 본문이 이어지지 않는다
-- 타법개정 부칙('부칙(정부조직법) <…>')의 조문은 그 법의 조문이라 머리말 시행일자만 쓴다
-- 시행 전 개정이 남은 조문을 그 뒤 개정이 다시 바꾸면 조문 단위로 나눌 수 없다: 최신 본문 끝에
-  `[주의: YYYY.M.D. 시행 예정인 개정 내용이 함께 들어 있음]`
-- 부칙 특례: 부칙 조문이 '제N조…에도 불구하고'로 본칙(범위 목록 문서는 범위 안)을 대신하고, 기한('…까지')이
-  기준일 이후이며, 그 부칙이 시행 중이면 `부칙<제N호>제M조` 행으로 넣는다 (chapter = 부칙 머리)
-- 원문 형식 변경(공백, 조문 끝 `[시행일]` 안내 삭제)은 개정으로 보지 않는다
-- effective_date: 그 조문을 마지막으로 바꾼 개정의 시행일
-- 유효기간: 만료된 부칙 개정규정은 조문 번호와 제목이 같으면 deleted=1로 둔다. 항은 개정 본문과 같으면
-  `[실효: YYYY.M.D.까지 유효]`를 붙인다. 처리 범위 밖 문장은 보고한다.
-- 본문: 굵게 표시·`\\.` 이스케이프·들여쓰기·빈 줄 제거. 별표·서식은 링크만 있어 넣지 않음
-- 삭제: 제목이 없고 본문이 비었거나 '삭제'로 시작하면 deleted=1
-- chapter: 장(과 절) 제목, 개정 표시 제외
-- 연결: 본문의 조문 참조. 같은 문서 → related_ids(자기 자신 제외), 상위 문서('법 제N조', 시행규칙은 '영 제N조' 포함과
-  그 뒤 접속어로만 이어지는 '제N조' 나열) → parent_ids, child_ids는 그 역방향. 없는 조문·삭제 조문으로는 잇지 않는다.
-  '부칙 제N조'와 다른 법령 조문은 넣지 않는다
+Rules (the same for every document)
+- File: under kr/<law name without spaces>/, the file whose front-matter `제목` in the reference-date version is
+  the document name and that is not a repeal commit
+- Assembly: walk the file history (commit date = promulgation date) from the oldest version with promulgation
+  date <= reference date, tag articles that changed from the previous version (including additions and
+  deletions) and chapter titles with that amendment's effective date, and apply only changes effective on or
+  before the reference date. The effective date is the front-matter `시행일자`; articles and chapters named in
+  the '다만' of supplementary Article 1 take that date (the whole article even if only part is named; the
+  earliest date when it varies by workplace size)
+- Start: from the last full revision (or enactment) in effect on the reference date; earlier versions do not
+  continue into the current text
+- Articles in another act's supplementary provision ('부칙(정부조직법) <…>') belong to that act, so only the
+  front-matter `시행일자` is used
+- When a later amendment changes an article that still has a pending amendment, it cannot be split per article:
+  the latest text ends with `[주의: YYYY.M.D. 시행 예정인 개정 내용이 함께 들어 있음]`
+- Supplementary special cases: when a supplementary article replaces a main-text article (within scope for
+  scope-list documents) with '제N조…에도 불구하고', its deadline ('…까지') is after the reference date and the
+  provision is in effect, it is added as a `부칙<제N호>제M조` row (chapter = the supplementary heading)
+- Source formatting changes (whitespace, removal of trailing `[시행일]` notes) are not amendments
+- effective_date: the effective date of the amendment that last changed the article
+- Validity periods: expired supplementary amendment provisions are deleted=1 when the article number and title
+  match; paragraphs that match the amended text get `[실효: YYYY.M.D.까지 유효]`. Sentences outside the handled
+  cases are reported.
+- Text: bold markers, `\\.` escapes, indentation and blank lines removed. Appended tables and forms are links
+  only and are not included
+- Deletion: deleted=1 when there is no title and the text is empty or starts with '삭제'
+- chapter: chapter (and section) titles without amendment markers
+- Links: article references in the text. Same document -> related_ids (excluding itself); parent document
+  ('법 제N조', plus '영 제N조' for rules, and '제N조' lists continued only by connectives) -> parent_ids;
+  child_ids are the reverse. Missing or deleted articles are never linked. '부칙 제N조' and other laws' articles
+  are not included.
 """
 
 from __future__ import annotations
@@ -61,11 +73,11 @@ DECREE_COLS = [*LAW_COLS, 'kind', 'parent_law', 'parent_ids', 'child_ids']
 
 
 def csv_names(version):
-    """(법률 CSV, 법률+하위법령 CSV) 파일 이름"""
+    """File names of (law CSV, law + decree CSV)."""
     return f'articles_{version}.csv', f'law_articles_{version}_decree.csv'
 
 
-LAW_CSV, DECREE_CSV = csv_names('v4')  # 자동 갱신(data/live)과 v4가 쓰는 이름
+LAW_CSV, DECREE_CSV = csv_names('v4')  # names used by automatic updates (data/live) and v4
 
 ART = r'제(\d+)조(?:의(\d+))?'
 HEAD = re.compile(r'^##### 제(\d+)조(?:의(\d+))?(?:\s*\((.*)\))?\s*$')
@@ -79,11 +91,12 @@ BLOB_BATCH_SIZE = 128
 
 
 class Repo:
-    """legalize-kr 저장소 읽기. 파일 이력은 git log 한 번으로, 본문은 cat-file --batch로 (파일·버전마다 부르면 느림)"""
+    """Read the legalize-kr repository: file history with one git log, content with cat-file --batch (calling per file and version is slow)."""
 
     def __init__(self, path):
         self.path = Path(path)
-        self.history: dict[str, list[tuple[str, str, str]]] = {}  # 경로 → [(sha, 공포일, 제목)] 최신순
+        # path -> [(sha, promulgation date, title)], newest first
+        self.history: dict[str, list[tuple[str, str, str]]] = {}
         self._blobs: dict[tuple[str, str], str] = {}
         self._oids: dict[tuple[str, str], str] = {}
 
@@ -202,6 +215,7 @@ class Repo:
         self._oids.update(zip(refs, oids, strict=True))
 
     def show_many(self, items):
+        """Return the blob texts for (commit, path) pairs, reading missing ones with batched git cat-file."""
         items = list(items)
         missing = [i for i in dict.fromkeys(items) if i not in self._blobs]
         if not missing:
@@ -221,7 +235,7 @@ class Repo:
         return [self._blobs[i] for i in items]
 
 
-# ── 원문 파싱 ────────────────────────────────────────────────────────
+# ── Source parsing ─────────────────────────────────────────────────────
 
 
 def front(md):
@@ -230,7 +244,7 @@ def front(md):
         raise ValueError('머리말(YAML)이 없습니다')
     out = {}
     for line in m.group(1).splitlines():
-        if line[:1] in (' ', '-'):  # 첨부파일 등 하위 항목
+        if line[:1] in (' ', '-'):  # sub-items such as attachments
             continue
         k, _, v = line.partition(':')
         if v.strip():
@@ -254,7 +268,7 @@ def split_addenda(md):
 
 
 def parse(md):
-    """본문 조문 목록 [{no, title, text, chapter}]. chapter: 장(과 절) 제목, 개정 표시 제외"""
+    """Main-text articles [{no, title, text, chapter}]. chapter: chapter (and section) titles without amendment markers."""
     body, _ = split_addenda(md)
     arts, cur, chapter, section = [], None, None, None
     for line in body.splitlines():
@@ -282,11 +296,11 @@ def parse(md):
     return arts
 
 
-# ── 부칙 시행일 ──────────────────────────────────────────────────────
+# ── Supplementary provision effective dates ─────────────────────────────
 
 
 def months_later(start: dt.date, months: int) -> dt.date:
-    """start(기산일)의 months개월 뒤 같은 날. 그런 날이 없으면 그다음 달 1일 (민법 제160조: 그 달 말일에 기간 만료)"""
+    """The same day ``months`` months after ``start``; when that day does not exist, the first of the next month (Civil Act Article 160: the period expires at the end of that month)."""
     y, m = divmod(start.month - 1 + months, 12)
     y, m = start.year + y, m + 1
     if start.day <= calendar.monthrange(y, m)[1]:
@@ -301,8 +315,11 @@ DATE_EXPR = re.compile(
 
 
 def date_expr(m: re.Match, promulgated: str) -> str:
-    """부칙의 날짜 표현 → YYYY-MM-DD. '공포 후 N년 M개월이 경과한 날': 공포 다음 날부터 세어(초일 불산입) 그만큼 뒤
-    (2026-04-07 + 8개월 → 2026-12-08, 2019-04-30 + 6개월 → 2019-11-01)"""
+    """Date expression in a supplementary provision -> YYYY-MM-DD.
+
+    '공포 후 N년 M개월이 경과한 날' counts from the day after promulgation (first day excluded)
+    (2026-04-07 + 8 months -> 2026-12-08, 2019-04-30 + 6 months -> 2019-11-01).
+    """
     p = dt.date.fromisoformat(promulgated)
     if m[1] or m[2]:
         months = int(m[1] or 0) * 12 + int(m[2] or 0)
@@ -313,8 +330,11 @@ def date_expr(m: re.Match, promulgated: str) -> str:
 
 
 def own_addendum(md, number, with_owner=False):
-    """이 버전의 부칙 본문 (`부칙… <제{공포번호}호,…>` 머리 아래). 없으면 None (부칙 없는 타법개정 등).
-    with_owner: (본문, 머리의 법령 이름). '부칙(정부조직법) <…>'처럼 타법개정이면 그 법 이름, 이 법의 개정이면 None"""
+    """Supplementary provision text of this version (under the `부칙… <제{number}호,…>` heading), or None (e.g. amendments by another act without one).
+
+    ``with_owner``: (text, law name in the heading). The law name for another act's amendment such as
+    '부칙(정부조직법) <…>', None for this act's own amendment.
+    """
     _, addenda = split_addenda(md)
     number = str(int(number))
     heads = list(re.finditer(r'^부칙\s*(?:\(([^)]*)\))?[^\n<]*<제(\d+)호,[^>]*>', addenda, re.M))
@@ -327,18 +347,18 @@ def own_addendum(md, number, with_owner=False):
 
 
 def addendum_of(md, number, latest=None):
-    """(부칙 본문, 타법개정이면 그 법 이름): 기준일 버전 파일(latest)에 있으면 그것(나중 개정 반영본), 없으면 그 버전의 것"""
+    """(Supplementary text, the other act's name if amended by another act): from the reference-date version file (latest, with later amendments applied) if present, else from that version."""
     found = own_addendum(latest, number, with_owner=True) if latest else (None, None)
     return found if found[0] is not None else own_addendum(md, number, with_owner=True)
 
 
 @dataclass
 class Schedule:
-    """한 개정의 시행일: main(머리말 시행일자) + 부칙 '다만'에 적힌 조문·장별 날짜"""
+    """Effective dates of one amendment: ``main`` (front-matter 시행일자) plus per-article and per-chapter dates named in the supplementary '다만'."""
 
     main: str
-    articles: dict[str, str] = field(default_factory=dict)  # '제13조' → 날짜
-    chapters: dict[str, str] = field(default_factory=dict)  # '제11장' → 날짜
+    articles: dict[str, str] = field(default_factory=dict)  # '제13조' -> date
+    chapters: dict[str, str] = field(default_factory=dict)  # '제11장' -> date
 
     def article(self, no):
         return self.articles.get(no, self.main)
@@ -349,28 +369,33 @@ class Schedule:
 
 
 AFTER_ADDENDUM = re.compile(r'부칙\s*$')
-# '대통령령 제32516호 소득세법 시행령 일부개정령(… 포함한다) 제216조의4': 그 개정법률(·개정령)이 정한 조문.
-# 이름이 이 문서면 이 문서 조문(앞 개정이 고친 조문을 이번 개정이 다시 고침), 다른 문서면 본문 조문이 아님
+# '대통령령 제32516호 소득세법 시행령 일부개정령(… 포함한다) 제216조의4': an article set by that amending act or decree.
+# if the name is this document it is this document's article (this amendment re-amends an article changed by an earlier one); another document means it is not a main-text article
 EARLIER_AMENDMENT = re.compile(r'제\d+호\s+([^,()]*?)\s*(?:일부|전부)?(?:개정|폐지)(?:법률|령)\s*(?:\([^()]*\))?\s*$')
 ANNEX = re.compile(r'별표|서식')
-UNKNOWN = '9999-12-31'  # 부칙에 날짜가 없는 시행일 ('동법의 시행일', '대통령령으로 정하는 날')
-# '…의 개정규정 중 "…"에 관한 부분', '… 중 제59조제2항의 개정규정과 관련한 부분': 대상 조문을 한정하는 말이라 대상이 아님
+# effective dates without a date in the supplementary provision ('동법의 시행일', '대통령령으로 정하는 날')
+UNKNOWN = '9999-12-31'
+# '…의 개정규정 중 "…"에 관한 부분', '… 중 제59조제2항의 개정규정과 관련한 부분': these narrow the target article, so they are not targets
 QUALIFIER = re.compile(r'\s*중\s+.*?(?:에\s*관한|[과와]\s*관련한|[과와]\s*관련된)\s*부분')
 QUOTED = re.compile(r'"[^"]*"|“[^”]*”')
-# 시행일 조항을 나누는 곳: 단서, 연결 어미, 문장 끝, 항
+# where effective-date clauses split: provisos, connective endings, sentence ends, paragraphs
 BOUNDARY = re.compile(
     r'(?=다만\s*,)|(?<=시행하고,)|(?<=시행하며,)|(?<=시행하되,)|(?<=시행한다\.)|(?<=같다\.)|(?=[②-⑳])'
 )
 
 
 def target_list(text, order, own=None):
-    """'제13조, 제11장의 제목, 제103조부터 제105조까지(내지), 제110조제1호 및 …' → ([(조문, 일부만인지)], 장 목록, 앞 개정의 조문인지).
-    일부: 조문 뒤에 항·호·목이 붙은 것 ('제110조제1호', '제116조제2항제1호ㆍ제4호'). own: 이 문서 이름(머리말 제목)"""
+    """'제13조, 제11장의 제목, 제103조부터 제105조까지(내지), 제110조제1호 및 …' -> ([(article, partial)], chapters, whether it is an earlier amendment's article).
+
+    Partial means paragraphs, items or sub-items follow the article ('제110조제1호', '제116조제2항제1호ㆍ제4호').
+    ``own``: this document's name (front-matter title).
+    """
     arts, chapters, earlier = [], [], False
     rng = rf'(\s*(?:부터|내지)\s*{ART}(?:\s*까지)?)?'
     for m in re.finditer(rf'{ART}((?:제\d+항|제\d+호|제\d+목|[ㆍ·]제?\d+(?:항|호))*){rng}', text):
         before = text[: m.start()]
-        if AFTER_ADDENDUM.search(before):  # '부칙 제16조제21항': 부칙의 조문이라 본문 조문이 아님
+        # '부칙 제16조제21항': an article of a supplementary provision, not a main-text article
+        if AFTER_ADDENDUM.search(before):
             continue
         e = EARLIER_AMENDMENT.search(before)
         if e:
@@ -394,21 +419,24 @@ AMEND_NOTE = re.compile(r'\s*<(?:개정|신설)[^<>]*>')
 
 
 def effective_clause(addendum):
-    """부칙에서 시행일 조항만: '제1조(시행일)'이 있으면 그 조 전체(항 포함), 없으면 '①(시행일)' 항, 둘 다 없으면
-    제2조·② 앞까지.
-    적용례·경과조치(②(적용례) …, 제2조 …)의 '개정규정'은 시행일이 아니라 넣지 않는다.
-    나중 법률이 부칙을 고친 표시('<개정 2021.12.8, …>')는 문장이 아니라 뺀다"""
+    """Only the effective-date clause of the supplementary provision.
+
+    The whole '제1조(시행일)' article (with paragraphs) if present, else the '①(시행일)' paragraph, else everything
+    before Article 2 or ②. '개정규정' in application and transitional clauses (②(적용례) …, 제2조 …) is not an
+    effective date and is excluded. Markers of later amendments to the provision ('<개정 2021.12.8, …>') are not
+    sentences and are removed.
+    """
     m = re.search(r'제1조\s*\(시행일[^)]*\)\s*(.*?)(?=\n\s*\n\s*제2조|\Z)', addendum, re.S)
     if not m:
         m = re.search(r'①\s*\(시행일[^)]*\)\s*(.*?)(?=[②-⑳]|\Z)', addendum, re.S)
-    if not m:  # 제목 없는 한 문단짜리 부칙: 제2조·②(다른 법령의 개정 등) 앞까지
+    if not m:  # untitled one-paragraph supplementary provision: up to Article 2 or ② (amendments of other acts, etc.)
         m = re.match(r'\s*(.*?)(?=\n\s*\n\s*(?:제2조|[②-⑳])|\Z)', addendum, re.S)
     text = AMEND_NOTE.sub('', m[1] if m else '')
     return re.sub(r'\s+', ' ', text).strip()
 
 
 def clauses(first):
-    """시행일 조항 → [[문장, 딸린 번호 목록]]. 번호 목록(1. … 2. …)은 앞에서 '다음 각 호'라고 한 문장의 것"""
+    """Effective-date clause -> [[sentence, attached numbered list]]. A numbered list (1. … 2. …) belongs to the preceding sentence that said '다음 각 호'."""
     out: list[list[str]] = []
     owner = None
     for part in (x.strip() for x in BOUNDARY.split(first)):
@@ -424,13 +452,15 @@ def clauses(first):
 
 
 def each_item(items):
-    """'1. … 2. …' → 번호를 뗀 호 목록"""
+    """'1. … 2. …' -> items without their numbers."""
     return [re.sub(r'^\d+\.\s*', '', x) for x in re.split(r'(?:^|\s)(?=\d+\.\s)', items.strip()) if x.strip()]
 
 
 def place(sched: Schedule, placed: set, sentence, items, fm, order, named=False):
-    """'○의 개정규정은 ○부터 시행' 한 문장(과 딸린 번호 목록): 날짜 앞에서 대상 조문·장, 뒤에서 날짜(여럿이면 가장 이른 날).
-    named: '다음 각 호의 개정규정은 해당 호에서 정하는 날부터'의 호라 '개정규정'이라는 말이 없어도 읽는다"""
+    """One sentence '○의 개정규정은 ○부터 시행' (with its numbered list): target articles and chapters before the date, the date after it (the earliest of several).
+
+    ``named``: an item of '다음 각 호의 개정규정은 해당 호에서 정하는 날부터', read even without the word '개정규정'.
+    """
     if not named and '개정규정' not in sentence:
         return
     d = DATE_EXPR.search(sentence)
@@ -440,41 +470,48 @@ def place(sched: Schedule, placed: set, sentence, items, fm, order, named=False)
     dates = [date_expr(x, fm['공포일자']) for x in DATE_EXPR.finditer(sentence[cut:] + ' ' + items)]
     if (
         earlier and not dates
-    ):  # 앞 개정의 조문인데 날짜가 없음('○○법 폐지법률의 시행일'): 그 앞 개정 버전이 시행 전으로 둔다
+        # an earlier amendment's article without a date ('○○법 폐지법률의 시행일'): that earlier version keeps it pending
+    ):
         return
     if not arts and not chapters:
-        # '다만, 다음 각 호의 개정규정은 해당 호에서 정하는 날부터': 호마다 대상과 날짜
+        # '다만, 다음 각 호의 개정규정은 해당 호에서 정하는 날부터': each item has its own targets and date
         if items and re.search(r'다음\s*각\s*호', sentence):
             for item in each_item(items):
                 place(sched, placed, item, '', fm, order, named='개정규정' in sentence)
-        elif ANNEX.search(targets):  # 별표·서식만: 데이터에 없으므로 그 날짜는 읽은 것으로 친다
+        elif ANNEX.search(targets):  # appended tables/forms only: not in the data, so the date counts as read
             placed.update(dates)
         return
     date = min(dates) if dates else UNKNOWN
     placed.update(dates)
-    for a, part in arts:  # 조문 일부만이면 나머지는 본 시행일: 조문 전체가 시행되는 날
+    # when only part of an article is named, the rest takes the main date: the date the whole article takes effect
+    for a, part in arts:
         sched.articles[a] = max(sched.articles.get(a, ''), max(date, sched.main) if part else date)
     for c in chapters:
         sched.chapters[c] = max(sched.chapters.get(c, ''), date)
 
 
 def schedule(md, fm, order, asof=None, latest=None) -> Schedule:
-    """이 버전(개정)의 시행일: 머리말 `시행일자` + 부칙 시행일 조항에서 '○의 개정규정은 ○부터 시행'한다는 조문·장별 날짜.
-    사업장 규모별(다음 각 호)이면 가장 이른 날. 조문 일부(항·호)만 적혔으면 그 날과 본 시행일 중 늦은 날,
-    한 조문에 날짜가 여럿이면 가장 늦은 날 (조문 전체가 시행되는 날).
-    asof: 주면 시행일 조항에 기준일 뒤 날짜가 있는데 어느 조문의 것인지 못 읽었을 때 실패.
-    latest: 기준일 버전 파일. 나중 법률이 옛 부칙의 시행일을 고치므로(소득세법 제17757호) 부칙은 여기서 읽는다"""
+    """Effective dates of this version (amendment): front-matter `시행일자` plus per-article and per-chapter dates from '○의 개정규정은 ○부터 시행' in the effective-date clause.
+
+    By workplace size (다음 각 호), the earliest date. When only part of an article (paragraphs, items) is
+    named, the later of that date and the main date; several dates for one article give the latest (when the whole
+    article takes effect).
+    ``asof``: when given, fail if the clause has a date after the reference date whose article cannot be read.
+    ``latest``: the reference-date version file. Later acts amend old supplementary effective dates (Income Tax Act
+    No. 17757), so supplementary provisions are read from it.
+    """
     sched = Schedule(main=fm['시행일자'])
     text, owner = addendum_of(md, fm['공포번호'], latest)
-    if not text or owner:  # 타법개정 부칙의 조문은 그 법의 조문: 이 법에는 머리말 시행일자
+    # articles in another act's supplementary provision belong to that act: this act uses the heading's effective date
+    if not text or owner:
         return sched
     first = effective_clause(text)
-    placed: set[str] = set()  # 대상 조문을 읽은 문장의 날짜
+    placed: set[str] = set()  # the date of the sentence where the target article was read
     for sentence, items in clauses(first):
         if '개정규정' not in sentence:
             if '개정규정' not in items:
                 continue
-            # '다음 각 호의 부분은 각 호에서 정한 날부터': 호마다 '○의 개정규정 …: 날짜'
+            # '다음 각 호의 부분은 각 호에서 정한 날부터': '○의 개정규정 …: 날짜' per item
             for item in each_item(items):
                 place(sched, placed, item, '', fm, order)
             continue
@@ -493,7 +530,7 @@ NOTE_ITEM = re.compile(r'^(?:\d+\.|[가-하]\.)\s')
 
 
 def strip_notes(text):
-    """조문 끝 `[시행일] …` 안내 문단(규모별 시행일 등)과 그 아래 번호 줄을 뺀다. 원문이 나중에 지우기도 하는 안내라 개정이 아님"""
+    """Remove trailing `[시행일] …` note paragraphs (dates by workplace size, etc.) and the numbered lines below them; the source sometimes deletes these notes later, so they are not amendments."""
     out, skipping = [], False
     for line in (text or '').split('\n'):
         if line.startswith('[시행일]'):
@@ -507,11 +544,11 @@ def strip_notes(text):
 
 
 def squash(s):
-    """공백과 `[시행일]` 안내를 뺀 본문: 이것이 같으면 개정이 아니라 원문 형식 변경으로 본다"""
+    """Text without whitespace and `[시행일]` notes; equal values mean a source formatting change rather than an amendment."""
     return re.sub(r'\s+', '', strip_notes(s))
 
 
-# 타법개정 부칙: '…시행일이 도래하지 아니한 법률을 개정한 부분은 각각 해당 법률의 시행일부터 시행한다' (공백 뺀 본문에서 찾음)
+# another act's supplementary provision: '…시행일이 도래하지 아니한 법률을 개정한 부분은 각각 해당 법률의 시행일부터 시행한다' (searched in the text without spaces)
 FOLLOWS_PENDING = re.compile(
     r'시행일이도래하지(?:아니한|않은)(?:법률|법령|대통령령|부령)[^.]*?개정한부분은각각해당(?:법률|법령|대통령령|부령)의시행일부터'
 )
@@ -540,12 +577,14 @@ def _effective_histories(repo: Repo, paths, asof):
 
 
 def in_force(repo: Repo, path, asof):
-    """기준일에 시행 중인 조문 [{no, title, text, chapter, eff}]과 버전별 반영 기록
+    """Articles in effect on the reference date [{no, title, text, chapter, eff}] and a per-version application record.
 
-    eff: 그 조문(제목·본문)을 마지막으로 바꾼 개정의 시행일. 공백만 바뀐 변경(원문 형식 정리)은 개정으로 보지 않는다.
-    시행 전 개정이 남은 조문에 그 뒤 시행된 개정이 내용을 바꾸면 조문 단위로 나눌 수 없다: 최신 본문을 쓰고 끝에
-    시행 전 내용이 섞였다고 적는다(mixed, 2026-11-03 사용자 결정). 다만 지금 삭제된 조문을 시행 전 개정이 다시 만들고 있고
-    그것을 '시행일이 도래하지 아니한 법률을 개정한 부분은 해당 법률의 시행일부터'인 타법개정이 고치면 함께 시행 전으로 둔다"""
+    ``eff``: the effective date of the amendment that last changed the article (title or text). Whitespace-only
+    changes (source cleanup) are not amendments. When an amendment in effect changes an article that still has a
+    pending amendment, it cannot be split per article: the latest text is used and flagged as mixing pending
+    content (mixed). If a pending amendment re-creates a currently deleted article and another act amends it with
+    '시행일이 도래하지 아니한 법률을 개정한 부분은 해당 법률의 시행일부터', that change stays pending too.
+    """
     hist = _effective_histories(repo, [path], asof)[path]
     return _compose_history(path, asof, hist, repo.show_many([(sha, path) for sha, _, _ in hist]))
 
@@ -553,7 +592,7 @@ def in_force(repo: Repo, path, asof):
 def _compose_history(path, asof, hist, mds):
     state: dict[str, dict] = {}
     prev: dict[str, dict] = {}
-    pending: dict[str, list[str]] = {}  # 시행 전 개정이 남은 조문 → 그 시행일들
+    pending: dict[str, list[str]] = {}  # articles with pending amendments -> their effective dates
     expiries: list[tuple[str, list[int], str, dict]] = []
     used = []
     order: list[str] = []
@@ -571,13 +610,14 @@ def _compose_history(path, asof, hist, mds):
         )
         follows = bool(owner and FOLLOWS_PENDING.search(re.sub(r'\s+', '', addendum or '')))
         applied = 0
-        waiting: list[tuple[str, str]] = []  # 시행 전이라 반영하지 않은 (조문, 시행일)
-        mixed: list[tuple[str, list[str]]] = []  # 시행 전 개정이 남은 채로 다시 바뀐 (조문, 시행 전 날짜)
+        waiting: list[tuple[str, str]] = []  # (article, effective date) not applied because not yet in effect
+        # (article, pending date) changed again while a pending amendment remains
+        mixed: list[tuple[str, list[str]]] = []
         for no in dict.fromkeys(list(prev) + cur_order):
             old, new = prev.get(no), arts.get(no)
             if old == new:
                 continue
-            if new is None:  # 조문이 파일에서 빠짐
+            if new is None:  # the article disappeared from the file
                 if sched.article(no) > asof:
                     raise ValueError(f'{path} {no}: 시행 전에 조문이 빠지는 경우는 처리하지 않습니다')
                 state.pop(no, None)
@@ -586,10 +626,11 @@ def _compose_history(path, asof, hist, mds):
             if old is None or (old['title'], old['text']) != (new['title'], new['text']):
                 real = old is None or (old['title'], squash(old['text'])) != (new['title'], squash(new['text']))
                 date = sched.article(no)
-                if not real:  # 형식만 바뀜: 시행 전 개정이 없을 때만 따라감
+                if not real:  # formatting only: followed only when there is no pending amendment
                     if no not in pending:
                         cur.update(title=new['title'], text=new['text'])
-                elif date == UNKNOWN:  # 부칙에 날짜가 없음: 뒤 개정이 다시 바꾸지 않으면 끝에서 실패
+                # no date in the supplementary provision: fails at the end unless a later amendment changes it again
+                elif date == UNKNOWN:
                     cur.update(title=new['title'], text=new['text'], eff=sched.main, unknown=fm.get('공포번호'))
                     applied += 1
                 elif date <= asof:
@@ -597,7 +638,8 @@ def _compose_history(path, asof, hist, mds):
                     deleted_now = cur['title'] is None and (cur['text'] or '').startswith('삭제')
                     if (
                         no in pending and follows and deleted_now
-                    ):  # 시행 전 개정이 다시 만드는 조문을 고친 타법개정: 함께 시행
+                        # another act's amendment that changes an article re-created by a pending amendment: takes effect together
+                    ):
                         pending[no].append(max(pending[no]))
                         waiting.append((no, max(pending[no])))
                         continue
@@ -612,7 +654,7 @@ def _compose_history(path, asof, hist, mds):
             if old is None or old['chapter'] != new['chapter']:
                 if sched.chapter(new['chapter']) <= asof:
                     cur['chapter'] = new['chapter']
-            if cur['eff'] is None:  # 시행 전 신설 조문
+            if cur['eff'] is None:  # new article not yet in effect
                 state.pop(no)
         prev = arts
         order = cur_order
@@ -646,16 +688,20 @@ ADDENDUM_ART = re.compile(r'^제(\d+)조(?:의(\d+))?\s*\(([^)]*)\)', re.M)
 OVERRIDE = re.compile(
     rf'((?:{ART}(?:제\d+항|제\d+호|제\d+목|[ㆍ·]제?\d+(?:항|호))*\s*(?:,|및|ㆍ|또는)?\s*)+)(?:의\s*개정규정)?\s*에도\s*불구하고'
 )
-# '「다른 법」 제3조', '법 제3조', '부칙 제2조': 이 문서 본칙이 아님
+# '「다른 법」 제3조', '법 제3조', '부칙 제2조': not a main-text article of this document
 OTHER_DOC = re.compile(r'(?:」|법|영|규칙|부칙)\s*$')
 UNTIL = re.compile(r'(\d{4})년(?:\s*(\d{1,2})월\s*(\d{1,2})일)?(?:분)?까지')
 
 
 def addendum_overrides(md, used, asof, main_nos):
-    """부칙 특례 조문 [{no, title, text, chapter, eff, targets}]: 부칙 조문이 '제N조…(의 개정규정)에도 불구하고'로 이 문서 본칙
-    (main_nos 안)을 대신하고, 본문의 기한('…년까지', '…년 …월 …일까지') 중 가장 늦은 날이 기준일 이후이며, 그 부칙의
-    개정이 기준일에 시행 중인 것. used: in_force의 버전 기록(조합한 버전의 부칙만 본다). 타법개정 부칙('부칙(정부조직법)')은
-    그 법의 조문이라 넣지 않는다"""
+    """Supplementary special-case articles [{no, title, text, chapter, eff, targets}].
+
+    A supplementary article qualifies when it replaces a main-text article of this document (within ``main_nos``)
+    with '제N조…(의 개정규정)에도 불구하고', the latest deadline in its text ('…년까지', '…년 …월 …일까지') is after
+    the reference date, and its amendment is in effect on the reference date. ``used``: the version record of
+    in_force (only supplementary provisions of assembled versions are considered). Supplementary provisions of
+    another act ('부칙(정부조직법)') belong to that act and are excluded.
+    """
     _, addenda = split_addenda(md)
     in_force_numbers = {str(int(u['공포번호'])) for u in used if u['시행일자'] <= asof}
     heads = list(ADDENDUM_HEAD.finditer(addenda))
@@ -695,7 +741,7 @@ def addendum_overrides(md, used, asof, main_nos):
 
 
 def dotted(date):
-    """'2027-01-01' → '2027.1.1.' (원문 날짜 표기)"""
+    """'2027-01-01' -> '2027.1.1.' (source date notation)."""
     y, m, d = (int(x) for x in date.split('-'))
     return f'{y}.{m}.{d}.'
 
@@ -801,8 +847,11 @@ def expire(arts, expiries, asof, path):
 
 
 def commits_since(repo: Repo, ref, paths):
-    """ref(매니페스트 source.ref) 뒤에 문서 파일을 바꾼 커밋 [{doc, sha, date(공포일), subject, 공포번호, 시행일자}] 오래된 것부터.
-    ref가 없거나 클론에 없으면 None (커밋 날짜가 공포일이라 날짜로는 '그 뒤에 들어온 것'을 알 수 없다)"""
+    """Commits that changed document files after ``ref`` (the manifest's source.ref): [{doc, sha, date (promulgation date), subject, 공포번호, 시행일자}], oldest first.
+
+    None when there is no ref or it is not in the clone (commit dates are promulgation dates, so dates cannot tell
+    what arrived later).
+    """
     if not ref:
         return None
     try:
@@ -837,9 +886,9 @@ def commits_since(repo: Repo, ref, paths):
     return found
 
 
-# ── 조문 참조 (사용자 스크립트 그대로) ─────────────────────────────
+# ── Article references (the user's script as is) ───────────────────────
 
-# 참조 뒤에 이어지는 접속 표현(이 안에서는 앞 참조의 법령을 이어받음)
+# connective phrases after a reference (within them the previous reference's law carries over)
 GLUE = re.compile(
     r'^(?:\([^()]*\)|\s|[,ㆍ·]|및|또는|이나|부터|까지|의|규정|제\d+항|제\d+호|제\d+목|'
     r'같은\s*조|같은\s*항|단서|본문|전단|후단|각\s*호|외의|부분|[가-하]목|\(|\))*$'
@@ -848,15 +897,15 @@ ANCHOR = re.compile(
     r'(「([^」]+)」|같은\s*법(?:\s*(시행령|시행규칙))?|(?<![가-힣])이\s*(?:법|영|규칙)|(?<![가-힣])영|(?<![가-힣])법)'
     r'\s*(?:\(이하[^()]*\))?\s*$'
 )
-# 앵커가 없어도 바로 앞 낱말이 다른 법령 이름(약칭)이면 외부 법령으로 본다. 예: '고용산재보험료징수법 시행령 제10조'
+# even without an anchor, when the word right before is another law's name (abbreviation) it is an external law, e.g. '고용산재보험료징수법 시행령 제10조'
 OTHER_NAME = re.compile(r'(?<![가-힣])[가-힣]+(?:법|령|규칙)(?:\s+(?:시행령|시행규칙))?\s*$')
 SUB = re.compile(r'(?:제\d+항|제\d+호|제\d+목)+')
 
 
 def refs(text, own, upper, names):
-    """본문의 조문 참조를 (문서명, 조문번호, 범위시작) 목록으로.
+    """Article references in text as a list of (document name, article number, range start).
 
-    own=이 문서, upper={'법':..,'영':..}. '제A조부터 제B조까지'이면 B의 범위시작=A.
+    ``own`` = this document, ``upper`` = {'법': .., '영': ..}. For '제A조부터 제B조까지', B's range start is A.
     """
     out, prev, prev_end, last_named = [], None, None, None
     for m in re.finditer(ART, text or ''):
@@ -882,9 +931,10 @@ def refs(text, own, upper, names):
             elif tok in upper:
                 doc = upper[tok]
             else:
-                doc = '__external__'  # 법률 본문의 '법 제N조' 등 예상 밖 앵커
+                doc = '__external__'  # unexpected anchors such as '법 제N조' in a law's text
         gap = text[prev_end : m.start()] if prev_end is not None else None
-        if doc is None and AFTER_ADDENDUM.search(before):  # '…법 부칙 제2조제1항': 다른 법률 부칙의 조문
+        # '…법 부칙 제2조제1항': an article of another act's supplementary provision
+        if doc is None and AFTER_ADDENDUM.search(before):
             doc = '__external__'
         if doc is None:
             if gap is not None and prev and GLUE.match(gap):
@@ -903,7 +953,7 @@ def refs(text, own, upper, names):
 
 
 def expand(doc_refs, order):
-    """(문서, 조문, 범위시작) → 조문 ID 목록. 범위는 문서 내 조문 순서로 펼친다."""
+    """(document, article, range start) -> list of article IDs; ranges expand in the document's article order."""
     ids = []
     for doc, no, start in doc_refs:
         aid = f'{doc} {no}'
@@ -926,15 +976,17 @@ def doc_name(law, kind):
 
 
 def doc_names(doc_list=None):
-    """공백 없앤 이름 → 문서명 (「…」 참조를 문서로)"""
+    """Name without spaces -> document name (resolves 「…」 references to documents)."""
     pairs = [(law, kind) for law, kind, _ in doc_list] if doc_list else doc_order()
     return {re.sub(r'\s+', '', doc_name(law, k)): doc_name(law, k) for law, k in pairs}
 
 
 def find_files(repo: Repo, asof, doc_list=None):
-    """문서명 → 파일 경로. 법령 폴더에서 기준일 버전의 머리말 제목이 문서명이고, 그 버전이 폐지 커밋이 아닌 파일
-    (예: 근로기준법 폴더의 법률.md는 1997년 '(폐지)' 커밋으로 끝난 옛 법, 법률(법률).md가 현행. 머리말 상태는 둘 다 '시행')
-    생성 대상으로 지정된 문서마다 파일이 하나여야 한다."""
+    """Document name -> file path: in the law folder, the file whose front-matter title in the reference-date version is the document name and whose version is not a repeal commit.
+
+    (For example, 법률.md in the Labor Standards Act folder is the old act ended by the 1997 '(폐지)' commit and
+    법률(법률).md is current; both front matters say '시행'.) Each document to generate must match exactly one file.
+    """
     kinds_of: dict[str, list[str]] = {}
     for law, kind, _ in doc_list or docs(None):
         kinds_of.setdefault(law, []).append(kind)
@@ -965,11 +1017,11 @@ def find_files(repo: Repo, asof, doc_list=None):
     return paths
 
 
-# ── 조문 행 ──────────────────────────────────────────────────────────
+# ── Article rows ───────────────────────────────────────────────────────
 
 
 def load_scope(path):
-    """범위 목록 CSV(law·kind·article_no 열) → {(법령, 종류): {조문번호}}. 조문 일부만 넣는 문서"""
+    """Scope list CSV (law, kind, article_no columns) -> {(law, kind): {article numbers}} for documents with only some articles."""
     df = pd.read_csv(path, encoding='utf-8-sig', dtype=str, keep_default_na=False)
     scope: dict[tuple[str, str], set[str]] = {}
     for law, kind, no in df[['law', 'kind', 'article_no']].itertuples(index=False):
@@ -990,9 +1042,11 @@ def v4_laws():
 
 
 def doc_order(scope=None):
-    """전체 법률은 공통 범위 순서, 선언된 하위법령은 법령 이름 가나다순으로 시행령 → 시행규칙.
-    순서를 바꾸지 않는 이유: 조문 임베딩(같은 batch에 든 문서에 따라 fp16 값이 달라짐)과 저장된 실험 산출물
-    (data/decree_exp, 후보 번호 = 행 순번)이 이 순서에 묶여 있다"""
+    """Whole laws in the shared scope order, declared decrees by law name, decree before rule.
+
+    The order is fixed because article embeddings (fp16 values depend on which documents share a batch) and saved
+    experiment outputs (data/decree_exp, candidate number = row index) depend on it.
+    """
     entries = law_scope.load_law_scope()
     if scope is None:
         included = set(v4_laws())
@@ -1008,8 +1062,10 @@ def doc_order(scope=None):
 
 
 def docs(scope):
-    """[(법령, 종류, 범위)] 만들 문서와 행 순서. 전체 법령 문서 뒤에 범위 목록 문서를 붙인다.
-    범위 목록의 법률은 목록 순서, 하위법령은 법령 이름순으로 시행령 → 시행규칙 순서다."""
+    """[(law, kind, scope)]: documents to build and their row order. Scope-list documents follow the whole-law documents.
+
+    Laws in the scope list keep the list order; decrees go by law name, decree before rule.
+    """
     out = [(law, kind, None) for law, kind in doc_order(scope)]
     if not scope:
         return out
@@ -1019,8 +1075,10 @@ def docs(scope):
 
 
 def build_rows(repo: Repo, paths, asof, doc_list=None):
-    """조문 행과 버전 기록. 문서마다 본칙 조문 뒤에 그 조문을 대신하는 부칙 특례 조문(addendum_overrides).
-    범위가 있는 문서는 범위 안 조문과 그 조문의 부칙 특례만"""
+    """Article rows and version records. Each document lists main-text articles followed by the supplementary special-case articles that replace them (addendum_overrides).
+
+    Documents with a scope include only in-scope articles and their supplementary special cases.
+    """
     rows, versions = [], []
     doc_list = list(doc_list or docs(None))
     histories = _effective_histories(repo, (paths[doc_name(law, kind)] for law, kind, _ in doc_list), asof)
@@ -1061,7 +1119,7 @@ def build_rows(repo: Repo, paths, asof, doc_list=None):
 
 
 def link(rows, names=None):
-    """related_ids·parent_ids·child_ids. 통계: 없는 조문 참조, 다른 법령 조문 참조(넣지 않음) 수"""
+    """related_ids, parent_ids, child_ids. Stats: counts of references to missing articles and to other laws' articles (not included)."""
     names = names or doc_names()
     order: dict[str, list[str]] = {}
     for r in rows:
@@ -1085,7 +1143,8 @@ def link(rows, names=None):
             elif doc in upper.values():
                 up.append(aid)
             else:
-                cross += 1  # 다른 노동법(예: 근로기준법 시행령 → 「남녀고용평등법」)
+                # another labor law (e.g. Enforcement Decree of the Labor Standards Act -> 「남녀고용평등법」)
+                cross += 1
         r['related_ids'], r['parent_ids'] = join(same), join(up)
     child: dict[str, list[str]] = {}
     for r in rows:
@@ -1098,7 +1157,7 @@ def link(rows, names=None):
     return {'dangling': dangling, 'cross': cross}
 
 
-# ── 실행 ─────────────────────────────────────────────────────────────
+# ── Run ────────────────────────────────────────────────────────────────
 
 
 def to_csv_bytes(df: pd.DataFrame) -> bytes:
@@ -1108,7 +1167,7 @@ def to_csv_bytes(df: pd.DataFrame) -> bytes:
 
 
 def build(repo_path, asof, scope=None, version='v4'):
-    """{파일 이름: 바이트}, 버전 목록, 통계. 쓰지 않는다. scope: load_scope() 결과 (조문 일부만 넣는 문서). version: 파일 이름"""
+    """Return {file name: bytes}, version list and stats without writing. ``scope``: result of load_scope() (documents with only some articles); ``version``: file name."""
     repo = Repo(repo_path)
     doc_list = docs(scope)
     paths = find_files(repo, asof, doc_list)

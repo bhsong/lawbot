@@ -1,6 +1,6 @@
-"""본문을 조문(##### 제N조)과 부칙 블록(부칙 <제N호,날짜>) 단위로 나눠 바뀐 부분만 diff한다.
+"""Split text into articles (##### 제N조) and supplementary blocks (부칙 <제N호,날짜>) and diff only the changed parts.
 
-전부개정처럼 diff가 큰 이벤트를 2단계(요약 모델)가 조각으로 읽을 수 있게 하기 위한 것 (원 계획서 9장 diff.chunks).
+This lets the summary stage read large diffs, such as full revisions, in chunks (diff.chunks).
 """
 
 import difflib
@@ -9,10 +9,11 @@ import re
 ARTICLE = re.compile(r'^#{5}\s*(제\d+조(?:의\d+)*)')
 ADDENDA_HEADING = re.compile(r'^##\s*부칙\s*$')
 ADDENDUM_BLOCK = re.compile(r'^부칙\s*<[^>]*>')
-HEAD = '머리'  # 첫 조문 앞 (제목·편장절 제목)
+HEAD = '머리'  # before the first article (title and part/chapter/section headings)
 
 
 def split_chunks(body: str) -> dict[str, str]:
+    """Split a law body into chunks by article and supplementary block; repeated names get a number appended."""
     chunks: dict[str, list[str]] = {HEAD: []}
     key, in_addenda = HEAD, False
     for line in body.splitlines():
@@ -26,7 +27,7 @@ def split_chunks(body: str) -> dict[str, str]:
         if new_key is not None:
             key = new_key
             n = 2
-            while key in chunks:  # 같은 이름이 또 나오면 번호를 붙임
+            while key in chunks:  # a repeated name gets a number appended
                 key, n = f'{new_key}#{n}', n + 1
             chunks[key] = []
         chunks[key].append(line)
@@ -50,6 +51,6 @@ def chunk_diffs(old_body: str, new_body: str) -> list[dict]:
 
 
 def added_addenda(old_body: str, new_body: str) -> list[str]:
-    """새로 생긴 부칙 블록 원문 (시행일·경과조치가 들어 있음)."""
+    """Text of newly added supplementary blocks (they contain effective dates and transitional measures)."""
     old = split_chunks(old_body)
     return [text for key, text in split_chunks(new_body).items() if ADDENDUM_BLOCK.match(key) and key not in old]

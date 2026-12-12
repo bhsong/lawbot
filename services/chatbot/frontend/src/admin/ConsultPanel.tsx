@@ -217,6 +217,7 @@ function ConsultDelete({ onDeleted, onUnauthorized }: { onDeleted: () => void; o
   </section>
 }
 
+/** Admin consultation log: filtered list, detail and deletion. */
 export function ConsultPanel({ onUnauthorized }: { onUnauthorized: () => void }) {
   const [query, setQuery] = useState<{ filters: Filters; cursor?: string }>({ filters: {} })
   const [selected, setSelected] = useState<string | null>(null)

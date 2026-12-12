@@ -1,3 +1,5 @@
+"""Tests for serving the article corpus from a database release."""
+
 import json
 from types import SimpleNamespace
 

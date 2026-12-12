@@ -1,3 +1,4 @@
+/** Data loaded by the law calendar views. */
 import type { CalendarChange, CalendarDay } from '@lawbot/ui'
 import type { HoldPage, PublicFormChange, PublicTaxSchedule } from './api-types'
 

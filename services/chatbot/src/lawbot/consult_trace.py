@@ -39,6 +39,8 @@ class Step:
 
 @dataclass
 class Call:
+    """One model call made during a consultation, with its request and streamed response chunks."""
+
     purpose: str
     method: str
     path: str
@@ -57,6 +59,8 @@ class Call:
 
 @dataclass
 class Consultation:
+    """Trace of one consultation: question, stages, model calls, status and the answer shown."""
+
     request_id: str
     question: str
     user_hash: str

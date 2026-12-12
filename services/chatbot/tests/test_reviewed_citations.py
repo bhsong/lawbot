@@ -1,3 +1,5 @@
+"""Tests for checking and marking citations in answers."""
+
 import pytest
 
 from lawbot.answer_format import UNVERIFIED, mark_unverified, review_answer

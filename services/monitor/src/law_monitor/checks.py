@@ -1,11 +1,12 @@
-"""점검(checks): config/targets.yaml의 `checks`에 적은 명령을 하위 프로세스로 실행한다 (계획: docs/archives/monitor-article-check.md).
+"""Checks: run the commands listed under `checks` in config/targets.yaml as subprocesses.
 
-monitor가 다른 패키지를 import하지 않고 결과만 받는다. 예: 챗봇 조문 데이터 점검(lawbot-articles-check)이 monitor가
-갱신한 legalize-kr 클론으로 '오늘 시행 중인 법'과 지금 데이터를 비교한다.
+The monitor imports no other package and only receives the result. For example, the chatbot article data
+check (lawbot-articles-check) compares "the law in effect today" from the legalize-kr clone the monitor
+updated with the current data.
 
-- 명령의 자리표시: {bin}(지금 Python의 bin 폴더 = law-monitor와 같은 venv), {home}, {data}, {repos}
-- 종료 코드 약속: 0 이상 없음, 1 확인 필요, 그 밖·시간 초과·명령 없음은 점검 실패
-- 결과 줄: 표준 출력의 마지막 줄 (없으면 표준 오류의 마지막 줄)
+- Command placeholders: {bin} (bin folder of the current Python = the law-monitor venv), {home}, {data}, {repos}
+- Exit code contract: 0 no issues, 1 needs review, anything else, a timeout or a missing command is a check failure
+- Result line: the last line of stdout (or of stderr when stdout is empty)
 """
 
 import logging
@@ -21,7 +22,7 @@ from law_monitor.config import ConfigError
 from law_monitor.paths import SERVICE_DIR, Paths
 
 PLACEHOLDERS = ('bin', 'home', 'data', 'repos', 'root', 'uv')
-TIMEOUT = 900  # 초. 조문 점검은 약 1분
+TIMEOUT = 900  # seconds; the article check takes about a minute
 STATUS = {0: '이상 없음', 1: '확인 필요'}
 log = logging.getLogger('law_monitor')
 
@@ -39,7 +40,7 @@ class Check:
 @dataclass(frozen=True)
 class Result:
     name: str
-    code: int | None  # None: 시간 초과·명령 없음
+    code: int | None  # None: timeout or missing command
     line: str
 
     @property
@@ -52,6 +53,7 @@ class Result:
 
 
 def parse(items) -> tuple[Check, ...]:
+    """Parse the ``checks`` config into Check commands; raise ConfigError on empty, unknown or duplicate entries."""
     out = []
     for x in items or []:
         name = x.get('name') if isinstance(x, dict) else None
@@ -94,6 +96,7 @@ def _last_line(text: str) -> str:
 
 
 def run(checks: tuple[Check, ...] | list[Check], paths: Paths, *, timeout: float = TIMEOUT) -> list[Result]:
+    """Run each check command and return its result line, exit code, timeout or missing command."""
     results = []
     for c in checks:
         cmd = expand(c.command, paths)

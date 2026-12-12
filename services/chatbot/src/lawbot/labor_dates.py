@@ -23,6 +23,7 @@ def parse_labor_date(text: str) -> date:
 
 
 def parse_service_period(text: str) -> tuple[int, int, int]:
+    """Parse a service period such as '1년 3개월' into (years, months, days); raise ValueError otherwise."""
     source = unicodedata.normalize('NFKC', quantity_excerpt(text, 'duration'))
     values = [0, 0, 0]
     previous_index = -1

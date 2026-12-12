@@ -59,6 +59,7 @@ function ScopeVersions({ scope }: { scope: ErpRuleScope }) {
   </div>
 }
 
+/** Card for one ERP rule with its versions per scope. */
 export default function RuleCard({ rule, children }: { rule: ErpRule; children?: ReactNode }) {
   const titleId = 'erp-rule-' + rule.ruleId
   return <article className="erp-card" aria-labelledby={titleId}>

@@ -48,6 +48,8 @@ APPLIES = {
 
 @dataclass(frozen=True, repr=False)
 class Settings:
+    """ERP email digest settings: page URL, sender, recipients, send time and item limit."""
+
     page: str
     sender: str
     recipients: dict[str, str]
@@ -123,6 +125,7 @@ def verified_morning(snapshot: dict, entries: list[dict]) -> dict[str, str]:
 
 
 def render(snapshot: dict, page: str, *, limit: int, summaries: dict[str, str] | None = None) -> gmail.Message:
+    """Render the daily ERP email (subject, text and HTML) from the snapshot."""
     if not page_url(page):
         raise ValueError('Use the HTTPS public ERP page')
     summaries = summaries or {}

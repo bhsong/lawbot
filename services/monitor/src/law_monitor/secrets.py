@@ -28,5 +28,5 @@ def get(key: str, *, root: bool = False, keep_empty: bool = False) -> str | None
 
 
 def law_oc() -> str | None:
-    """법제처 Open API 인증키 (OC)."""
+    """Ministry of Government Legislation Open API key (OC)."""
     return get('LAW_OC')

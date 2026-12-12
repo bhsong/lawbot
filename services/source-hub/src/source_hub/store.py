@@ -71,6 +71,8 @@ class Run(BaseModel):
 
 
 class Registry:
+    """Collection source registry stored in SQLite, seeded from the config and the law scope."""
+
     def __init__(self, config: Config, database: Path):
         self.config, self.database = config, database
         self.laws = {law.folder: law for law in load_law_scope()}

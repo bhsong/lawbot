@@ -3,6 +3,7 @@ import type { KeyboardEvent } from 'react'
 import { dateLabel, monthDays, shiftDay, shiftMonth, todayKst, weekday } from './dates'
 import type { CalendarChange, CalendarDay } from './types'
 
+/** Month grid with per-day change counts and keyboard navigation between dates. */
 export function MonthCalendar({ selected, changes, onSelect, totals, taxCounts }: {
   selected: string; changes: CalendarChange[]; onSelect: (date: string) => void; totals?: CalendarDay[]
   taxCounts?: ReadonlyMap<string, number>

@@ -1,5 +1,9 @@
-# tests/test_build_articles.py  →  조문 CSV 생성기 (lawbot_tools.build_articles, 계획 docs/archives/article-generator.md)
-# 단위 테스트는 작은 git 저장소를 임시로 만들어 쓴다. 실제 legalize-kr로 레포 CSV와 비교는 -m network (LEGALIZE_KR)
+"""Article CSV generator (lawbot_tools.build_articles).
+
+Unit tests build small temporary git repositories. Byte comparison with the repo CSVs using a real legalize-kr
+runs with -m network (LEGALIZE_KR).
+"""
+
 import csv
 import io
 import json
@@ -14,7 +18,7 @@ from lawbot.paths import V4_ARTICLES, V4_DECREE_ARTICLES
 from lawbot_common import law_scope
 from lawbot_tools import build_articles as b
 
-# ── 부칙 시행일 ──────────────────────────────────────────────────────
+# ── Supplementary provision effective dates ─────────────────────────────
 
 
 def expr(s, promulgated):
@@ -23,7 +27,8 @@ def expr(s, promulgated):
 
 def test_date_expressions():
     assert expr('공포한 날부터', '2026-04-07') == '2026-04-07'
-    assert expr('공포 한 날', '2018-06-29') == '2018-06-29'  # 원문 띄어쓰기 (근로기준법 시행령 제29010호)
+    # spacing as in the source (Enforcement Decree of the Labor Standards Act No. 29010)
+    assert expr('공포 한 날', '2018-06-29') == '2018-06-29'
     assert expr('공포 후 8개월이 경과한 날부터', '2026-04-07') == '2026-12-08'
     assert expr('공포 후 6개월이 경과한 날부터', '2026-04-07') == '2026-10-08'
     assert expr('공포 후 1년이 경과한 날부터', '2026-06-09') == '2027-06-10'
@@ -31,11 +36,11 @@ def test_date_expressions():
 
 
 def test_months_count_from_the_day_after_promulgation():
-    """초일 불산입: 4월 30일 공포 + 6개월 → 11월 1일 (4월 30일 + 6개월 + 1일인 10월 31일이 아님)"""
+    """The first day is excluded: promulgated April 30 + 6 months -> November 1 (not October 31 = April 30 + 6 months + 1 day)."""
     assert expr('공포 후 6개월이 경과한 날부터', '2019-04-30') == '2019-11-01'
-    # 기산일 1/31 + 1개월: 2/31이 없어 2월 말일에 만료 → 3월 1일 시행
+    # start date 1/31 + 1 month: there is no 2/31, so it expires at the end of February -> effective March 1
     assert expr('공포 후 1개월이 경과한 날부터', '2026-01-30') == '2026-03-01'
-    assert expr('공포 후 1년이 경과한 날부터', '2027-02-28') == '2028-03-01'  # 기산일 3/1
+    assert expr('공포 후 1년이 경과한 날부터', '2027-02-28') == '2028-03-01'  # start date 3/1
 
 
 def md(number, promulgated, effective, body, addendum=''):
@@ -60,18 +65,18 @@ def test_schedule_reads_proviso_articles_ranges_and_chapters():
     assert s.articles == {'제2조': '2026-12-08', '제3조': '2026-12-08', '제4조': '2026-12-08', '제5조': '2027-01-01'}
     assert s.chapter('제11장 노동감독관 등') == '2026-12-08'
     assert s.article('제1조') == '2026-10-08'
-    assert s.article('제16조') == '2026-10-08'  # '부칙 제16조'는 본문 조문이 아님
+    assert s.article('제16조') == '2026-10-08'  # '부칙 제16조' is not a main-text article
 
 
 def test_schedule_uses_own_addendum_only():
-    """파일에는 지난 부칙이 다 쌓여 있다. 이 버전 공포번호의 부칙만 읽는다"""
+    """The file accumulates all past supplementary provisions; only those of this version's promulgation number are read."""
     older = '부칙 <제100호,2020.1.1>\n\n제1조(시행일) 이 법은 공포한 날부터 시행한다. 다만, 제1조의 개정규정은 2030년 1월 1일부터 시행한다.\n'
     m = md('21533', '2026-04-07', '2026-10-08', '', older + '\n' + PROVISO)
     assert b.schedule(m, b.front(m), ORDER).article('제1조') == '2026-10-08'
 
 
 def test_schedule_takes_earliest_date_of_size_based_items():
-    """'다음 각 호의 구분에 따른 날'(사업장 규모별): 그 조문이 처음 시행되는 가장 이른 날"""
+    """'다음 각 호의 구분에 따른 날' (by workplace size): the earliest date on which the article first takes effect."""
     add = (
         '부칙 <제17862호,2021.1.5>\n\n제1조(시행일) 이 법은 공포한 날부터 시행한다. 다만, 제2조의 개정규정은 '
         '다음 각 호의 구분에 따른 날부터 시행한다.\n\n1. 상시 50명 이상: 공포 후 3개월이 경과한 날\n\n'
@@ -90,7 +95,7 @@ def sched(add, number='300', promulgated='2018-03-20', effective='2018-07-01', a
 
 
 def test_schedule_reads_paragraphs_inside_article_one():
-    """'제1조(시행일) ① … ② ○의 개정규정은 … ③ …': 항으로 나눈 시행일도 읽는다 (근로기준법 제15513호 형식)"""
+    """'제1조(시행일) ① … ② ○의 개정규정은 … ③ …': effective dates split into paragraphs are read too (Labor Standards Act No. 15513 form)."""
     add = (
         '부칙 <제300호,2018.3.20>\n\n제1조(시행일) ① 이 법은 2018년 7월 1일부터 시행한다. \n\n'
         '② 제2조제1항의 개정규정은 다음 각 호의 구분에 따른 날부터 시행한다. \n\n'
@@ -107,22 +112,22 @@ def test_schedule_reads_paragraphs_inside_article_one():
         '제110조': '2021-07-01',
         '제114조': '2021-07-01',
     }
-    assert s.article('제59조') == '2018-07-01'  # '…중 제59조제2항의 개정규정과 관련한 부분'은 대상이 아님
+    assert s.article('제59조') == '2018-07-01'  # '…중 제59조제2항의 개정규정과 관련한 부분' is not a target
 
 
 def test_schedule_old_paragraph_form_reads_only_the_effective_date_paragraph():
-    """'①(시행일) … ②(적용례) ○의 개정규정은 … 적용한다': 적용례·경과조치의 '개정규정'은 시행일이 아니다"""
+    """'①(시행일) … ②(적용례) ○의 개정규정은 … 적용한다': '개정규정' in application and transitional clauses is not an effective date."""
     add = (
         '부칙 <제300호,2007.1.26>\n\n①(시행일) 이 법은 2007년 7월 1일부터 시행한다. 다만, 제33조의2 내지 제33조의3의 개정규정은 '
         '2008년 1월 1일부터 시행하되, 별표1중 법 제82조의 적용에 관한 것은 2009년 1월 1일부터 시행한다.\n\n'
         '②(적용례) 제53조의 개정규정은 이 법 시행 후 최초로 발생한 경우부터 적용한다.\n'
     )
     s = sched(add, promulgated='2007-01-26', effective='2007-07-01')
-    assert s.articles == {'제33조의2': '2008-01-01', '제33조의3': '2008-01-01'}  # '내지' 범위
+    assert s.articles == {'제33조의2': '2008-01-01', '제33조의3': '2008-01-01'}  # '내지' range
 
 
 def test_schedule_items_after_main_sentence_are_not_the_provisos():
-    """'이 영의 시행일은 다음 각호와 같다. 다만, 별표 2의 개정규정은 공포한 날부터 시행한다. 1. …': 번호 목록은 본문 문장의 것"""
+    """'이 영의 시행일은 다음 각호와 같다. 다만, 별표 2의 개정규정은 공포한 날부터 시행한다. 1. …': the numbered list belongs to the main sentence."""
     add = (
         '부칙 <제300호,2003.12.11>\n\n①(시행일) 이 영의 시행일은 다음 각호와 같다. 다만, 별표 2의 개정규정은 공포한 날부터 '
         '시행한다.\n\n1. 상시 1천인 이상: 2004년 7월 1일\n\n2. 상시 20인 미만: 2011년을 초과하지 아니하는 기간 내에서 따로 '
@@ -132,7 +137,7 @@ def test_schedule_items_after_main_sentence_are_not_the_provisos():
 
 
 def test_schedule_quoted_parts_and_unknown_dates():
-    """따옴표 속 조문은 대상이 아님. 날짜를 알 수 없는 시행일('동법의 시행일', '대통령령으로 정하는 날')은 UNKNOWN"""
+    """Articles in quotes are not targets. Effective dates that cannot be resolved ('동법의 시행일', '대통령령으로 정하는 날') are UNKNOWN."""
     add = (
         '부칙 <제300호,2021.1.5>\n\n제1조(시행일) 이 법은 공포한 날부터 시행한다. 다만, 제53조의 개정규정 및 제110조제1호의 '
         '개정규정 중 "제59조"에 관한 부분은 공포 후 3개월이 경과한 날부터 시행하고, 제114조의 개정규정 중 「다른 법」에 관한 '
@@ -143,7 +148,7 @@ def test_schedule_quoted_parts_and_unknown_dates():
 
 
 def test_schedule_targets_listed_in_items():
-    """'다만, 다음 각 호의 부분은 각 호에서 정한 날부터 시행한다. 1. 제53조…의 개정규정 중 …: 날짜' (근로기준법 시행령 2021년 형식)"""
+    """'다만, 다음 각 호의 부분은 각 호에서 정한 날부터 시행한다. 1. 제53조…의 개정규정 중 …: 날짜' (2021 form of the Enforcement Decree of the Labor Standards Act)."""
     add = (
         '부칙 <제300호,2021.3.30>\n\n이 영은 2021년 4월 6일부터 시행한다. 다만, 다음 각 호의 부분은 각 호에서 정한 날부터 '
         '시행한다.\n\n1. 제53조제1호 및 제110조제1항제8호의 개정규정 중 다음 각 목의 부분: 다음 각 목의 구분에 따라 정한 날\n\n'
@@ -160,8 +165,11 @@ def test_schedule_targets_listed_in_items():
 
 
 def test_schedule_part_of_article_waits_for_main_date():
-    """'제74조제1항의 개정규정: 공포 후 4개월' + 본 시행일 1년: 나머지 항은 1년 뒤라 조문 전체는 본 시행일.
-    조문 전체가 적힌 '제56조의 개정규정은 공포한 날부터'는 본 시행일보다 이르게 (근로기준법 제20520호·제15513호)"""
+    """'제74조제1항의 개정규정: 공포 후 4개월' with a main effective date of 1 year: the other paragraphs come a year later, so the whole article takes the main date.
+
+    A whole article named in '제56조의 개정규정은 공포한 날부터' takes effect earlier than the main date
+    (Labor Standards Act Nos. 20520 and 15513).
+    """
     add = (
         '부칙 <제300호,2024.10.22>\n\n이 법은 공포 후 1년이 경과한 날부터 시행한다. 다만, 다음 각 호의 사항은 그 구분에 따른 날부터 '
         '시행한다.\n\n1. 제53조의 개정규정: 공포한 날\n\n2. 제74조제1항 및 제7항의 개정규정: 공포 후 4개월이 경과한 날\n'
@@ -171,7 +179,7 @@ def test_schedule_part_of_article_waits_for_main_date():
 
 
 def test_schedule_fails_on_late_date_it_cannot_place():
-    """시행일 조항에 기준일 뒤 날짜가 있는데 어느 조문의 것인지 못 읽으면 조용히 넘어가지 않는다"""
+    """An effective-date clause with a date after the reference date must not be skipped silently when its article cannot be read."""
     add = (
         '부칙 <제300호,2026.6.1>\n\n제1조(시행일) 이 법은 공포한 날부터 시행한다. 다만, 별표 3은 2027년 1월 1일부터 '
         '시행한다.\n\n\n제2조(경과조치) 생략\n'
@@ -182,12 +190,12 @@ def test_schedule_fails_on_late_date_it_cannot_place():
 
 
 def test_date_expression_years_and_months():
-    """'공포 후 1년 6개월이 경과한 날' = 18개월 (노인장기요양보험법 제18610호)"""
+    """'공포 후 1년 6개월이 경과한 날' = 18 months (Act on Long-Term Care Insurance for Senior Citizens No. 18610)."""
     assert expr('공포 후 1년 6개월이 경과한 날부터', '2021-12-21') == '2023-06-22'
 
 
 def test_schedule_skips_articles_of_another_amending_law():
-    """'법률 제9911호 ○○법 일부개정법률 제21조의 개정규정'은 다른 개정법률의 조문이라 이 법 제21조가 아니다 (국세기본법 제21212호)"""
+    """'법률 제9911호 ○○법 일부개정법률 제21조의 개정규정' is an article of another amending act, not Article 21 of this act (Framework Act on National Taxes No. 21212)."""
     add = (
         '부칙 <제300호,2025.12.23>\n\n제1조(시행일) 이 법은 2026년 1월 1일부터 시행한다. 다만, 제53조의 개정규정은 '
         '2026년 7월 1일부터 시행하고, 법률 제9911호 시험법 일부개정법률 제53조의 개정규정은 법률 제9346호 다른법 폐지법률의 '
@@ -198,7 +206,7 @@ def test_schedule_skips_articles_of_another_amending_law():
 
 
 def test_schedule_of_another_laws_addendum_uses_the_front_matter_date():
-    """타법개정의 '부칙(정부조직법) <제21065호>'에 적힌 조문은 그 법의 조문이다. 이 법에는 머리말 시행일자만 쓴다 (소득세법)"""
+    """Articles named in '부칙(정부조직법) <제21065호>' of an amendment by another act belong to that act; this act uses only the heading's effective date (Income Tax Act)."""
     add = (
         '부칙(정부조직법) <제300호,2025.10.1>\n\n제1조(시행일) 이 법은 공포한 날부터 시행한다. 다만, 다음 각 호의 개정규정은 '
         '해당 호에서 정하는 날부터 시행한다.\n\n1. 다음 각 목의 개정규정은 2026년 1월 2일부터 시행한다.\n\n'
@@ -209,8 +217,12 @@ def test_schedule_of_another_laws_addendum_uses_the_front_matter_date():
 
 
 def test_schedule_reads_dates_given_to_an_earlier_amendment_of_the_same_document():
-    """'대통령령 제32516호 소득세법 시행령 일부개정령 제216조의4의 개정규정: 2027년 1월 1일' (제35349호 부칙): 같은 문서의 앞 개정이
-    정한 조문을 이번 개정이 다시 고치며 시행일을 정한 것이라 이 문서 조문의 날짜다. 다른 문서의 개정법률이나 날짜가 없는 것은 건너뛴다"""
+    """'대통령령 제32516호 소득세법 시행령 일부개정령 제216조의4의 개정규정: 2027년 1월 1일' (supplementary provision of No. 35349).
+
+    This amendment re-amends an article set by an earlier amendment of the same document and sets its effective
+    date, so the date applies to this document's article. Amending acts of other documents, or entries without a
+    date, are skipped.
+    """
     add = (
         '부칙 <제300호,2025.2.28>\n\n제1조(시행일) 이 영은 공포한 날부터 시행한다. 다만, 다음 각 호의 개정규정은 해당 호에서 정하는 날부터 '
         '시행한다.\n\n1. 대통령령 제200호 시험법 일부개정령 제53조의 개정규정: 2027년 1월 1일\n\n'
@@ -222,8 +234,11 @@ def test_schedule_reads_dates_given_to_an_earlier_amendment_of_the_same_document
 
 
 def test_schedule_reads_each_item_when_the_proviso_names_no_article():
-    """'다만, 다음 각 호의 개정규정은 해당 호에서 정하는 날부터': 호마다 대상과 날짜. 별표·서식만 적힌 호의 날짜는 그 별표의 것
-    (국민건강보험법 시행령 제36675호, 소득세법 시행규칙 제22호)"""
+    """'다만, 다음 각 호의 개정규정은 해당 호에서 정하는 날부터': each item has its own targets and date.
+
+    An item naming only appended tables or forms dates those tables
+    (Enforcement Decree of the National Health Insurance Act No. 36675, Enforcement Rule of the Income Tax Act No. 22).
+    """
     add = (
         '부칙 <제300호,2026.9.15>\n\n제1조(시행일) 이 영은 2026년 10월 1일부터 시행한다. 다만, 다음 각 호의 개정규정은 '
         '해당 호에서 정하는 날부터 시행한다.\n\n1. 제53조 및 별표 4의3 제1호너목의2의 개정규정: 2026년 12월 24일\n\n'
@@ -232,7 +247,7 @@ def test_schedule_reads_each_item_when_the_proviso_names_no_article():
     )
     s = sched(add, promulgated='2026-09-15', effective='2026-10-01', asof='2026-11-03')
     assert s.articles == {'제53조': '2026-12-24'}
-    # 호에 '개정규정'이 없어도 문장이 '다음 각 호의 개정규정'이면 호마다 읽는다 (소득세법 제21221호)
+    # even without '개정규정' in an item, read each item when the sentence says '다음 각 호의 개정규정' (Income Tax Act No. 21221)
     add = (
         '부칙 <제300호,2025.12.23>\n\n제1조(시행일) 이 법은 2026년 1월 1일부터 시행한다. 다만, 다음 각 호의 개정규정은 '
         '해당 호에서 정하는 날부터 시행한다.\n\n1. 제53조제1항ㆍ제2항(제2호나목으로 한정한다) 및 제110조제8항부터 제11항까지: '
@@ -249,7 +264,7 @@ def test_schedule_reads_each_item_when_the_proviso_names_no_article():
     }
 
 
-# ── 본문 파싱 ────────────────────────────────────────────────────────
+# ── Main text parsing ───────────────────────────────────────────────────
 
 BODY1 = """## 제1장 총칙 <개정 2020.1.1>
 
@@ -288,7 +303,7 @@ def test_squash_ignores_whitespace_and_effective_date_notes():
     assert b.squash('본문이다.') != b.squash('본문이었다.')
 
 
-# ── 조문별 시행일 조합 (임시 git 저장소) ─────────────────────────────
+# ── Per-article effective dates (temporary git repository) ─────────────
 
 PATH = 'kr/시험법/법률.md'
 
@@ -298,7 +313,7 @@ def article(no, title, text):
 
 
 def make_repo(tmp_path, versions):
-    """versions: [(공포일, 공포번호, 시행일자, 본문, 부칙[, 개정 종류])] 오래된 것부터. 커밋 날짜 = 공포일"""
+    """``versions``: [(promulgation date, promulgation number, effective date, text, supplementary provisions[, amendment type])], oldest first. Commit date = promulgation date."""
     repo = tmp_path / 'legalize'
     (repo / 'kr/시험법').mkdir(parents=True)
     env = {
@@ -313,7 +328,7 @@ def make_repo(tmp_path, versions):
     for i, (date, number, effective, body, add, *kind) in enumerate(versions):
         addenda = (
             add(addenda) if callable(add) else addenda + add
-        )  # 함수면 쌓인 부칙을 고친다 (나중 법률이 옛 부칙을 개정)
+        )  # accumulated supplementary provisions are amended when a later act amends an older provision
         kind = kind[0] if kind else '제정' if i == 0 else '일부개정'
         (repo / PATH).write_text(md(number, date, effective, body, addenda), encoding='utf-8')
         stamp = f'{date}T03:00:00Z'
@@ -356,18 +371,19 @@ def test_in_force_composes_articles_by_their_own_effective_date(tmp_path):
     arts, used = b.in_force(repo, PATH, '2026-10-20')
     got = {a['no']: (a['text'], a['eff']) for a in arts}
     assert got == {
-        '제1조': ('바뀐 목적 <개정 2026.4.7>', '2026-10-08'),  # 본 시행일 지남 → 새 본문
-        '제2조': ('처음 정의', '2020-01-01'),  # 단서 시행일 전 → 이전 본문
+        '제1조': ('바뀐 목적 <개정 2026.4.7>', '2026-10-08'),  # past the main effective date -> new text
+        '제2조': ('처음 정의', '2020-01-01'),  # before the proviso's effective date -> previous text
         '제3조': ('처음 벌칙', '2020-01-01'),
-    }  # 제4조(시행 전 신설)는 없음
+    }  # there is no Article 4 (added before taking effect)
     assert used[-1]['시행 전'] == 2
-    assert used[-1]['pending'] == [('제2조', '2027-01-01'), ('제4조', '2027-01-01')]  # 조문과 그 시행일
+    # articles and their effective dates
+    assert used[-1]['pending'] == [('제2조', '2027-01-01'), ('제4조', '2027-01-01')]
     later = {a['no']: a['text'] for a in b.in_force(repo, PATH, '2027-01-01')[0]}
     assert later['제2조'] == '시행 전 정의 <개정 2026.4.7>' and '제4조' in later
 
 
 def test_commits_since_lists_amendments_after_source_ref(tmp_path):
-    """매니페스트 source.ref 이후 들어온 개정: 커밋·공포일·공포번호·시행일자. ref가 클론에 없으면 None"""
+    """Amendments that arrived after the manifest's source.ref: commit, promulgation date and number, effective date. None when the ref is not in the clone."""
     repo = make_repo(
         tmp_path,
         [
@@ -387,7 +403,10 @@ def test_commits_since_lists_amendments_after_source_ref(tmp_path):
 
 
 def test_in_force_ignores_format_only_change_of_a_pending_article(tmp_path):
-    """시행 전 개정이 남은 조문의 공백만 바뀐 버전: 이전 본문 그대로. 시행 전 개정이 없으면 형식 변경을 따라가되 시행일은 그대로"""
+    """A version that only changes whitespace of an article with a pending amendment keeps the previous text.
+
+    Without a pending amendment it follows the formatting change but keeps the effective date.
+    """
     v3 = V2.replace('시행 전 정의 <개정', '시행 전 정의<개정').replace('처음 벌칙', '처음  벌칙')
     repo = make_repo(
         tmp_path,
@@ -403,8 +422,10 @@ def test_in_force_ignores_format_only_change_of_a_pending_article(tmp_path):
 
 
 def test_in_force_marks_a_pending_article_amended_again(tmp_path):
-    """시행 전 개정이 남은 조문을 그 뒤 개정이 다시 바꾸면 조문 단위로 나눌 수 없다: 최신 본문에 시행 전 내용이 섞였다고 표시
-    (2026-11-03 사용자 결정. 시행일이 지나면 표시가 없어진다)"""
+    """When a later amendment changes an article that still has a pending amendment, it cannot be split per article.
+
+    The latest text is flagged as mixing in content not yet in effect; the flag disappears once the date passes.
+    """
     v3 = V2.replace('시행 전 정의', '다시 바뀐 정의')
     repo = make_repo(
         tmp_path,
@@ -426,8 +447,10 @@ def test_in_force_marks_a_pending_article_amended_again(tmp_path):
 
 
 def test_in_force_starts_from_the_last_full_revision(tmp_path):
-    """전부개정은 본문 전체를 새로 쓴다: 그 앞 버전은 조합하지 않는다 (앞 버전에서 조합할 수 없는 개정이 있어도 됨).
-    전부개정 때 그대로 둔 조문도 시행일은 전부개정의 시행일"""
+    """A full revision rewrites the whole text, so earlier versions are not combined (they may contain amendments that cannot be combined).
+
+    Articles left unchanged by the full revision also take its effective date.
+    """
     v3 = V2.replace('시행 전 정의', '다시 바뀐 정의')
     v4 = (
         article('제1조', '목적', '새 목적')
@@ -450,13 +473,17 @@ def test_in_force_starts_from_the_last_full_revision(tmp_path):
         '제2조': ('새 정의', '2026-10-01'),
         '제3조': ('처음 벌칙', '2026-10-01'),
     }
-    before = {a['no']: a['text'] for a in b.in_force(repo, PATH, '2026-08-31')[0]}  # 전부개정 시행 전: 앞 버전부터
+    # before a full revision takes effect: start from the earlier version
+    before = {a['no']: a['text'] for a in b.in_force(repo, PATH, '2026-08-31')[0]}
     assert before['제2조'].startswith('다시 바뀐 정의')
 
 
 def test_in_force_reads_addenda_as_later_amended(tmp_path):
-    """나중 법률이 옛 부칙의 시행일을 고친다 (소득세법 제17757호 부칙: 가상자산 과세 2022 → 2027).
-    부칙은 기준일 버전 파일에 실린 것(나중 개정 반영본)을 읽고, 부칙 안의 '<개정 …>' 표시는 문장 나누기에서 뺀다"""
+    """A later act amends the effective date in an older supplementary provision (Income Tax Act No. 17757: virtual asset taxation 2022 -> 2027).
+
+    Supplementary provisions are read from the reference-date version file (with later amendments applied), and
+    '<개정 …>' markers inside them are dropped when splitting sentences.
+    """
     v2 = V1 + article('제4조', '신설', '시행이 미뤄진 신설 <신설 2020.12.29>')
     add2 = (
         '부칙 <제200호,2020.12.29>\n\n제1조(시행일) 이 법은 2021년 1월 1일부터 시행한다. 다만, 다음 각 호의 개정규정은 '
@@ -478,15 +505,19 @@ def test_in_force_reads_addenda_as_later_amended(tmp_path):
             ('2021-12-08', '300', '2021-12-08', v2, postpone),
         ],
     )
-    assert '제4조' not in {a['no'] for a in b.in_force(repo, PATH, '2026-11-03')[0]}  # 2027년 시행으로 미뤄짐
+    assert '제4조' not in {a['no'] for a in b.in_force(repo, PATH, '2026-11-03')[0]}  # postponed to take effect in 2027
     later = {a['no']: (a['text'], a['eff']) for a in b.in_force(repo, PATH, '2027-01-01')[0]}
     assert later['제4조'] == ('시행이 미뤄진 신설 <신설 2020.12.29>', '2027-01-01')
 
 
 def test_in_force_other_law_change_to_a_pending_article_waits_with_it(tmp_path):
-    """타법개정 부칙의 '시행일이 도래하지 아니한 법률을 개정한 부분은 각각 해당 법률의 시행일부터': 지금 삭제된 조문을 시행 전 개정이
-    다시 만들고 있으면, 그 조문을 고친 것은 시행 전 내용을 고친 것이라 그 개정과 함께 시행 전 (소득세법 시행령 제216조의4,
-    정부조직법 제35947호). 지금 시행 중인 본문이 있는 조문은 어느 부분을 고쳤는지 나눌 수 없어 지금처럼 주의 표시"""
+    """'시행일이 도래하지 아니한 법률을 개정한 부분은 각각 해당 법률의 시행일부터' in another act's supplementary provision.
+
+    If a pending amendment re-creates an article that is currently deleted, changes to that article amend
+    content not yet in effect, so they wait with that amendment (Enforcement Decree of the Income Tax Act
+    Article 216-4, Government Organization Act No. 35947). Articles with text currently in effect cannot be
+    split by the part changed, so they keep the warning flag as before.
+    """
     v1 = V1.replace(article('제2조', '정의', '처음 정의'), article('제2조', None, '삭제 <2019.1.1>'))
     v2 = V2.replace(article('제3조', '벌칙', '처음 벌칙'), article('제3조', '벌칙', '시행 전 벌칙 <개정 2026.4.7>'))
     add2 = ADD2.replace('제2조 및 제4조의 개정규정', '제2조, 제3조 및 제4조의 개정규정')
@@ -506,12 +537,12 @@ def test_in_force_other_law_change_to_a_pending_article_waits_with_it(tmp_path):
     )
     arts, used = b.in_force(repo, PATH, '2026-10-20')
     got = {a['no']: a['text'] for a in arts}
-    assert got['제2조'] == '삭제 <2019.1.1>'  # 시행 전 개정과 함께 기다림
-    assert got['제3조'].startswith('부처 이름만 바뀐 벌칙') and '[주의:' in got['제3조']  # 시행 중 본문이 있음
+    assert got['제2조'] == '삭제 <2019.1.1>'  # waits together with the amendment not yet in effect
+    assert got['제3조'].startswith('부처 이름만 바뀐 벌칙') and '[주의:' in got['제3조']  # has text currently in effect
     assert ('제2조', '2027-01-01') in used[-1]['pending'] and [no for no, _ in used[-1]['mixed']] == ['제3조']
     later = {a['no']: a['text'] for a in b.in_force(repo, PATH, '2027-01-01')[0]}
     assert later['제2조'] == '부처 이름만 바뀐 시행 전 정의 <개정 2026.4.7>'
-    # 시행령 형식 (제35947호 '부칙(재정경제부 직제)'): '도래하지 않은 대통령령을 개정한 부분은 각각 해당 대통령령의 시행일부터'
+    # decree form (No. 35947 '부칙(재정경제부 직제)'): '도래하지 않은 대통령령을 개정한 부분은 각각 해당 대통령령의 시행일부터'
     decree = '…이 영 시행 전에 공포되었으나 시행일이 도래하지 않은 대통령령을 개정한 부분은 각각 해당 대통령령의 시행일부터 시행한다.'
     assert b.FOLLOWS_PENDING.search(re.sub(r'\s+', '', decree))
 
@@ -546,14 +577,15 @@ def test_in_force_accepts_unknown_date_superseded_by_later_amendment(tmp_path):
     assert got['제3조'] == ('다시 바뀐 벌칙', '2026-08-01')
 
 
-# ── 유효기간 ─────────────────────────────────────────────────────────
+# ── Validity periods ───────────────────────────────────────────────────
 
 
 def test_expiry_clauses_read_article_and_paragraphs():
     add = (
         '제1조(시행일) 생략\n\n제2조(유효기간 등) 제53조제3항 및 제6항의 개정규정은 2022년 12월 31일까지 효력을 가진다.\n\n'
         '제3조 (유효기간) 제16조의 개정규정은 2007년 6월 30일까지 효력을 가진다.\n\n'
-        '제4조(경과조치) 종전의 최저임금은 1994년 8월 31일까지 효력을 가진다.\n'  # 개정규정이 아니고 유효기간 조도 아님
+        # neither an amendment provision nor a validity-period article
+        '제4조(경과조치) 종전의 최저임금은 1994년 8월 31일까지 효력을 가진다.\n'
     )
     assert b.expiry_clauses(add) == ([('제53조', [3, 6], '2022-12-31'), ('제16조', [], '2007-06-30')], [])
 
@@ -669,13 +701,13 @@ def test_expire_marks_paragraphs_and_deletes_whole_articles():
         '③ 셋째 항. <신설 2018.3.20> [실효: 2022.12.31.까지 유효]'
     )
     assert arts[1].get('expired') is True
-    assert arts[2] == {'no': '제9조', 'text': '① 항.'}  # 아직 유효
+    assert arts[2] == {'no': '제9조', 'text': '① 항.'}  # still valid
     with pytest.raises(ValueError, match='찾지 못했습니다'):
         article = {'no': '제1조', 'text': '① 항.'}
         b.expire([article], [('제1조', [4], '2020-01-01', article.copy())], '2026-10-20', 'x')
 
 
-# ── 파일 찾기 ────────────────────────────────────────────────────────
+# ── Finding files ──────────────────────────────────────────────────────
 
 
 def commit(repo, files, date, subject):
@@ -824,7 +856,7 @@ def test_commits_since_batches_and_keeps_report(blob_clones, tmp_path):
 
 
 def test_find_files_skips_repealed_file_with_the_same_title(tmp_path, monkeypatch):
-    """근로기준법 폴더처럼 같은 제목 파일이 둘: 1997년 '(폐지)' 커밋으로 끝난 법률.md는 빼고 법률(법률).md"""
+    """Two files with the same title, as in the Labor Standards Act folder: skip 법률.md, ended by the 1997 '(폐지)' commit, and use 법률(법률).md."""
     entry = law_scope.LawScope(
         name='근로기준법',
         folder='근로기준법_원문',
@@ -862,11 +894,11 @@ def test_find_files_skips_repealed_file_with_the_same_title(tmp_path, monkeypatc
     }
 
 
-# ── 조문 참조·연결·CSV ──────────────────────────────────────────────
+# ── Article references, links and CSV ──────────────────────────────────
 
 
 def test_refs_skip_articles_of_another_laws_addendum():
-    """'법률 제7379호 근로자퇴직급여보장법 부칙 제2조제1항'은 이 법 제2조가 아니다 (임금채권보장법 제10조)"""
+    """'법률 제7379호 근로자퇴직급여보장법 부칙 제2조제1항' is not Article 2 of this act (Wage Claim Guarantee Act Article 10)."""
     text = '제9조에 따른 부담금. 3. 법률 제7379호 근로자퇴직급여보장법 부칙 제2조제1항에 따른 퇴직보험'
     own = '임금채권보장법'
     assert [(d, n) for d, n, _ in b.refs(text, own, {}, b.doc_names()) if d == own] == [(own, '제9조')]
@@ -878,7 +910,7 @@ def row(law, kind, no, text, deleted=0):
 
 
 def test_link_uses_one_rule_for_every_document():
-    """같은 문서 → related, 상위 문서 → parent, 그 역방향 → child. 삭제 조문으로는 잇지 않는다 (법률·하위법령 같음)"""
+    """Same document -> related, parent document -> parent, the reverse -> child. Deleted articles are never linked (laws and decrees alike)."""
     law = '근로기준법'
     rows = [
         row(law, '법률', '제1조', '제2조와 제3조에 따른다.'),
@@ -918,18 +950,21 @@ def test_check_reports_first_difference():
     assert (line, mine, theirs) == (2, 'b', 'x')
 
 
-# ── 합격 기준: 실제 legalize-kr로 레포 CSV와 바이트 단위 비교 ─────────
+# ── Acceptance: byte comparison with the repo CSVs using a real legalize-kr ──
 
 
 @pytest.mark.network
 def test_generated_csvs_match_repo_except_known_rule_changes():
-    """LEGALIZE_KR=<legalize-kr 클론> uv run pytest -m network -k known_rule_changes
-    data/v4는 2026-11-03 규칙 변경 전 생성기 결과다. 바뀐 것은 전부개정 시작(근로자퇴직급여 보장법 제1조 effective_date)과
-    부칙 특례 1행뿐이고 나머지는 칸 단위로 같다 (docs/evals/2026-11-03-v5-generator.md)"""
+    """LEGALIZE_KR=<legalize-kr clone> uv run pytest -m network -k known_rule_changes
+
+    data/v4 was generated before the 2026-11-03 rule change. Only the full-revision start (effective_date of
+    Article 1 of the Employee Retirement Benefit Security Act) and one supplementary special-case row differ;
+    everything else is identical cell by cell.
+    """
     import pandas as pd
 
     src = os.environ.get('LEGALIZE_KR')
-    if not src or not (Path(src, '.git').exists() or Path(src, 'HEAD').exists()):  # 일반·bare 클론
+    if not src or not (Path(src, '.git').exists() or Path(src, 'HEAD').exists()):  # regular and bare clones
         pytest.skip('LEGALIZE_KR에 legalize-kr 클론 경로를 넣으세요')
     files, _, stats = b.build(src, '2026-10-20')
     assert re.fullmatch(r'[0-9a-f]{40}', stats['head'])
@@ -945,7 +980,7 @@ def test_generated_csvs_match_repo_except_known_rule_changes():
 
 
 def test_row_order_laws_then_decrees_by_name():
-    """법률은 공통 범위 순서, 하위법령은 법령 이름 가나다순 (임베딩 batch·data/decree_exp 후보 번호가 이 순서에 묶여 있음)"""
+    """Laws follow the shared scope order and decrees sort by law name (embedding batches and data/decree_exp candidate numbers depend on this order)."""
     order = b.doc_order()
     included = {row['law'] for row in csv.DictReader(io.StringIO(V4_ARTICLES.read_text(encoding='utf-8-sig')))}
     laws = [entry for entry in law_scope.load_law_scope() if entry.name in included]
@@ -956,7 +991,7 @@ def test_row_order_laws_then_decrees_by_name():
     ]
 
 
-# ── 부칙 특례 조문 ───────────────────────────────────────────────────
+# ── Supplementary special-case articles ────────────────────────────────
 
 SPECIAL = (
     '부칙 <제100호,2020.1.1>\n\n제1조(시행일) 이 법은 공포한 날부터 시행한다.\n\n'
@@ -980,8 +1015,11 @@ USED = [
 
 
 def test_addendum_overrides_keep_running_special_cases_of_the_main_text():
-    """부칙 조문이 '제N조…에도 불구하고'로 이 문서 본칙을 기한부로 대신하고, 그 기한이 기준일 이후이며, 그 부칙이 시행 중이면 넣는다.
-    기한 지남(제100호), 다른 법 조문만 대신함(제200호 제4조), 타법개정 부칙(제250호), 부칙이 시행 전(제300호)은 뺀다"""
+    """Include a supplementary article that temporarily replaces a main-text article of this document ('제N조…에도 불구하고'), when its deadline is after the reference date and it is in effect.
+
+    Excluded: past deadline (No. 100), replacing only another act's article (No. 200 Article 4), another act's
+    supplementary provision (No. 250), and provisions not yet in effect (No. 300).
+    """
     m = md(
         '300', '2026-09-01', '2027-01-01', article('제2조', '요율', '본칙') + article('제3조', '신고', '본칙'), SPECIAL
     )
@@ -994,11 +1032,12 @@ def test_addendum_overrides_keep_running_special_cases_of_the_main_text():
         '1. 2026년은 1만분의 475\n2. 2027년은 1만분의 500\n② 「다른 법」 제9조에도 불구하고 같다.'
     )
     assert got[0]['chapter'] == '부칙 <제200호,2025.4.2>'
-    assert b.addendum_overrides(m, USED, '2026-11-03', {'제3조'}) == []  # 대신하는 본칙이 범위 밖
-    assert b.addendum_overrides(m, USED, '2033-01-01', {'제2조', '제3조'}) == []  # 기한 지남
+    # the main-text article it replaces is out of scope
+    assert b.addendum_overrides(m, USED, '2026-11-03', {'제3조'}) == []
+    assert b.addendum_overrides(m, USED, '2033-01-01', {'제2조', '제3조'}) == []  # past its deadline
 
 
-# ── 범위 목록 (조문 일부만 넣는 문서) ─────────────────────────────────
+# ── Scope lists (documents with only some articles) ─────────────────────
 
 
 def test_load_scope_reads_law_kind_article(tmp_path):
@@ -1156,13 +1195,13 @@ def test_v4_full_laws_do_not_follow_the_v5_selection(tmp_path, monkeypatch):
 
 
 def test_docs_put_scoped_documents_after_the_full_ones():
-    """전체 문서 뒤에 범위 목록 문서를 법률 → 하위법령 이름순으로 붙인다."""
+    """Append scope-list documents after whole documents, laws first and then decrees by name."""
     scope = {('소득세법', '시행령'): {'제2조'}, ('국민연금법', '법률'): {'제1조'}, ('소득세법', '법률'): {'제1조'}}
     docs = b.docs(scope)
     order = b.doc_order(scope)
     doc_count = len(order)
     assert docs[:doc_count] == [(law, kind, None) for law, kind in order]
-    assert docs[doc_count:] == [  # 법률은 목록에 처음 나온 법령 순서
+    assert docs[doc_count:] == [  # laws follow the order in which they first appear in the list
         ('소득세법', '법률', {'제1조'}),
         ('국민연금법', '법률', {'제1조'}),
         ('소득세법', '시행령', {'제2조'}),
@@ -1189,7 +1228,7 @@ def test_build_rows_keeps_only_scoped_articles_and_their_addendum_overrides(tmp_
     assert rows[-1]['title'] == '벌칙 특례' and rows[-1]['deleted'] == 0
     with pytest.raises(ValueError, match='범위 목록의 조문이 없습니다'):
         b.build_rows(repo, {'시험법': PATH}, '2026-10-20', [('시험법', '법률', {'제1조', '제9조'})])
-    # 전체 문서(범위 None)도 같은 규칙: 모든 본칙이 대상 (2026-11-03 사용자: 노동 문서에도 켬)
+    # whole documents (scope None) follow the same rule: every main-text article is a target (enabled for labor documents too on 2026-11-03)
     full, _ = b.build_rows(repo, {'시험법': PATH}, '2026-10-20', [('시험법', '법률', None)])
     assert [r['article_id'] for r in full] == [
         '시험법 제1조',

@@ -1,3 +1,5 @@
+"""Tests for the overtime, night and holiday premium pay calculator."""
+
 import json
 from pathlib import Path
 

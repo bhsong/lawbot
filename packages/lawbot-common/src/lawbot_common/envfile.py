@@ -1,6 +1,10 @@
-# lawbot_common/envfile.py  →  .env 파서 (웹앱·모델 서버·monitor 공통 규칙)
-# 형식: KEY=VALUE 한 줄씩, # 주석, 'export ' 앞머리, 따옴표 허용 (따옴표 안은 그대로), 따옴표 없는 값 뒤 ' # 주석'은 뺀다
-# 서비스마다 적을 수 있는 변수(allowed)만 다르다. 형식이 틀리거나 허용하지 않는 변수면 줄 번호만 알린다 (값은 출력하지 않음)
+""".env parser shared by the web app, the model server and the monitor.
+
+Format: one KEY=VALUE per line, ``#`` comments, an optional ``export`` prefix and quoted values (kept verbatim).
+A trailing `` # comment`` after an unquoted value is dropped. Services differ only in which variables they
+allow. Malformed or disallowed lines are reported by line number only; values are never printed.
+"""
+
 import os
 import re
 import stat
@@ -10,12 +14,18 @@ LINE = re.compile(r'(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)')
 
 
 def lawbot_keys(key):
-    """레포 최상위 .env (웹앱·모델 서버): LAWBOT_*만. 다른 서버 설정(주소 등)은 코드가 고정하므로 파일로 바꾸지 않음"""
+    """Top-level .env of the repo (web app and model server): LAWBOT_* only.
+
+    Other server settings such as addresses are fixed in code and cannot be changed from the file.
+    """
     return key.startswith('LAWBOT_') and key != 'LAWBOT_ENV_FILE'
 
 
 def parse(text, name='.env', allowed=lawbot_keys):
-    """{변수: 값}. 형식이 틀리거나 allowed(key)가 아닌 줄은 줄 번호와 함께 ValueError"""
+    """Return ``{name: value}``.
+
+    Raises ValueError with the line number for malformed lines or keys rejected by ``allowed``.
+    """
     out = {}
     for n, line in enumerate(text.splitlines(), 1):
         line = line.strip()
@@ -26,9 +36,9 @@ def parse(text, name='.env', allowed=lawbot_keys):
             raise ValueError(f'{name} {n}번째 줄 형식이 KEY=VALUE가 아닙니다')
         key, value = m[1], m[2].strip()
         if len(value) >= 2 and value[0] == value[-1] and value[0] in '\'"':
-            value = value[1:-1]  # 따옴표 안은 그대로 (# 포함 가능)
+            value = value[1:-1]  # quoted values are kept verbatim (may contain #)
         else:
-            value = re.sub(r'\s+#.*$', '', value)  # 따옴표 없는 값 뒤 ' # 주석'
+            value = re.sub(r'\s+#.*$', '', value)  # ' # comment' after an unquoted value
         if not allowed(key):
             raise ValueError(f'{name} {n}번째 줄: 이 파일에서 설정할 수 없는 변수 {key}')
         out[key] = value
@@ -36,7 +46,7 @@ def parse(text, name='.env', allowed=lawbot_keys):
 
 
 def read(path, allowed):
-    """파일이 없으면 None, 있으면 parse 결과"""
+    """Return None when the file is missing, otherwise the result of ``parse``."""
     path = Path(path)
     if not path.is_file():
         return None
@@ -53,9 +63,13 @@ def source_path(default, root) -> Path | None:
 
 
 def load(default, root, secrets, log, *, allowed=lawbot_keys):
-    """레포 최상위 .env를 읽어 셸에 없는 변수만 os.environ에 넣는다 (웹앱·모델 서버의 main이 맨 먼저 호출). 읽은 경로 또는 None
-    파일: LAWBOT_ENV_FILE이 가리키는 파일(상대 경로는 root 기준), 없으면 default. LAWBOT_ENV_FILE=''이면 읽지 않음
-    secrets: 값이 있는데 파일을 다른 사용자도 읽을 수 있으면 경고할 변수. log: 서비스 로거 (lawbot_common.logs)"""
+    """Load the repo's top-level .env into os.environ, keeping variables already set in the shell.
+
+    The web app and model server call this first in ``main``. Returns the path read, or None.
+    The file is the one named by LAWBOT_ENV_FILE (relative to ``root``), else ``default``;
+    LAWBOT_ENV_FILE='' disables loading. ``secrets`` lists variables that trigger a warning when set
+    in a file other users can read. ``log`` is the service logger (lawbot_common.logs).
+    """
     path = source_path(default, root)
     if path is None:
         return None
@@ -65,7 +79,7 @@ def load(default, root, secrets, log, *, allowed=lawbot_keys):
         return None
     values = read(path, allowed) or {}
     found = [k for k in secrets if values.get(k)]
-    if found and path.stat().st_mode & (stat.S_IRWXG | stat.S_IRWXO):  # 값은 출력하지 않고 변수 이름만
+    if found and path.stat().st_mode & (stat.S_IRWXG | stat.S_IRWXO):  # report the variable name only, never the value
         log.warning(
             f'경고: {path.name}에 비밀 값({", ".join(found)})이 있는데 다른 사용자도 읽을 수 있습니다. chmod 600 {path}'
         )

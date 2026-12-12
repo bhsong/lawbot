@@ -1,30 +1,35 @@
-# lawbot_common/api.py  →  웹앱 ↔ 모델 서버 HTTP 계약 (OpenAI 호환 + 확장 필드). 두 쪽이 이 모듈 하나를 같이 쓴다
-#   요청 모델: 모델 서버가 검증(모르는 필드는 400), 웹앱이 본문을 만든다
-#   응답 모델: 모델 서버가 응답을 만들고, 웹앱이 검증한다
-#   오류 type: 응답 error.type 값 (웹앱이 안내 문구·요청 로그 유형을 고르는 기준)
-# 경로·필드 이름·값은 OpenAI·Cohere 형식 그대로다 (docs/operations.md "모델 서버 (OpenAI 호환 API)")
+"""HTTP contract between the web app and the model server (OpenAI-compatible plus extension fields).
+
+Both sides share this module:
+- Request models: the model server validates them (unknown fields are a 400); the web app builds the body.
+- Response models: the model server builds them; the web app validates them.
+- Error types: values of ``error.type`` that the web app uses to pick its user message and request-log category.
+
+Paths, field names and values follow the OpenAI and Cohere formats as is.
+"""
+
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-# ---- 경로 ----
+# ---- Paths ----
 EMBEDDINGS_PATH, RERANK_PATH = '/v1/embeddings', '/v1/rerank'
 MODELS_PATH, HEALTH_PATH = '/v1/models', '/health'
 
-# ---- 오류 type (error.type) ----
+# ---- Error types (error.type) ----
 INVALID_REQUEST = 'invalid_request_error'  # 400·404·413
-AUTHENTICATION = 'authentication_error'  # 401 토큰 불일치
-SERVER_NOT_READY = 'server_not_ready'  # 503 시작할 때 모델을 불러오는 중
-SERVER_ERROR = 'server_error'  # 500 그 밖의 모델 연산 오류 (code는 예외 이름)
-MODEL_NOT_FOUND = 'model_not_found'  # 404의 code
+AUTHENTICATION = 'authentication_error'  # 401 token mismatch
+SERVER_NOT_READY = 'server_not_ready'  # 503 models still loading at startup
+SERVER_ERROR = 'server_error'  # 500 any other model failure (code is the exception name)
+MODEL_NOT_FOUND = 'model_not_found'  # code for a 404
 
-# ---- 요청 한도 ----
-MAX_INPUTS = 4096  # embeddings input 개수
-MAX_DOCUMENTS = 1000  # rerank documents 개수
+# ---- Request limits ----
+MAX_INPUTS = 4096  # number of embeddings inputs
+MAX_DOCUMENTS = 1000  # number of rerank documents
 MAX_SEQ_LIMIT = 32768
 
 
-# ---- 요청 (모르는 필드는 400: 조용히 무시하지 않음) ----
+# ---- Requests (unknown fields are a 400, never silently ignored) ----
 class Strict(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
 
@@ -32,9 +37,9 @@ class Strict(BaseModel):
 class EmbeddingRequest(Strict):
     model: str
     input: str | list[str] = Field(min_length=1, max_length=MAX_INPUTS)
-    encoding_format: Literal['float', 'base64'] = 'float'  # base64: float32 little-endian 그대로
-    input_type: Literal['query', 'document'] = 'document'  # 확장: query면 질문 프롬프트
-    max_seq_length: int | None = Field(None, ge=1, le=MAX_SEQ_LIMIT)  # 확장
+    encoding_format: Literal['float', 'base64'] = 'float'  # base64: raw little-endian float32
+    input_type: Literal['query', 'document'] = 'document'  # extension: 'query' applies the query prompt
+    max_seq_length: int | None = Field(None, ge=1, le=MAX_SEQ_LIMIT)  # extension
     user: str | None = None
 
 
@@ -43,19 +48,19 @@ class RerankRequest(Strict):
     query: str = Field(min_length=1)
     documents: list[str] = Field(min_length=1, max_length=MAX_DOCUMENTS)
     top_n: int | None = Field(None, ge=1)
-    instruction: str | None = None  # 확장: 작업 설명
+    instruction: str | None = None  # extension: task instruction
     return_documents: bool = False
 
 
-# ---- 응답 ----
+# ---- Responses ----
 class Response(BaseModel):
-    model_config = ConfigDict(extra='allow')  # 받는 쪽은 모르는 필드를 허용 (OpenAI 응답과 같이)
+    model_config = ConfigDict(extra='allow')  # receivers accept unknown fields (as with OpenAI responses)
 
 
 class EmbeddingItem(Response):
     object: Literal['embedding'] = 'embedding'
     index: int
-    embedding: str | list[float]  # base64 문자열 또는 float 목록
+    embedding: str | list[float]  # base64 string or list of floats
 
 
 class Usage(Response):
@@ -77,7 +82,7 @@ class RerankDocument(Response):
 class RerankResult(Response):
     index: int
     relevance_score: float
-    document: RerankDocument | None = None  # return_documents일 때만
+    document: RerankDocument | None = None  # only with return_documents
 
 
 class RerankResponse(Response):
@@ -92,8 +97,9 @@ class ModelCard(Response):
     created: int = 0
     owned_by: str = 'lawbot'
     type: Literal['embedding', 'rerank']
-    loaded: bool  # 확장: 지금 올라 있는지
-    revision: str | None = None  # 확장: 모델 폴더 지문 'sha256:<16자>' (폴더 없음·옛 서버는 None)
+    loaded: bool  # extension: whether the model is loaded now
+    # extension: model folder fingerprint 'sha256:<16 chars>' (None without a folder or from an older server)
+    revision: str | None = None
 
 
 class ModelsResponse(Response):
@@ -103,7 +109,8 @@ class ModelsResponse(Response):
 
 class HealthResponse(Response):
     ready: bool
-    commit: str | None = None  # 모델 서버를 띄운 레포의 git 커밋 (변경 있으면 '+dirty', 모르면 None)
+    # git commit of the repo that started the model server ('+dirty' if modified, None if unknown)
+    commit: str | None = None
 
 
 class ErrorDetail(Response):
@@ -118,5 +125,5 @@ class ErrorResponse(Response):
 
 
 def error_body(message, kind, code=None):
-    """서버 오류 응답 본문 (OpenAI 형식)"""
+    """Error response body from the server (OpenAI format)."""
     return ErrorResponse(error=ErrorDetail(message=message, type=kind, code=code)).model_dump()

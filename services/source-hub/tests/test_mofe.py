@@ -1,3 +1,5 @@
+"""Tests for collecting Ministry of Economy and Finance boards."""
+
 from datetime import timedelta
 
 from source_hub import cli, mofe

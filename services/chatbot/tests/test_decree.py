@@ -1,6 +1,10 @@
-# tests/test_decree.py  →  시행령·시행규칙(하위법령) 첨부 (docs/archives/decree-attach.md). 모델 파일 불필요
-#   필터가 val 실험(same1+other0.9 규칙, 저장된 fp16 점수·참고 조문)과 같은지, 첨부를 끈 구성·Fast가 지금과 같은지,
-#   812조문 검색기·인용 판정·화면·평가 경로
+"""Decree (enforcement decree and rule) attachment; no model files needed.
+
+Checks that the filter matches the val experiment (same1+other0.9 rule, saved fp16 scores and contexts), that
+configurations with attachment off and Fast are unchanged, and the 812-article retriever, citation checks, UI
+and evaluation paths.
+"""
+
 import dataclasses
 import json
 import types
@@ -20,9 +24,9 @@ E = dict(encoding='utf-8-sig')
 DIR = DATA / 'decree_exp'
 
 
-# ---- 1. 필터: 저장된 fp16 점수로 실험 값 재현 ----
+# ---- 1. Filter: reproduce experiment values from saved fp16 scores ----
 def load_articles():
-    """812조문 표 (실험 후보 번호 j = 이 표의 순번). 실험 때 토큰 수 파일과 순서가 같은지 확인"""
+    """The 812-article table (experiment candidate number j = row index here); checks the order matches the experiment's token count file."""
     art = pd.read_csv(V4_DECREE_ARTICLES, **E)
     art = art[art.deleted == 0].reset_index(drop=True)
     tok = pd.read_csv(DIR / 'doc_tokens.csv', **E)
@@ -31,7 +35,7 @@ def load_articles():
 
 
 def article_table():
-    """실험(eval_decree) 프롬프트용 조문 dict: Retriever.search가 돌려주는 형식, 키는 '법령명 제N조'"""
+    """Article dicts for the experiment (eval_decree) prompt: the Retriever.search format, keyed by '법령명 제N조'."""
     a = pd.read_csv(V4_DECREE_ARTICLES, **E)
     a = a[a['deleted'] == 0]
     return {
@@ -48,7 +52,7 @@ def article_table():
 
 @pytest.fixture(scope='module')
 def exp():
-    """(조문 표, 하위법령 val 444, 법률 val 1,110) 각 문항의 (법률 후보, 하위법령 후보) — Colab 임베딩 순서·fp16 점수"""
+    """(article table, 444 decree val questions, 1,110 law val questions): (law candidates, decree candidates) per question, in Colab embedding order with fp16 scores."""
     art = load_articles()
     qa, sp = pd.read_csv(DIR / 'qa_decree_v4.csv', **E), pd.read_csv(DIR / 'split_decree_v4.csv', **E)
     dv = qa.merge(sp[['id', 'split_emb']], on='id', validate='one_to_one')
@@ -73,14 +77,18 @@ def exp():
 
 
 def webapp_attach(art, law, dec, tau=0.9, k=2):
-    """웹앱과 같은 순서로: 법률 후보(임베딩 순) → rank_order → 1위 법령, 하위법령 후보(임베딩 순) → decree.attach
-    (법률 top3 순번, 첨부 순번)"""
+    """In web app order: law candidates (embedding order) -> rank_order -> top law; decree candidates (embedding order) -> decree.attach.
+
+    Returns (indices of the law top 3, indices attached).
+    """
     parent = art.parent_law.values
     law_order = [law[i][0] for i in decree.rank_order([s for _, s in law])]
     cands = [{'j': j, 'rerank_score': s, 'emb_rank': r, 'parent_law': parent[j]} for r, (j, s) in enumerate(dec, 1)]
-    return law_order[:3], [c['j'] for c in decree.attach(cands[::-1], parent[law_order[0]], tau, k)]  # 입력 순서와 무관
+    # independent of input order
+    return law_order[:3], [c['j'] for c in decree.attach(cands[::-1], parent[law_order[0]], tau, k)]
 
 
+@pytest.mark.dataset
 def test_filter_reproduces_val_numbers(exp):
     art, dv, dc, rp, lc = exp
     idx = {a: i for i, a in enumerate(art.article_id)}
@@ -92,6 +100,7 @@ def test_filter_reproduces_val_numbers(exp):
     assert len(att) == 1110 and round(other / sum(map(len, att)), 3) == 0.055
 
 
+@pytest.mark.dataset
 def test_filter_matches_saved_contexts(exp):
     art, dv, dc, rp, lc = exp
     aid = art.article_id.values
@@ -104,7 +113,7 @@ def test_filter_matches_saved_contexts(exp):
     assert len(v) == 200 and [ctx(*lc[pos[q]]) for q in v.id] == v.ctx_o09.tolist()
 
 
-# ---- 2. 동점·통과 없음 ----
+# ---- 2. Ties and no passes ----
 def test_attach_ties_and_empty():
     c = [
         {'a': 'x', 'rerank_score': 0.95, 'emb_rank': 3, 'parent_law': 'B'},
@@ -112,16 +121,16 @@ def test_attach_ties_and_empty():
         {'a': 'z', 'rerank_score': 0.2, 'emb_rank': 2, 'parent_law': 'A'},
         {'a': 'w', 'rerank_score': 0.5, 'emb_rank': 4, 'parent_law': 'C'},
     ]
-    assert [h['a'] for h in decree.attach(c, 'A', 0.9, 2)] == ['y', 'x']  # 동점은 임베딩 순위 먼저
-    assert [h['a'] for h in decree.attach(c, 'A', 0.9, 3)] == ['y', 'x', 'z']  # 같은 법은 점수와 관계없이
+    assert [h['a'] for h in decree.attach(c, 'A', 0.9, 2)] == ['y', 'x']  # ties go to the better embedding rank
+    assert [h['a'] for h in decree.attach(c, 'A', 0.9, 3)] == ['y', 'x', 'z']  # the same law passes regardless of score
     assert [h['a'] for h in decree.attach(c, 'A', 0.99, 2)] == ['z']
     assert decree.attach(c, 'D', 0.99, 2) == [] and decree.attach([], 'A', 0.9, 2) == []
     assert decree.rank_order([0.5, 0.9, 0.5]) == [1, 0, 2]
 
 
-# ---- 3. 검색기: 법률 임베딩은 그대로, 하위법령은 따로 3,072 ----
+# ---- 3. Retriever: law embeddings unchanged, decrees separately at 3,072 ----
 class Encoder:
-    """api_client.Embedder 대역: (문서 목록, max_seq, 'query' 또는 None)을 기록"""
+    """Stand-in for api_client.Embedder: records (document list, max_seq, 'query' or None)."""
 
     calls = []
 
@@ -145,7 +154,7 @@ def test_retriever_law_encoding_unchanged(enc):
     off_calls, Encoder.calls = Encoder.calls, []
     on = retriever_mod.Retriever(enc, law_csv=V4_DECREE_ARTICLES, max_seq_length=2304, decree_max_seq=3072)
     assert len(off_calls) == 1 and len(Encoder.calls) == 2
-    assert Encoder.calls[0] == off_calls[0] and off_calls[0][1] == 2304  # 같은 문서 목록·같은 max_seq
+    assert Encoder.calls[0] == off_calls[0] and off_calls[0][1] == 2304  # same document list, same max_seq
     assert len(Encoder.calls[1][0]) == 397 and Encoder.calls[1][1] == 3072
     assert np.array_equal(off.D, on.D) and on.D_dec.shape[0] == 397 and on.max_seq_length == 2304
     assert (on.n_law, len(on.ids)) == (415, 812) and list(on.ids[:415]) == list(off.ids)
@@ -161,15 +170,16 @@ def test_retriever_law_encoding_unchanged(enc):
     with pytest.raises(ValueError, match='하위법령 검색 인덱스'):
         off.search_decrees(q)
     law_only = retriever_mod.Retriever(enc, law_csv=V4_DECREE_ARTICLES, max_seq_length=2304)
-    assert len(law_only.ids) == 415 and np.array_equal(law_only.D, off.D)  # 하위법령을 끄면 812 CSV도 법률만
+    # with decrees off, the 812 CSV yields laws only
+    assert len(law_only.ids) == 415 and np.array_equal(law_only.D, off.D)
 
 
-def test_prompt_format_matches_experiment(enc):
-    """웹앱 hit(법률 3 + 하위법령 2)의 프롬프트가 실험(eval_decree)의 조문 표로 만든 프롬프트와 글자 단위로 같다"""
+def test_prompt_format_matches_experiment(enc, eval_data):
+    """The prompt for web app hits (3 laws + 2 decrees) matches the experiment (eval_decree) prompt built from the article table character for character."""
     R = retriever_mod.Retriever(enc, law_csv=V4_DECREE_ARTICLES, max_seq_length=2304, decree_max_seq=3072)
     keys = [f'{l} {a}' for l, a in zip(R.laws, R.ids)]
     table = article_table()
-    row = pd.read_csv(DATA / 'v4' / 'decree_ctx_dq_val200.csv', dtype=str, **E).iloc[0]
+    row = pd.read_csv(eval_data / 'v4' / 'decree_ctx_dq_val200.csv', dtype=str, **E).iloc[0]
     ctx = row.ctx_o09.split('|')
     hits = []
     for k in ctx:
@@ -181,7 +191,7 @@ def test_prompt_format_matches_experiment(enc):
     assert build_prompt(hits[:3], 'q') == build_prompt([table[k] for k in ctx[:3]], 'q')
 
 
-# ---- 4. 서비스: 꺼짐·Fast는 지금과 같음, Pro만 첨부 ----
+# ---- 4. Service: off and Fast unchanged, only Pro attaches ----
 LAWS = [
     ('근로기준법', '제2조', '정의'),
     ('근로기준법', '제26조', '해고의 예고'),
@@ -197,7 +207,7 @@ DECS = [
 
 
 class DecRet:
-    """812조문 검색기와 같은 속성 (법률 먼저, 하위법령 뒤). 질문 길이로 순서를 정하는 결정적 검색"""
+    """Same attributes as the 812-article retriever (laws first, decrees after); deterministic search ordered by question length."""
 
     def __init__(self, *a, decree=True, **kw):
         rows = LAWS + ([d[:3] for d in DECS] if decree else [])
@@ -235,7 +245,7 @@ class DecRet:
 
 
 class RR:
-    """Reranker.rerank와 같은 출력. 점수는 SCORES(조문 키), 없으면 0.5. ERROR를 넣으면 하위법령 리랭킹에서 오류"""
+    """Same output as Reranker.rerank. Scores come from SCORES (article key), else 0.5; setting ERROR fails decree reranking."""
 
     candidates = 4
     SCORES = {}
@@ -249,7 +259,7 @@ class RR:
 
 
 class Bot:
-    """받은 hits를 기록하고, 마지막 hit(첨부가 있으면 하위법령)을 인용하는 답변"""
+    """Record the received hits and answer by citing the last hit (a decree when one is attached)."""
 
     def __init__(self):
         self.calls = []
@@ -323,23 +333,24 @@ def test_attached_order_and_prompt(rr):
         },
     )
     on = make()
-    q = '해고 예고?'  # 법률 1위: 근로기준법 (점수 동점 → 임베딩 순서)
+    q = '해고 예고?'  # top law: Labor Standards Act (score tie -> embedding order)
     _, hits, _, st = ask(on, q)
     top1 = hits[0]['law']
     dec = hits[3:]
     want = decree.attach(st['decree_candidates'], top1, 0.9, 2)
     assert dec == want and len(dec) == 2
     assert [h['parent_law'] == top1 or h['rerank_score'] >= 0.9 for h in dec] == [True, True]
-    assert on.llm.calls[-1] == hits  # LLM에 넘긴 참고 조문 = 화면 hits
+    assert on.llm.calls[-1] == hits  # context articles passed to the LLM = hits on screen
     prompt = build_prompt(hits, q)
     assert prompt.index('[3] ') < prompt.index('[4] ' + dec[0]['law']) < prompt.index('[5] ' + dec[1]['law'])
 
 
 def test_no_decree_passes_prompt_unchanged(rr):
-    """다른 법 하위법령만 있고 점수가 τ 미만 → 첨부 없음. hits·LLM 입력·프롬프트가 꺼짐과 글자 단위로 같음"""
+    """Only decrees of other laws, scoring below tau -> nothing attached; hits, LLM input and prompt match the decree-off path character for character."""
     rr.setattr(RR, 'SCORES', {f'{d[0]} {d[1]}': 0.3 for d in DECS})
     on, off = make(), make(None)
-    on.retriever.parent_laws[on.retriever.n_law :] = '다른 법'  # 어떤 하위법령도 법률 1위와 같은 법이 아님
+    # no decree belongs to the same law as the top law article
+    on.retriever.parent_laws[on.retriever.n_law :] = '다른 법'
     q = '최저임금'
     _, h_on, _, st = ask(on, q)
     _, h_off, _, _ = ask(off, q)
@@ -366,7 +377,7 @@ def test_decree_rerank_error_not_hidden(rr, tmp_path):
     }
 
 
-# ---- 5. 설정 ----
+# ---- 5. Settings ----
 def test_decree_config(env):
     assert deploy.decree(deploy.get_profile()) is None and deploy.get_profile().articles == V4_ARTICLES
     env.setenv('LAWBOT_DECREE_ENABLED', '1')
@@ -393,7 +404,7 @@ def test_decree_config(env):
 
 
 def test_max_seq_settings_for_longer_articles(env):
-    """v5 세금 조문은 v4보다 길다 (법률 최장 4,246 · 하위법령 5,079토큰). 최대 토큰을 .env로 (기본은 v4 값)"""
+    """v5 tax articles are longer than v4 (longest law 4,246 tokens, decree 5,079). Max tokens come from .env (default: the v4 values)."""
     env.setenv('LAWBOT_DECREE_ENABLED', '1')
     env.setenv('LAWBOT_RERANKER_ENABLED', '1')
     env.setenv('LAWBOT_MAX_SEQ', '4352')
@@ -416,7 +427,7 @@ def test_load_app_with_decree(env, tmp_path):
     env.setattr(service, 'Retriever', lambda *a, **kw: made.append(kw) or DecRet())
     env.setattr(service, 'LLM', lambda *a, **kw: Bot())
     env.setattr(service, 'Reranker', lambda *a, **kw: RR())
-    with pytest.raises(ValueError, match='리랭커가 필요'):  # 모델 서버에 접속하기 전에 거부
+    with pytest.raises(ValueError, match='리랭커가 필요'):  # rejected before connecting to the model server
         service.load_app()
     assert made == []
     env.setenv('LAWBOT_RERANKER_ENABLED', '1')
@@ -429,7 +440,7 @@ def test_load_app_with_decree(env, tmp_path):
     assert service.load_app().decree is None and made == [{'max_seq_length': 2304}]
 
 
-# ---- 7. 인용 판정·화면 ----
+# ---- 7. Citation checks and display ----
 def test_citation_with_decrees():
     R = DecRet()
     keys = citation.article_keys(R)
@@ -456,7 +467,7 @@ def test_concise_and_cards_with_decree():
     out = answer_format.concise(raw, hits)
     assert (
         '근거: 근로기준법 시행령 제2조(평균임금의 계산에서 제외되는 기간과 임금), 근로기준법 제2조(정의)' in out
-    )  # 인용 순서
+    )  # order of citation
     assert '⚠' not in out
     bad = raw.replace('근로기준법 제2조\n', '근로기준법 시행령 제9조\n')
     assert '근로기준법 시행령 제9조⚠확인되지 않은 인용' in answer_format.concise(bad, hits)
@@ -472,7 +483,7 @@ def test_concise_and_cards_with_decree():
     titles = [i['title'] for i in shown['items']]
     assert titles[0] == '근로기준법 제2조 정의' and titles[1].startswith(
         '〔시행령〕 근로기준법 시행령 제2조'
-    )  # 인용 묶음도 법률 먼저
+    )  # cited groups list laws first too
     rest = [i['title'] for i in folded['items']]
     assert (
         rest[-1].startswith('〔시행규칙〕 근로기준법 시행규칙 제2조')
@@ -480,7 +491,7 @@ def test_concise_and_cards_with_decree():
     )
     scores = [i['scores'] for i in shown['items']]
     assert '(임베딩 1위)' in scores[0] and '(하위법령 임베딩 2위)' in scores[1]
-    [everything] = web.sources_data(hits)['groups']  # 생성 중: 모두 펼침, 법률 → 하위법령
+    [everything] = web.sources_data(hits)['groups']  # while generating: everything expanded, laws -> decrees
     assert everything['open'] and [i['decree'] for i in everything['items']] == [False, False, False, True, True]
     assert [i['title'][:5] for i in everything['items'][3:]] == ['〔시행령〕', '〔시행규칙']
 
@@ -521,8 +532,10 @@ def test_check_deploy_decree(env):
 
 
 def test_check_deploy_decree_follows_configured_files(env, tmp_path):
-    """data/live처럼 다른 폴더의 CSV를 쓰면: 법률 행은 LAWBOT_V4_ARTICLES와 비교, 하위법령 수는 매니페스트에서
-    (조문 자동 갱신으로 조문 수가 바뀌어도 FAIL이 아님, docs/archives/articles-auto-update.md)"""
+    """With CSVs from another folder such as data/live: law rows are compared with LAWBOT_V4_ARTICLES and decree counts come from the manifest.
+
+    A changed article count from automatic article updates is therefore not a FAIL.
+    """
     import json
     import shutil
 
@@ -533,7 +546,8 @@ def test_check_deploy_decree_follows_configured_files(env, tmp_path):
     for f in ('articles_v4.csv', 'manifest.json', 'law_articles_v4_decree.csv', 'manifest_decree.json'):
         shutil.copy(V4_ARTICLES.parent / f, live / f)
     d = pd.read_csv(live / 'law_articles_v4_decree.csv', **E)
-    d = d[d['article_id'] != '근로기준법 시행규칙 제2조']  # 하위법령 1개 줄임 (조문 수가 바뀐 새 데이터 흉내)
+    # one decree removed (mimics new data with a different article count)
+    d = d[d['article_id'] != '근로기준법 시행규칙 제2조']
     d.to_csv(live / 'law_articles_v4_decree.csv', index=False, encoding='utf-8-sig')
     m = json.loads((live / 'manifest_decree.json').read_text(encoding='utf-8'))
     m['articles_by_kind']['시행규칙'] -= 1
@@ -552,10 +566,10 @@ def test_check_deploy_decree_follows_configured_files(env, tmp_path):
     check_deploy.check_decree(deploy.get_profile(), out)
     assert any(
         lv == 'FAIL' and 'articles_v4.csv와 다름' in msg for lv, msg in out
-    )  # data/v4가 아니라 설정한 파일과 비교
+    )  # compared with the configured file, not data/v4
 
 
-# ---- 8. 평가 ----
+# ---- 8. Evaluation ----
 def test_eval_answers_and_refusal_with_decree(rr, tmp_path):
     rr.setattr(ev, 'OUT', tmp_path)
     rr.setattr(RR, 'SCORES', {'임금채권보장법 시행령 제24조': 0.97})
@@ -577,14 +591,14 @@ def test_eval_answers_and_refusal_with_decree(rr, tmp_path):
     a = pd.read_csv(tmp_path / 'answers_dec.csv', keep_default_na=False, **E)
     assert a['top3'].str.count(r'\|').eq(2).all() and a['decrees'].str.len().gt(0).all()
     assert {'decree_search', 'decree_rerank', 'n_decree', 'prompt_tokens'} <= set(a.columns)
-    assert ev.hit_table(on) == ev.hit_table(off) and len(ev.hit_table(on)) == 4  # refusal·retrieval은 법률만
-    sub = t.iloc[2:]  # 다른 법률 조문이 3개 이상인 문항 (가짜 법률 4개)
+    assert ev.hit_table(on) == ev.hit_table(off) and len(ev.hit_table(on)) == 4  # refusal and retrieval use laws only
+    sub = t.iloc[2:]  # questions with 3 or more articles from other laws (4 fake laws)
     assert ev.refusal_cases(on, sub, n=2) == ev.refusal_cases(off, sub, n=2)
-    ev.run_answers(off, t.head(2), tmp_path / 'answers_x.csv')  # 꺼짐: 지금과 같은 열
+    ev.run_answers(off, t.head(2), tmp_path / 'answers_x.csv')  # off: same columns as before
     assert 'decrees' not in pd.read_csv(tmp_path / 'answers_x.csv', **E)
-    with pytest.raises(SystemExit, match='없는 열'):  # 열이 다른 기존 파일에 이어 쓰지 않음
+    with pytest.raises(SystemExit, match='없는 열'):  # do not append to an existing file with different columns
         ev.run_answers(on, t, tmp_path / 'answers_x.csv')
-    ev.run_answers(off, t, tmp_path / 'answers_x.csv')  # 같은 구성은 이어서 실행
+    ev.run_answers(off, t, tmp_path / 'answers_x.csv')  # the same configuration resumes
     assert len(pd.read_csv(tmp_path / 'answers_x.csv', **E)) == 4
     ev.run_retrieval(on, t, tmp_path / 'retrieval_dec.csv', decree=True)
     r = pd.read_csv(tmp_path / 'retrieval_dec.csv', **E)
@@ -616,14 +630,14 @@ def test_eval_decree_stage(rr, tmp_path):
     dq[['id']].head(3).to_csv(sample, index=False, **E)
     rr.setattr(ev, 'DQ_SAMPLE', sample)
     on = make()
-    for _ in range(2):  # 두 번째는 이어서 실행 (건너뜀)
+    for _ in range(2):  # the second run resumes (skipped)
         ev.run_decree_retrieval(on, dq, tmp_path / 'dqretrieval_t.csv')
         ev.run_decree_answers(on, dq, tmp_path / 'dqanswers_t.csv')
     r = pd.read_csv(tmp_path / 'dqretrieval_t.csv', **E)
     a = pd.read_csv(tmp_path / 'dqanswers_t.csv', keep_default_na=False, **E)
     assert len(r) == 4 and r['in_cands'].all() and (r['n_att'] <= 2).all() and len(a) == 3
     assert {'cite_gold', 'refusal', 'cited_outside_ctx', 'decrees', 'decree_rerank'} <= set(a.columns)
-    assert (a['cited_outside_ctx'].astype(int) == 0).all()  # 가짜 답변은 참고 조문의 마지막 조문을 인용
+    assert (a['cited_outside_ctx'].astype(int) == 0).all()  # fake answers cite the last context article
     for _, x in a.iterrows():
         assert x['cite_gold'] in (0, 1, '0', '1') and bool(int(x['cite_gold'])) == (x['cited'] == x['gold'])
     ev.summarize('t', pd.DataFrame(columns=['id', 'eval_cat']))
@@ -650,7 +664,7 @@ def test_score_dq():
 
 
 def test_log_summary_old_and_new_lines():
-    """하위법령 필드가 없는 이전 로그와 새 로그를 함께 요약"""
+    """Summarize older logs without decree fields together with new ones."""
     from lawbot_tools import log_summary
 
     base = {

@@ -1,5 +1,8 @@
-# tests/e2e_support.py  →  브라우저 E2E(e2e_stub·e2e_live) 공통: 프로세스 띄우기·정리, 로그인·질문, 실패 진단 산출물
-# 계획: docs/archives/e2e-playwright.md. 산출물은 tmp에 두고, 실패한 테스트만 results/<층>/<시각>-<테스트>/로 옮긴다
+"""Shared browser E2E helpers (e2e_stub, e2e_live): starting and cleaning up processes, login and questions, failure diagnostics.
+
+Diagnostics are kept in tmp and only failed tests move them to results/<layer>/<time>-<test>/.
+"""
+
 import datetime
 import json
 import os
@@ -17,20 +20,20 @@ from lawbot_common import envfile
 
 ROOT = Path(__file__).resolve().parents[3]
 TESTS = Path(__file__).resolve().parent
-USER, PW = 'tester', 'test-only-pw'  # 테스트 전용 가짜 값
-START_TIMEOUT = 90  # 웹앱 시작(조문 임베딩 포함)까지
-ANSWER_TIMEOUT = 30_000  # ms, 질문 하나가 끝날 때까지 (e2e_live는 따로 늘림)
+USER, PW = 'tester', 'test-only-pw'  # fake value for tests only
+START_TIMEOUT = 90  # until the web app has started (including article embedding)
+ANSWER_TIMEOUT = 30_000  # ms until one question finishes (raised separately for e2e_live)
 STUB_MODEL_REVISION = 'synthetic-e2e'
 
 
 def example_env(name='.env.example'):
-    """.env.example의 값이 있는 설정 (운영 구성과 같게. 비밀값·자리표시자 '<…>'는 뺌)"""
+    """Settings from .env.example that have values (matching production; secrets and '<…>' placeholders excluded)."""
     values = envfile.read(ROOT / name, envfile.lawbot_keys) or {}
     return {k: v for k, v in values.items() if v and '<' not in v}
 
 
 def clean_env(**kw):
-    """개발자 셸의 LAWBOT_* 설정을 빼고 시작 (레포 .env도 읽지 않음)"""
+    """Start without the developer shell's LAWBOT_* settings (the repo .env is not read either)."""
     env = {k: v for k, v in os.environ.items() if not k.startswith('LAWBOT_')}
     env.update(LAWBOT_ENV_FILE='')
     env.update(kw)
@@ -38,7 +41,7 @@ def clean_env(**kw):
 
 
 class Proc:
-    """별도 프로세스 하나. 출력은 log_dir/<이름>.log (비밀번호는 output()에서 가림)"""
+    """One separate process. Output goes to log_dir/<name>.log (passwords are masked in output())."""
 
     def __init__(self, name, args, env, log_dir):
         self.name, self.log = name, Path(log_dir) / f'{name}.log'
@@ -78,12 +81,15 @@ class Proc:
 
 
 def start_web(log_dir, port, *, command=None, **env):
-    """실제 웹앱(lawbot-app, 빌드한 화면 포함)을 127.0.0.1:<port>에 띄우고 로그인 확인 API가 401을 줄 때까지 기다린다
-    화면 빌드가 없거나 소스와 다르면 웹앱이 시작을 거부하고 테스트가 실패한다 (CI는 테스트 전에 npm run build)"""
+    """Start the real web app (lawbot-app, with the built UI) on 127.0.0.1:<port> and wait until the login check API returns 401.
+
+    Without a UI build, or with one that differs from the source, the web app refuses to start and the test
+    fails (CI runs npm run build first).
+    """
     web = Proc(
         'web',
         [*(command or [str(Path(sys.executable).with_name('lawbot-app'))]), '--port', str(port)],
-        clean_env(**(env | {'LAWBOT_USER': USER, 'LAWBOT_PW': PW})),  # 테스트 로그인이 .env 값보다 우선
+        clean_env(**(env | {'LAWBOT_USER': USER, 'LAWBOT_PW': PW})),  # the test login overrides values from .env
         log_dir,
     )
     ready = False
@@ -254,7 +260,7 @@ def capture_response_body(page, path):
     return read
 
 
-# ---- 화면 조작 (역할·라벨·테스트 id로 찾는다) ----
+# ---- UI actions (find elements by role, label and test id) ----
 def textbox(page):
     return page.get_by_role('textbox', name='질문')
 
@@ -285,25 +291,27 @@ def stats(page):
 
 
 def sources(page):
-    """데스크톱 오른쪽 조문 패널 (휴대폰 시트에도 같은 test id가 있어 첫 번째)"""
+    """Desktop article panel on the right (the phone sheet has the same test id, so take the first)."""
     return page.get_by_test_id('lawbot-sources').first
 
 
 def law_cards(page):
-    """조문 패널의 법률 조문 카드 글 (하위법령 카드는 〔시행령〕·〔시행규칙〕 표시가 있어 뺀다)"""
+    """Text of law article cards in the article panel (decree cards are excluded by their 〔시행령〕/〔시행규칙〕 prefix)."""
     cards = [c.inner_text() for c in sources(page).get_by_test_id('source-card').all()]
     return [c for c in cards if '〔' not in c]
 
 
 def wait_done(page, timeout=ANSWER_TIMEOUT):
-    """측정 줄에 '완료'가 나오면 질문 하나가 끝난 것 (fmt_stats의 done 단계)"""
+    """A question is finished when '완료' appears in the metrics line (the done stage of fmt_stats)."""
     stats(page).get_by_text('완료').wait_for(timeout=timeout)
 
 
-# ---- 실패 진단 산출물 ----
+# ---- Failure diagnostics ----
 def keep_on_failure(request, layer, files, page=None):
-    """테스트가 실패했으면 files(프로세스 출력·요청 로그)와 화면 스크린샷·HTML을 results/<layer>/<시각>-<테스트>/로 복사
-    성공하면 아무것도 남기지 않는다 (tmp는 pytest가 정리)"""
+    """On failure, copy ``files`` (process output, request log), a screenshot and the HTML to results/<layer>/<time>-<test>/.
+
+    Nothing is kept on success (pytest cleans up tmp).
+    """
     rep = getattr(request.node, 'rep_call', None)
     if rep is None or not rep.failed:
         return None
@@ -318,7 +326,7 @@ def keep_on_failure(request, layer, files, page=None):
         try:
             page.screenshot(path=str(out / 'screen.png'), full_page=True)
             (out / 'page.html').write_text(page.content(), encoding='utf-8')
-        except Exception as e:  # 화면이 이미 닫혔으면 파일만
+        except Exception as e:  # if the page is already closed, files only
             (out / 'screen-error.txt').write_text(repr(e))
     return out
 

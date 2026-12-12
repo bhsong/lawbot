@@ -1,3 +1,5 @@
+"""Tests for retaining the selected news boards."""
+
 from datetime import datetime
 
 from law_calendar import news as calendar_news

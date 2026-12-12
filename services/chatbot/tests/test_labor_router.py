@@ -1,3 +1,5 @@
+"""Tests for routing labor and tax calculation questions and checking their conclusions."""
+
 import json
 from pathlib import Path
 

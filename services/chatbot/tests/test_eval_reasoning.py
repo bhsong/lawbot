@@ -1,3 +1,5 @@
+"""Tests for the reasoning validation set evaluation."""
+
 import io
 import json
 import sys
@@ -12,6 +14,7 @@ from lawbot_tools import eval_reasoning as ev
 from lawbot_tools.eval_v4 import load_test
 
 
+@pytest.mark.dataset
 def test_reasoning_is_a_separate_fixed_validation_set():
     rows = ev.load_questions()
     assert [row['id'] for row in rows] == [*(f'ERR{i:03}' for i in range(1, 31)), 'CARD01', 'CARD02']

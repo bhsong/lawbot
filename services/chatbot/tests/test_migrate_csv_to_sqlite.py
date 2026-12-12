@@ -1,3 +1,5 @@
+"""Tests for moving the CSV corpus, datasets and feedback into SQLite and back."""
+
 import csv
 import hashlib
 import io
@@ -152,6 +154,7 @@ def test_migrate_legacy_csv_format_and_preserve_human_notes(tmp_path, monkeypatc
     }
 
 
+@pytest.mark.dataset
 @pytest.mark.parametrize('dataset', QA_FILES)
 def test_qa_roundtrip_and_frozen_splits(db_path, dataset):
     from lawbot.db.dataset_import import dataset_bytes
@@ -197,22 +200,22 @@ def db_state(db_path):
         return hashlib.sha256('\n'.join(conn.iterdump()).encode()).hexdigest()
 
 
-def test_qa_is_idempotent_and_rejects_changes_without_overwriting(db_path, tmp_path, capsys):
+def test_qa_is_idempotent_and_rejects_changes_without_overwriting(db_path, tmp_path, capsys, eval_data):
     assert run(db_path, 'qa', '--set', 'scope') == 0
     before = db_state(db_path)
     assert run(db_path, 'qa', '--set', 'scope') == 0
     assert '변경 0' in capsys.readouterr().out
-    original = (DATA / 'scope_controls.csv').read_bytes()
+    original = (eval_data / 'scope_controls.csv').read_bytes()
     changed = tmp_path / 'scope.csv'
     changed.write_bytes(original.replace(csv_rows(original)[0]['question'].encode(), b'synthetic change', 1))
     assert run(db_path, 'qa', '--set', 'scope', '--file', changed) != 0
     assert db_state(db_path) == before
 
 
-def test_qa_keeps_crlf_without_bom_and_column_order(db_path, tmp_path):
+def test_qa_keeps_crlf_without_bom_and_column_order(db_path, tmp_path, eval_data):
     from lawbot.db.dataset_import import dataset_bytes
 
-    original = csv_rows((DATA / 'scope_controls.csv').read_bytes())
+    original = csv_rows((eval_data / 'scope_controls.csv').read_bytes())
     path = tmp_path / 'scope.csv'
     columns = list(reversed(original[0]))
     with path.open('w', encoding='utf-8', newline='') as target:
@@ -224,6 +227,7 @@ def test_qa_keeps_crlf_without_bom_and_column_order(db_path, tmp_path):
         assert_bytes(dataset_bytes(conn, 'scope')[path.name], path)
 
 
+@pytest.mark.dataset
 def test_unknown_answer_key_rejects_entire_dataset(db_path, tmp_path):
     original = (DATA / QA_FILES['v4'][0]).read_bytes()
     altered = tmp_path / 'bad-qa.csv'
@@ -298,6 +302,7 @@ def test_feedback_partial_status_in_dry_run_and_import(db_path, tmp_path, bad_ki
         assert conn.execute('SELECT feedback_id FROM feedbacks').fetchall() == [('ok',)]
 
 
+@pytest.mark.dataset
 def test_cli_dry_run_validates_inputs_without_creating_database(tmp_path):
     db = tmp_path / 'unopened.db'
     result = subprocess.run(
@@ -320,6 +325,7 @@ def test_cli_dry_run_validates_inputs_without_creating_database(tmp_path):
     assert '32' in result.stdout and not db.exists()
 
 
+@pytest.mark.dataset
 def test_verify_all_imports_and_detects_changed_source(db_path, tmp_path, capsys):
     source = tmp_path / 'scope.csv'
     source.write_bytes((DATA / 'scope_controls.csv').read_bytes())

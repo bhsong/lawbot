@@ -1,6 +1,9 @@
-# lawbot/web.py  →  웹앱: uv run lawbot-app [--port N]
-# 로그인(메모리 세션 쿠키) · 화면 설정 · 질문 하나를 SSE로 · 답변 피드백 · 빌드한 SPA 파일 (docs/plans/web-spa.md 2절)
-# 주소는 127.0.0.1 고정
+"""Web app: ``uv run lawbot-app [--port N]``.
+
+Login (in-memory session cookie), UI settings, one question streamed over SSE, answer feedback and the built
+SPA files. The address is fixed to 127.0.0.1.
+"""
+
 import argparse
 import asyncio
 import hashlib
@@ -48,8 +51,8 @@ from lawbot_common.readiness import ReadinessError
 log = logger('lawbot', 'lawbot')
 
 FRONTEND = Path('services/chatbot/frontend')
-DIST = ROOT / FRONTEND / 'dist'  # npm run build 결과 (git 제외)
-# 화면 소스 지문을 만드는 파일·폴더 (frontend/fingerprint.ts의 SOURCES와 같아야 함)
+DIST = ROOT / FRONTEND / 'dist'  # npm run build output (not in git)
+# files and folders that make up the UI source fingerprint (must match SOURCES in frontend/fingerprint.ts)
 SOURCES = (
     *(
         FRONTEND / name
@@ -67,18 +70,18 @@ SOURCES = (
 )
 REBUILD = '화면 파일을 다시 만드세요: services/chatbot/frontend에서 npm ci && npm run build'
 COOKIE = 'lawbot_session'
-SESSION_TTL = 7 * 24 * 3600  # 초. 서버를 다시 띄워도 세션이 사라진다 (메모리)
+SESSION_TTL = 7 * 24 * 3600  # seconds. Sessions are in memory, so restarting the server clears them
 MAX_SESSIONS = 200
 MAX_QUESTION = 2000
 EDGE_ATTEMPTS = b'cloudflare:'  # attempt-window key prefix for tunnel requests
-LOGIN_FAIL_DELAY = 1.0  # 초. 비밀번호 대입을 느리게
+LOGIN_FAIL_DELAY = 1.0  # seconds. Slows down password guessing
 LOGIN_ATTEMPT_CAPACITY = 1024
 JSON_BODY_LIMIT = ADMIN_BODY_LIMIT = 64 * 1024
 CHAT_BUSY = '앞 질문을 처리 중입니다. 잠시 뒤 다시 질문해 주세요.'
 WAITING = '⏳ 앞 질문을 기다리는 중…'
 MODEL_PREPARING = '모델 준비 중'
 CONFIG_ERROR = '웹앱 설정 오류로 답하지 못했습니다. 서버 로그를 확인하세요.'
-TICK = 'tick'  # 화면에 보낼 것이 없는 생성 단계 (보내지 않고 연결 끊김만 확인)
+TICK = 'tick'  # generation stage with nothing to send to the screen (only checks for disconnects)
 NO_BUILD = '화면 파일이 없습니다. services/chatbot/frontend에서 npm ci && npm run build를 실행하세요. (API는 /api/*)'
 
 
@@ -129,7 +132,10 @@ def source_fingerprint(root):
 
 
 def require_build(dist):
-    """빌드한 화면이 지금 소스와 같은지 (운영 반영 때 빌드를 빠뜨리면 옛 화면이 새 API를 부른다). 다르면 RuntimeError"""
+    """Check that the built UI matches the current source; otherwise raise RuntimeError.
+
+    A deploy that skips the build would leave an old UI calling the new API.
+    """
     dist = Path(dist)
     if not (dist / 'index.html').is_file():
         raise RuntimeError(f'화면 파일이 없습니다 ({dist}). {REBUILD}')
@@ -143,7 +149,7 @@ def require_build(dist):
 
 
 def sse(event, data):
-    """SSE 한 덩어리. JSON은 한 줄 (줄바꿈은 \\n으로 이스케이프됨)"""
+    """One SSE chunk. The JSON stays on one line (newlines are escaped as \\n)."""
     return f'event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n'
 
 
@@ -160,6 +166,7 @@ def source_item(h, highlights=None):
 
 
 def sources_data(hits, cited=None, refused=False, *, highlights=None):
+    """Return the article panel data: source groups (cited, other) with highlights for the cited articles."""
     hl_map = highlights or {}
     return {
         'groups': [
@@ -206,9 +213,12 @@ def answer_display(raw, hits, st: Timing, *, calculated, review=None):
 
 
 def chat_events(app, question, remember=None, *, precheck=None):
-    """질문 하나 → (이벤트, 데이터)를 차례로. remember(턴 기록) → turn_id (피드백이 꺼져 있으면 None)
-    이벤트: status → sources(모두 펼침) → answer·stats… → sources(인용/검색만 구분) → stats → done, 실패하면 error
-    생성 단계에서 화면 글이 그대로면(간결형의 근거·설명 토큰) TICK을 낸다: 받는 쪽이 토큰마다 연결 끊김을 확인하게"""
+    """Yield (event, data) for one question. ``remember`` (turn record) -> turn_id (None when feedback is off).
+
+    Events: status -> sources (all expanded) -> answer and stats... -> sources (cited vs. retrieved only) -> stats
+    -> done, or error on failure. When generation does not change the screen text (basis and explanation
+    tokens of the concise form), TICK is sent so the receiver checks for disconnects on every token.
+    """
     outcomes: list[tuple[Timing, str, str | None]] = []
     trace = consult_trace.ACTIVE.get()
     sent_done = False
@@ -289,7 +299,7 @@ def chat_events(app, question, remember=None, *, precheck=None):
             if remember is not None and notice is None:
                 try:
                     tid = remember(feedback.turn_record(app, question, hits, raw, text, st))
-                except Exception as e:  # 피드백 기록 실패는 답변을 막지 않는다
+                except Exception as e:  # a failed feedback write never blocks the answer
                     log.warning(f'경고: 피드백용 턴 기록 실패 ({type(e).__name__})')
             check = st.get('calculation_metrics', {}).get('calculation_check')
             if check and check != 'not_run':
@@ -306,7 +316,7 @@ def chat_events(app, question, remember=None, *, precheck=None):
                     captured['feedback_turn_id'] = tid
             yield 'done', final
             sent_done = True
-    except AskError as err:  # 유형(kind)은 요청 로그의 error_type과 같음. 원래 예외는 __cause__
+    except AskError as err:  # kind matches the request-log error_type; the original exception is __cause__
         msg = view.error_message(err.kind, err.__cause__, spec)
         if outcomes:
             log.error('질문 처리 실패 %s', outcomes[-1][0].get('failure'))
@@ -402,7 +412,7 @@ def tailnet_only(request: Request):
 
 
 def require_json(request: Request):
-    """POST는 JSON만 (SameSite=Strict 쿠키와 함께 다른 사이트의 폼 전송을 막는다)"""
+    """POST accepts JSON only (together with SameSite=Strict cookies this blocks cross-site form posts)."""
     if request.headers.get('content-type', '').split(';')[0].strip().lower() != 'application/json':
         raise HTTPException(415, 'JSON으로 보내세요.')
 
@@ -428,6 +438,7 @@ def valid_chat(body):
 
 
 def config_data(app, fb):
+    """Return the page config the frontend reads at startup: title, intro, examples and feedback options."""
     p = app.profile
     cfg = getattr(app, 'settings', None)
     return {
@@ -475,7 +486,7 @@ def create_app(
     calendar_url: str | None = None,
     calendar_token: str | None = None,
 ):
-    """app: service.load_app() 결과, auth: (사용자, 비밀번호), fb: feedback.Feedback 또는 None, dist: SPA 빌드 폴더"""
+    """``app``: result of service.load_app(); ``auth``: (user, password); ``fb``: feedback.Feedback or None; ``dist``: SPA build folder."""
     if admin is not None and db is None:
         raise RuntimeError('관리자 계정을 쓰려면 LAWBOT_DB를 설정하세요.')
     cfg = getattr(app, 'settings', None)
@@ -509,7 +520,7 @@ def create_app(
         return JSONResponse({'detail': exc.detail, 'code': exc.code}, status_code=exc.status_code)
 
     def matches(user: str, pw: str):
-        """둘 다 비교한다 (어느 쪽이 틀렸는지 시간으로 드러나지 않게)"""
+        """Compare both so timing does not reveal which one was wrong."""
         return hmac.compare_digest(user.encode(), user_b) & hmac.compare_digest(pw.encode(), pw_b)
 
     async def verify_login(user: str, pw: object, role: auth_logic.Role | None, external: bool):
@@ -555,7 +566,7 @@ def create_app(
             if blocked:
                 raise HTTPException(429, '로그인 시도가 너무 많습니다. 잠시 후 다시 시도하세요.')
             raise HTTPException(401, '사용자명 또는 비밀번호가 틀렸습니다.')
-        # https(Tailscale 등 프록시의 X-Forwarded-Proto, uvicorn이 127.0.0.1에서 온 것만 믿음)일 때만 Secure
+        # Secure only over https (X-Forwarded-Proto from a proxy such as Tailscale; uvicorn trusts it only from 127.0.0.1)
         secure = request.url.scheme == 'https'
         response.set_cookie(
             COOKIE, sessions.create(user, role), httponly=True, samesite='strict', path='/', secure=secure
@@ -778,7 +789,7 @@ def create_app(
 
 
 def mount_spa(api, dist):
-    """빌드한 SPA: /assets/*는 파일, 그 밖의 경로는 dist의 파일 또는 index.html (화면 안 경로). /api/*는 404"""
+    """Serve the built SPA: /assets/* are files; other paths are files in dist or index.html (client routes). /api/* is 404."""
     root = dist.resolve() if dist is not None and (dist / 'index.html').is_file() else None
     if root is not None:
         api.mount('/assets', StaticFiles(directory=root / 'assets', check_dir=False), name='assets')
@@ -799,11 +810,12 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description='Lawbot 웹앱 (127.0.0.1, 로그인 필수)')
     parser.add_argument('--port', help='포트 (기본: .env의 LAWBOT_PORT). 테스트에서 빈 포트로 띄울 때')
     args = parser.parse_args(argv)
-    envfile.load()  # .env (셸에 있는 변수 우선). 설정을 읽기 전에
-    cfg = settings.load(web=True)  # 인증·포트·모델·피드백 폴더를 모두 검사 (모델 서버에 접속하기 전에)
-    require_build(DIST)  # 화면 파일이 없거나 소스와 다르면 모델 서버에 접속하기 전에 거부
+    envfile.load()  # .env (variables already in the shell win), before reading settings
+    cfg = settings.load(web=True)  # check auth, port, models and feedback folder before connecting to the model server
+    # refuse before connecting to the model server when the UI build is missing or differs from the source
+    require_build(DIST)
     port = security.server_port(dict(os.environ, LAWBOT_PORT=args.port)) if args.port else cfg.port
-    if cfg.auth is None or port is None or cfg.chat_concurrency is None:  # load(web=True)가 채운다
+    if cfg.auth is None or port is None or cfg.chat_concurrency is None:  # filled by load(web=True)
         raise RuntimeError('웹 설정(로그인·포트·동시 처리 수)을 읽지 못했습니다.')
     protected = None
     if cfg.admin is not None:

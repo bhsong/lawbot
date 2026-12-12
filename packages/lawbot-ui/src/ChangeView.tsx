@@ -19,6 +19,7 @@ export function highlightedText(text: string, other: string, tag: 'ins' | 'del')
   )
 }
 
+/** Before/after text of one article change, focused on the changed sections with a toggle for the full text. */
 export function ChangeView({ change, demo, titleId, descriptionId }: {
   change: CalendarChange; demo: boolean; titleId: string; descriptionId: string
 }) {

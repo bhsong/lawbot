@@ -1,5 +1,8 @@
-# tests/test_reranker.py  →  리랭커 클라이언트 (reranker.py: 모델 서버 /v1/rerank 점수 → 정렬)와 service·app·check_deploy 연결
-# 채점 계산(작은 MLX Qwen3)은 모델 서버 테스트 (services/model-server/tests/test_ms_models.py)
+"""Reranker client (reranker.py: model server /v1/rerank scores -> ordering) and its wiring into service, app and check_deploy.
+
+The scoring computation (small MLX Qwen3) is tested on the model server side.
+"""
+
 import json
 
 import pytest
@@ -26,7 +29,7 @@ def cands(n):
 
 
 class ScoreClient:
-    """ModelServerClient.rerank 대역: 문서별 고정 점수, 받은 인자 기록"""
+    """Stand-in for ModelServerClient.rerank: fixed score per document, records the arguments."""
 
     def __init__(self, table=None):
         self.table, self.calls = table or {}, []
@@ -40,9 +43,9 @@ def with_scores(table):
     return rr_mod.Reranker(ScoreClient(table), 'qwen3-reranker-4b')
 
 
-# ---- 실험 노트북과 같은 작업 설명 ----
+# ---- Same task instruction as the experiment notebook ----
 def test_task_matches_notebook():
-    # lawbot_v4_reranker.ipynb 셀 3의 작업 설명을 글자 그대로 (바뀌면 Colab 결과와 비교할 수 없음)
+    # task instruction copied verbatim from the reranker experiment (changing it breaks comparison with the Colab results)
     assert rr_mod.TASK == (
         'Given a Korean labor-law question, retrieve the statutory article that directly '
         'provides the legal basis for answering it.'
@@ -57,7 +60,7 @@ def test_sends_documents_and_task_to_server():
     assert r.client.calls == [('qwen3-reranker-4b', '질문', [x['doc'] for x in c], rr_mod.TASK)]
 
 
-# ---- 정렬 규칙 ----
+# ---- Sort rules ----
 def test_ten_candidates_return_three_sorted():
     c = cands(10)
     r = with_scores({x['doc']: s for x, s in zip(c, [0.1, 0.5, 0.2, 0.9, 0.3, 0.8, 0.05, 0.7, 0.4, 0.6])})
@@ -89,10 +92,10 @@ def test_metadata_preserved_and_input_untouched():
     before = json.dumps(c, ensure_ascii=False)
     r = with_scores({x['doc']: s for x, s in zip(c, [0.1, 0.4, 0.3, 0.2])})
     out = r.rerank('질문', c, top_k=3)
-    assert json.dumps(c, ensure_ascii=False) == before  # 입력 dict를 바꾸지 않음
+    assert json.dumps(c, ensure_ascii=False) == before  # input dicts are not modified
     for h in out:
         orig = c[h['emb_rank'] - 1]
-        assert {k: h[k] for k in orig} == orig  # 조문·법령·제목·임베딩 유사도 그대로
+        assert {k: h[k] for k in orig} == orig  # article, law, title and embedding similarity unchanged
         assert set(h) - set(orig) == {'rerank_score', 'emb_rank'}
 
 
@@ -110,7 +113,7 @@ def test_invalid_inputs():
     ):
         with pytest.raises(ValueError):
             r.rerank(q, c, top_k=k)
-    assert r.client.calls == []  # 잘못된 입력은 서버에 보내지 않음
+    assert r.client.calls == []  # invalid input is never sent to the server
 
 
 @pytest.mark.parametrize('bad', [float('nan'), 1.5, -0.1, None])
@@ -121,10 +124,10 @@ def test_bad_scores_raise(bad):
         r.rerank('질문', c)
 
 
-# ---- 설정 ----
+# ---- Settings ----
 def test_reranker_config(env):
     v4 = deploy.get_profile()
-    assert deploy.reranker(v4) is None  # 기본 꺼짐
+    assert deploy.reranker(v4) is None  # off by default
     env.setenv('LAWBOT_RERANKER_ENABLED', '1')
     assert deploy.reranker(v4) == deploy.RerankerConfig('qwen3-reranker-4b', 10)
     env.setenv('LAWBOT_RERANK_MODEL', 'rr-8bit')
@@ -135,9 +138,9 @@ def test_reranker_config(env):
         deploy.reranker(v4)
 
 
-# ---- 질의응답 흐름 ----
+# ---- Question answering flow ----
 class CandRetriever(FakeRetriever):
-    """v4 형식 후보 10개를 임베딩 순으로 돌려주고 요청한 k를 기록"""
+    """Return 10 v4-format candidates in embedding order and record the requested k."""
 
     def search(self, query, k=3):
         self.query = query
@@ -153,7 +156,7 @@ class FakeReranker:
         FakeReranker.created += 1
         self.client, self.model, self.candidates, self.calls = client, model, candidates, []
 
-    def rerank(self, question, candidates, top_k=3):  # 임베딩 역순이 리랭킹 순서라고 가정
+    def rerank(self, question, candidates, top_k=3):  # assumes reranking reverses the embedding order
         if FakeReranker.fail:
             raise FakeReranker.fail
         self.calls.append((question, [c['article_id'] for c in candidates], top_k))
@@ -176,16 +179,16 @@ def v4_app(env, tmp_path, enabled, **extra):
 
 def test_disabled_is_embedding_top3(env, tmp_path):
     a = v4_app(env, tmp_path, enabled=False)
-    assert a.reranker is None and FakeReranker.created == 0  # 꺼져 있으면 리랭커를 만들지 않음
+    assert a.reranker is None and FakeReranker.created == 0  # no reranker is created when it is off
     *_, (stage, hits, raw, st) = service.ask(a, '해고 예고?')
     assert stage == 'done' and a.retriever.ks == [3]
-    assert hits == cands(3)  # 기존 검색 결과 그대로 (키 추가 없음)
+    assert hits == cands(3)  # existing hits unchanged (no keys added)
     assert a.llm.args == ('해고 예고?', cands(3))
     assert 'rerank' not in st
 
 
 def test_disabled_passes_search_hits_unchanged(env):
-    # 리랭커를 끄면(기본) 검색 결과를 그대로 답변 모델에 넘김
+    # with the reranker off (the default), hits go to the answer model as is
     FakeReranker.created = 0
     FakeLLM.chunks = ['【결론】', '예고해야', ' 합니다.']
     env.setattr(service, 'Retriever', FakeRetriever)
@@ -201,14 +204,14 @@ def test_disabled_passes_search_hits_unchanged(env):
 def test_enabled_reranks_top10_to_top3(env, tmp_path, capsys):
     a = v4_app(env, tmp_path, enabled=True)
     assert FakeReranker.created == 1 and a.reranker.model == 'qwen3-reranker-4b'
-    assert isinstance(a.reranker.client, FakeServerClient)  # 임베딩과 같은 모델 서버
+    assert isinstance(a.reranker.client, FakeServerClient)  # same model server as embedding
     *_, (stage, hits, raw, st) = service.ask(a, '해고 예고?')
     assert a.retriever.ks == [10]
     assert a.reranker.calls == [('해고 예고?', [f'제{i}조' for i in range(1, 11)], 3)]
-    assert [h['article_id'] for h in hits] == ['제10조', '제9조', '제8조']  # 리랭킹 점수순
-    assert a.llm.args == ('해고 예고?', hits)  # 최종 3개만 답변 모델로
+    assert [h['article_id'] for h in hits] == ['제10조', '제9조', '제8조']  # ordered by rerank score
+    assert a.llm.args == ('해고 예고?', hits)  # only the final 3 go to the answer model
     assert st['search'] >= 0 and st['rerank'] >= 0
-    assert '리랭킹' in capsys.readouterr().out  # 단계별 시간 로그
+    assert '리랭킹' in capsys.readouterr().out  # per-stage timing log
 
 
 def test_reranker_loaded_once(env, tmp_path):
@@ -268,13 +271,13 @@ def test_chat_shows_rerank_info(env, tmp_path):
 
 
 def test_prompt_format_unchanged_by_rerank_keys():
-    # 리랭커가 더한 키(rerank_score·emb_rank)는 답변 모델의 [참고 조문]에 영향이 없다
+    # keys added by the reranker (rerank_score, emb_rank) do not affect the answer model's [참고 조문]
     hits = cands(3)
     tagged = [h | {'rerank_score': 0.9, 'emb_rank': 7} for h in hits]
     assert build_prompt(tagged, '질문') == build_prompt(hits, '질문')
 
 
-# ---- 배포 검사 (리랭커 폴더 검사는 모델 서버 lawbot_model_server.check) ----
+# ---- Deploy check (reranker folders are checked by lawbot_model_server.check on the model server) ----
 def test_check_deploy_reranker(env, model_server):
     p = deploy.get_profile()
     model_server.available = [{'id': p.emb_model, 'type': 'embedding'}]

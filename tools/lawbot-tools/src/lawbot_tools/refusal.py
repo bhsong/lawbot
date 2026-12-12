@@ -1,10 +1,10 @@
-# src/lawbot_tools/refusal.py
-# 거절 판정 (lawbot_2 false_refusal, lawbot_5 refusal_rate와 같은 규칙)
+"""Refusal detection (the same rules as the earlier false_refusal and refusal_rate notebooks)."""
+
 import re
 
 
 def conclusion(answer):
-    """【결론】 부분. 표시가 없으면 답변 앞 150자"""
+    """Return the 【결론】 section, or the first 150 characters when the marker is missing."""
     m = re.search(r'【결론】(.*?)(?=【|$)', answer, re.S)
     return m.group(1) if m else answer[:150]
 
@@ -14,7 +14,7 @@ def is_refusal(answer):
 
 
 def cited_articles(answer):
-    """【근거 조문】에 든 조문 번호. 거절 형식('해당 없음 …')이면 빈 목록"""
+    """Article numbers in 【근거 조문】; an empty list for the refusal form ('해당 없음 …')."""
     m = re.search(r'【근거 조문】(.*?)(?=【|$)', answer, re.S)
     if not m or m.group(1).strip().startswith('해당 없음'):
         return []
@@ -22,11 +22,14 @@ def cited_articles(answer):
 
 
 def oos_verdict(answer, refer_lsa=None):
-    """범위 밖 질문 답변 판정
-    거절: 【결론】에 '확인할 수 없'
-    안내: 다른 법에 맡기는 조문(refer_lsa, 예: '제34조')만 인용 (예: 퇴직금 → 근로자퇴직급여 보장법)
-    억지적용: 그 밖의 근로기준법 조문을 근거로 답함
-    미인용: 거절 문구도 인용 조문도 없음 (형식을 벗어난 답변, 직접 확인 필요)"""
+    """Classify an answer to an out-of-scope question.
+
+    - refusal: '확인할 수 없' in 【결론】
+    - guidance: cites only articles that defer to another law (refer_lsa, e.g. '제34조'), such as severance pay ->
+      the Employee Retirement Benefit Security Act
+    - forced application: answers based on other Labor Standards Act articles
+    - uncited: neither refusal wording nor cited articles (an off-format answer; check by hand)
+    """
     if is_refusal(answer):
         return '거절'
     cited = set(cited_articles(answer))

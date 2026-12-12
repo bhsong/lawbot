@@ -1,3 +1,5 @@
+"""Tests for the ERP capture of approved law changes."""
+
 import hashlib
 import sqlite3
 from contextlib import closing

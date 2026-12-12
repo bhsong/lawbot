@@ -1,4 +1,4 @@
-"""PR 2: 법제처 API 보강 (개정문·제개정이유, 별표·서식 텍스트 비교). 응답은 스파이크 견본을 줄인 것 (fixtures/lawgo)."""
+"""Ministry of Government Legislation API enrichment (amendment text and reasons, appended table/form text comparison). Responses are trimmed probe samples (fixtures/lawgo)."""
 
 import json
 import os
@@ -26,7 +26,7 @@ from mon_helpers import (
 from mon_helpers import isolated_monitor_credentials as isolated_monitor_credentials
 
 RULE = 'kr/소득세법/시행규칙.md'
-OLD_MST, NEW_MST = '284987', '286379'  # 소득세법 시행규칙 2026-03-20판, 2026-05-22판
+OLD_MST, NEW_MST = '284987', '286379'  # Enforcement Rule of the Income Tax Act, 2026-03-20 and 2026-05-22 editions
 FORMS = [{'law': '소득세법 시행규칙', 'kinds': ['별표', '서식']}]
 ETS = '전자(세금)계산서 겸용서식 사용 사업자의 전산매체 제출 절차에 관한 고시'
 ETS_PATH = f'재정경제부/국세청/고시/{ETS}/본문.md'
@@ -62,11 +62,11 @@ def amend(legalize):
     )
 
 
-# ---- 순수 함수 ----
+# ---- Pure functions ----
 
 
 def test_parse_effective_dates_glued_together():
-    # 날짜 사이에 구분자가 없다: '…서식100의2' 바로 뒤에 '20260701:'
+    # no separator between dates: '20260701:' right after '…서식100의2'
     got = attachments.parse_effective('20260522:서식21,서식23,서식100의220260701:서식24,서식24의5')
     assert got == {
         '서식21': ['2026-05-22'],
@@ -102,12 +102,12 @@ def test_label_and_text():
     assert attachments.label(unit) == '서식21'
     assert attachments.label({'별표구분': '서식', '별표번호': '0100', '별표가지번호': '02'}) == '서식100의2'
     assert attachments.text(unit).startswith('[별지 제21호서식] <개정 2026. 5. 22.>')
-    assert not attachments.text(unit).splitlines()[0].endswith(' ')  # 줄 끝 공백 제거
+    assert not attachments.text(unit).splitlines()[0].endswith(' ')  # trailing whitespace removed
 
 
 def test_compare_uses_text_not_links():
     old, new = fixture('law_284987'), fixture('law_286379')
-    # 견본 4개 모두 링크(flSeq)는 판마다 다르다. 텍스트가 다른 것은 서식21·서식100의2뿐 (스파이크 발견 2)
+    # all 4 samples have different links (flSeq) per edition; only 서식21 and 서식100의2 differ in text
     assert all(a['별표서식PDF파일링크'] != b['별표서식PDF파일링크'] for a, b in zip(units_of(old), units_of(new)))
     got = [(c.kind, attachments.label(c.new or c.old)) for c in attachments.compare(old, new, kinds=('별표', '서식'))]
     assert got == [('changed', '서식21'), ('changed', '서식100의2')]
@@ -118,14 +118,14 @@ def test_compare_uses_text_not_links():
     assert ('removed', '별표9') in kinds
 
 
-# ---- 법령 보강 ----
+# ---- Law enrichment ----
 
 
 def test_law_event_gets_reason_and_form_events(tmp_path, legalize):
     server = laws_server()
     mon = make_monitor(tmp_path, config_for(legalize), lawgo=server.client())
     mon.bootstrap(only='legalize_law')
-    assert server.requests == []  # bootstrap은 법제처를 부르지 않음
+    assert server.requests == []  # bootstrap does not call the ministry API
     amend(legalize)
     summary = mon.collect(only='legalize_law')
 
@@ -155,9 +155,9 @@ def test_law_event_gets_reason_and_form_events(tmp_path, legalize):
     assert '-[별지 제21호서식] <개정 2026. 3. 20.>' in diff and '+[별지 제21호서식] <개정 2026. 5. 22.>' in diff
     assert (home / f21['old']['text']).read_text(encoding='utf-8').startswith('[별지 제21호서식] <개정 2026. 3. 20.>')
     assert (home / f21['new']['file']).read_bytes().startswith(PDF) and f21['new']['file'].endswith('.pdf')
-    assert f21['new']['hwp'].endswith('.hwp') and f21['old'].get('file') is None  # 파일은 신판만
+    assert f21['new']['hwp'].endswith('.hwp') and f21['old'].get('file') is None  # files for the new edition only
 
-    # 본문 2번(신·구판), 다운로드는 바뀐 서식 2개 × (PDF + HWP) = 4번. 링크만 바뀐 2개는 받지 않음
+    # 2 body calls (new and old), downloads for the 2 changed forms × (PDF + HWP) = 4; the 2 link-only changes are not fetched
     assert server.count(path='lawService.do') == 2 and server.count(path='flDownload.do') == 4
     assert mon.collect(only='legalize_law').events == []
 
@@ -182,7 +182,7 @@ def test_body_cache_across_commits(tmp_path, legalize):
     legalize.commit({RULE: rule_md(OLD_MST, '2026-06-01', '서식 v3')}, '되돌림')  # 286379 → 284987
     events = mon.collect(only='legalize_law').events
     assert len([e for e in events if e['source'] == 'legalize_law']) == 2
-    assert server.count(path='lawService.do') == 2  # MST마다 한 번 (가운데 판을 두 번 받지 않음)
+    assert server.count(path='lawService.do') == 2  # once per MST (the middle edition is not fetched twice)
 
 
 def test_retry_then_success_and_failure_keeps_cursor(tmp_path, legalize):
@@ -190,7 +190,7 @@ def test_retry_then_success_and_failure_keeps_cursor(tmp_path, legalize):
     mon = make_monitor(tmp_path, config_for(legalize), lawgo=flaky.client())
     mon.bootstrap(only='legalize_law')
     amend(legalize)
-    assert len(mon.collect(only='legalize_law').events) == 3  # 503 두 번 뒤 성공
+    assert len(mon.collect(only='legalize_law').events) == 3  # succeeds after two 503s
 
     down = laws_server(fail=10**6)
     mon2 = make_monitor(tmp_path / 'b', config_for(legalize), lawgo=down.client())
@@ -200,8 +200,8 @@ def test_retry_then_success_and_failure_keeps_cursor(tmp_path, legalize):
     legalize.commit({RULE: rule_md(OLD_MST, '2026-06-01', '서식 v3')}, '개정')
     summary = mon2.collect(only='legalize_law')
     assert list(summary.failed) == ['legalize_law'] and summary.events == []
-    assert mon2.state.cursor('legalize-kr') == legalize_cursor_before  # 원문 없는 이벤트는 저장하지 않음
-    assert down.count(path='lawService.do') == 3  # 최대 3회 시도
+    assert mon2.state.cursor('legalize-kr') == legalize_cursor_before  # events without source text are not stored
+    assert down.count(path='lawService.do') == 3  # at most 3 attempts
 
     mon3 = make_monitor(tmp_path / 'b', config_for(legalize), lawgo=laws_server().client())
     assert len([e for e in mon3.collect(only='legalize_law').events if e['source'] == 'legalize_law']) == 1
@@ -214,7 +214,7 @@ def test_oc_never_leaks(tmp_path, legalize):
     amend(legalize)
     summary = mon.collect(only='legalize_law')
     assert 'OC=***' in summary.failed['legalize_law'] and TEST_OC not in summary.failed['legalize_law']
-    assert down.requests[0].url.params['OC'] == TEST_OC  # 실제 요청에는 들어감
+    assert down.requests[0].url.params['OC'] == TEST_OC  # included in the real request
     for root, _, files in os.walk(mon.paths.home):
         for name in files:
             if name.endswith(('.json', '.log', '.diff', '.txt', '.db')):
@@ -298,7 +298,7 @@ def test_client_rejects_unknown_response():
     assert isinstance(HttpClient(), HttpClient)
 
 
-# ---- 행정규칙 보강 ----
+# ---- Administrative rule enrichment ----
 
 
 def test_admrule_event_reason_and_attachment(tmp_path, legalize):
@@ -366,7 +366,7 @@ def test_law_oc_from_env_or_file(tmp_path, monkeypatch):
     assert secrets.law_oc() == 'fromenv'
 
 
-# ---- 실제 접속 (기본 실행 제외: uv run pytest -m network services/monitor) ----
+# ---- Live access (excluded by default: uv run pytest -m network services/monitor) ----
 
 
 @pytest.mark.network
@@ -376,4 +376,4 @@ def test_real_law_search():
         pytest.skip('LAW_OC 없음')
     client = LawGoClient(oc)
     body = client.law_body(NEW_MST)
-    assert '퇴직소득' in json.dumps(body['법령']['제개정이유'], ensure_ascii=False)  # 응답은 {'법령': {...}}
+    assert '퇴직소득' in json.dumps(body['법령']['제개정이유'], ensure_ascii=False)  # the response is {'법령': {...}}

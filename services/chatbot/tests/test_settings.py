@@ -1,4 +1,5 @@
-# tests/test_settings.py  →  설정 객체 (lawbot.settings): 시작할 때 한 번 읽어 모두 검증, 틀린 값은 한꺼번에
+"""Settings object (lawbot.settings): read once at startup, validate everything, report all invalid values together."""
+
 import pytest
 
 from conftest import TEST_LLM_TOKEN, TEST_TOKEN
@@ -20,7 +21,7 @@ BASE = {
 
 
 def test_load_reads_given_mapping_only(env):
-    env.setenv('LAWBOT_PORT', 'x')  # 셸 환경이 틀려도 넘긴 값만 읽는다
+    env.setenv('LAWBOT_PORT', 'x')  # reads only the values passed in, even if the shell environment is wrong
     s = settings.load(BASE, web=True)
     assert s.port == 27000 and s.auth == ('tester', 'test-only-pw') and s.model_server == 'http://127.0.0.1:65535'
     assert s.profile.name == 'v4' and s.profile.model.key == 'pro'
@@ -59,12 +60,12 @@ def test_all_errors_at_once_without_values(env):
     ):
         assert name in msg
     assert '설정 오류 5개' in msg and TEST_TOKEN not in msg
-    assert isinstance(e.value, ValueError) and isinstance(e.value, RuntimeError)  # 기존 호출부의 except와 맞음
+    assert isinstance(e.value, ValueError) and isinstance(e.value, RuntimeError)  # matches existing except clauses
 
 
 def test_web_only_values_not_required_for_tools(env):
     tool = {k: v for k, v in BASE.items() if k not in ('LAWBOT_USER', 'LAWBOT_PW', 'LAWBOT_PORT')}
-    s = settings.load(tool)  # 평가·점검 명령: 로그인·포트·동시 처리 수는 보지 않음
+    s = settings.load(tool)  # evaluation and check commands: login, port and concurrency are not checked
     assert s.auth is None and s.port is None
 
 
@@ -156,7 +157,7 @@ def test_load_app_uses_given_settings(env):
     s = settings.load(
         BASE | {'LAWBOT_MODEL_READ_TIMEOUT': '90', 'LAWBOT_RERANKER_ENABLED': '0', 'LAWBOT_DECREE_ENABLED': '0'}
     )
-    env.setenv('LAWBOT_MODEL_READ_TIMEOUT', '5')  # load_app은 받은 설정을 쓴다
+    env.setenv('LAWBOT_MODEL_READ_TIMEOUT', '5')  # load_app uses the settings it is given
     a = service.load_app(settings=s)
     assert a.settings is s and a.retriever.args[0][0].query_timeout.read == 90
     assert a.profile.model.key == 'pro'

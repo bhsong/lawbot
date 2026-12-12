@@ -1,3 +1,5 @@
+"""Tests for creating, migrating, backing up and restoring the chatbot database."""
+
 import hashlib
 import json
 import sqlite3

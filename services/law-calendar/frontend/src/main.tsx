@@ -1,3 +1,4 @@
+/** Entry point of the law calendar site. */
 import 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css'
 import './styles.css'
 import { StrictMode } from 'react'

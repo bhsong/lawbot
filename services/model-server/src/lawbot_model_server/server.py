@@ -1,6 +1,9 @@
-# lawbot_model_server/server.py  →  uv run lawbot-model-server
-# 127.0.0.1:<LAWBOT_MODEL_SERVER_PORT>에 먼저 열고(/health ready:false), 모델을 다 불러오면 요청을 받는다
-# 불러오기 실패는 종료 코드 1 (launchd KeepAlive가 ThrottleInterval 간격으로 다시 띄움)
+"""Model server: ``uv run lawbot-model-server``.
+
+Listens on 127.0.0.1:<LAWBOT_MODEL_SERVER_PORT> first (/health ready:false) and accepts requests once every
+model is loaded. A loading failure exits with status 1 (launchd KeepAlive restarts it after ThrottleInterval).
+"""
+
 import threading
 import time
 
@@ -14,7 +17,7 @@ log = logger('lawbot_model_server', 'model-server')
 
 
 def build_server(app, port):
-    """127.0.0.1 고정 (port 0이면 빈 포트). uvicorn 접근 로그 대신 api.Guard가 한 줄씩 (질문 내용 없음)"""
+    """Bind to 127.0.0.1 only (port 0 picks a free port). api.Guard logs one line per request instead of the uvicorn access log (no question text)."""
     return uvicorn.Server(
         uvicorn.Config(app, host=config.HOST, port=port, log_level='warning', access_log=False, lifespan='on')
     )
@@ -34,7 +37,7 @@ def load_models(app, cfg, registry_cls=Registry):
 
 def main():
     envfile.load()
-    cfg = config.load()  # 포트·토큰·모델 목록이 없으면 모델을 올리기 전에 실행 거부
+    cfg = config.load()  # refuse to run before loading models when the port, token or model list is missing
     app = api.create_app(
         cfg.token,
         commit=revision.git_commit(envfile.ROOT),

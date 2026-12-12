@@ -1,4 +1,4 @@
-# 기본 테스트: 실제 모델·비밀정보·외부 API 없이 실행 (실제 모델 테스트 -m models는 제외)
+# Default tests: run without real models, secrets or external APIs (real model tests, -m models, are excluded)
 name: CI
 
 on:
@@ -29,39 +29,39 @@ jobs:
         with:
           enable-cache: true
 
-      - name: 의존성 설치 (uv.lock 그대로)
+      - name: Install dependencies (exactly as uv.lock)
         run: uv sync --locked
 
-      - name: 문법 검사 (테스트가 import하지 않는 평가 스크립트 포함)
+      - name: Syntax check (including evaluation scripts that tests do not import)
         run: uv run python -m compileall -q services packages tools
 
-      - name: 독립 캘린더 API 설치
+      - name: Install the calendar API
         run: |
           uv pip install --no-deps -e services/law-calendar
           uv sync --locked --project services/law-calendar
 
-      - name: 독립 캘린더 API 타입 검사
+      - name: Type check the calendar API
         run: uv run pyright services/law-calendar/src && uv run python -m law_calendar.schema --check
 
-      - name: ERP 피드 생성기 설치·잠금·타입 검사
+      - name: Install, lock check and type check the ERP feed builder
         run: |
           uv lock --check --project services/erp-updates
           uv pip install --no-deps -e services/erp-updates
           uv run pyright services/erp-updates/src
 
-      - name: 수집 설정 서비스 설치·잠금·타입 검사
+      - name: Install, lock check and type check the source registry service
         run: |
           uv lock --check --project services/source-hub
           uv pip install --no-deps -e services/source-hub
           uv run pyright services/source-hub/src
 
-      - name: 린트 (ruff, 설정은 pyproject.toml)
+      - name: Lint (ruff, configured in pyproject.toml)
         run: uv run ruff check --output-format=github
 
-      - name: 포맷 검사 (고치려면 uv run ruff format)
+      - name: Format check (fix with uv run ruff format)
         run: uv run ruff format --check
 
-      - name: 타입 검사 (pyright, 범위는 pyproject.toml [tool.pyright])
+      - name: Type check (pyright, scope in pyproject.toml [tool.pyright])
         run: uv run pyright
         env:
           PYRIGHT_PYTHON_IGNORE_WARNINGS: '1'
@@ -74,43 +74,43 @@ jobs:
             services/chatbot/frontend/package-lock.json
             services/law-calendar/frontend/package-lock.json
 
-      - name: 새 화면 의존성 설치 (package-lock.json 그대로)
+      - name: Install frontend dependencies (exactly as package-lock.json)
         working-directory: services/chatbot/frontend
         run: npm ci
 
-      - name: 새 화면 타입 검사 (tsc)
+      - name: Type check the frontend (tsc)
         working-directory: services/chatbot/frontend
         run: npm run typecheck
 
-      - name: 새 화면 단위 테스트 (Vitest)
+      - name: Frontend unit tests (Vitest)
         working-directory: services/chatbot/frontend
         run: npm test
 
-      - name: 새 화면 빌드 (대역 E2E가 dist를 씀)
+      - name: Build the frontend (stub E2E uses dist)
         working-directory: services/chatbot/frontend
         run: npm run build
 
-      - name: 독립 캘린더 의존성 설치
+      - name: Install calendar frontend dependencies
         working-directory: services/law-calendar/frontend
         run: npm ci
 
-      - name: 독립 캘린더 타입 검사·단위 테스트·빌드
+      - name: Type check, unit test and build the calendar frontend
         working-directory: services/law-calendar/frontend
         run: npm run typecheck && npm test && npm run build
 
-      - name: 브라우저 캐시 (브라우저 E2E e2e_stub용 Chromium)
+      - name: Browser cache (Chromium for the e2e_stub browser tests)
         uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('uv.lock') }}
 
-      - name: Chromium 설치 (playwright 버전은 uv.lock 그대로)
+      - name: Install Chromium (playwright version from uv.lock)
         run: uv run playwright install --with-deps chromium
 
-      - name: 테스트 (브라우저 E2E 대역 e2e_stub 포함, 실제 모델 e2e_live 제외)
+      - name: Tests (including stub browser E2E e2e_stub, excluding real model e2e_live)
         run: uv run pytest --junitxml=pytest-report.xml
 
-      - name: 테스트 결과 업로드
+      - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v7
         with:
@@ -118,4 +118,4 @@ jobs:
           path: |
             pytest-report.xml
             results/e2e_stub/
-          if-no-files-found: ignore   # results/e2e_stub/는 e2e_stub가 실패했을 때만 생김 (스크린샷·화면 HTML·프로세스 출력·요청 로그)
+          if-no-files-found: ignore   # results/e2e_stub/ exists only when e2e_stub fails (screenshots, page HTML, process output, request logs)

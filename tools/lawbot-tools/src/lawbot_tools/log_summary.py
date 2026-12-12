@@ -1,6 +1,9 @@
-# src/lawbot_tools/log_summary.py  →  uv run python -m lawbot_tools.log_summary [로그 파일] [--caller lawbot-app] [--since 2026-11-01]
-# 웹앱 요청 로그(JSONL, service.log_request)를 요약한다: 상태별 건수, 단계별 시간 중앙값·p95(성공 요청), 오류 유형별 건수
-# 로그에는 질문 원문·답변이 없다. 모델을 올리지 않는다
+"""Summarize the request log: ``uv run python -m lawbot_tools.log_summary [log file] [--caller lawbot-app] [--since 2026-11-01]``.
+
+Summarizes the web app request log (JSONL, service.log_request): counts by status, median and p95 per stage
+(successful requests) and counts by error type. The log contains no question or answer text; no model is loaded.
+"""
+
 import argparse
 import json
 from pathlib import Path
@@ -11,14 +14,14 @@ from lawbot.service import MS_FIELDS, REQUEST_LOG_DIR, request_log_path
 
 
 def log_files(path):
-    """요약할 파일 목록: 기본 폴더면 월별 파일과 옛 requests.jsonl 모두, 아니면 그 파일 하나"""
+    """Files to summarize: monthly files and the old requests.jsonl for the default folder, otherwise that one file."""
     if path.is_dir():
         return sorted(path.glob('requests*.jsonl'))
     return [path] if path.is_file() else []
 
 
 def load(path):
-    """JSONL(파일 또는 기본 폴더) → DataFrame. 깨진 줄(쓰는 중에 멈춘 마지막 줄 등)은 건너뛰고 개수를 함께 돌려준다"""
+    """JSONL (a file or the default folder) -> DataFrame. Skips broken lines (e.g. a last line cut off while writing) and returns their count too."""
     rows, bad = [], 0
     for line in (x for f in log_files(path) for x in f.read_text(encoding='utf-8').splitlines()):
         if not line.strip():
@@ -31,13 +34,13 @@ def load(path):
 
 
 def summarize(d):
-    """요약 줄 목록"""
+    """Summary lines."""
     out = [f'요청 {len(d)}건 · ' + ' · '.join(f'{k} {v}' for k, v in d['status'].value_counts().items())]
     ok = d[d['status'] == 'ok']
     for (mode, model), g in ok.groupby(['mode', 'model']):
         out.append(f'[{mode} · {model}] 성공 {len(g)}건')
         for k in MS_FIELDS:
-            if f'{k}_ms' not in g:  # 하위법령 필드가 생기기 전 로그 (decree_search_ms 등)
+            if f'{k}_ms' not in g:  # logs from before the decree fields existed (decree_search_ms, etc.)
                 continue
             s = g[f'{k}_ms'].dropna()
             if len(s):

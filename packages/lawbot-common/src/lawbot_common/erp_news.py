@@ -66,6 +66,8 @@ class NewsAgencySnapshot(BaseModel):
 
 
 class NewsSnapshot(BaseModel):
+    """Public news snapshot: items per agency, with official links only and no items for hometax or law.go.kr."""
+
     model_config = ConfigDict(extra='forbid')
 
     schemaVersion: Literal[1]

@@ -13,6 +13,7 @@ SERVICE = Path(__file__).resolve().parents[2]
 
 
 def parser() -> argparse.ArgumentParser:
+    """Build the erp-updates command-line parser."""
     p = argparse.ArgumentParser(prog='erp-updates', description=__doc__)
     p.add_argument('--data', type=Path, default=SERVICE / 'data', help='ERP-only data folder (SQLite and PDFs)')
     p.add_argument('--config', type=Path, default=SERVICE / 'config/sources.yaml')
@@ -62,6 +63,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def run(args: argparse.Namespace, conn) -> int:
+    """Run one erp-updates command and return the exit code."""
     if args.command == 'collect':
         found, errors = sources.collect(load_config(args.config), args.repos)
         created = store.save(conn, found)
@@ -112,6 +114,7 @@ def load_config(path: Path) -> list[sources.Source]:
 
 
 def run_rules(args: argparse.Namespace, conn) -> int:
+    """Run the ERP rule commands (sources, history, review, export) and return the exit code."""
     try:
         if args.command == 'rule-sources':
             rows = conn.execute(

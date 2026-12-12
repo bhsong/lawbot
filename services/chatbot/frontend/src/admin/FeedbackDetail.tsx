@@ -3,6 +3,7 @@ import { decisionLabels, verdictLabels } from './types'
 
 const articleStatus = { same: '동일', changed: '변경', missing: '현재 조문 없음' }
 
+/** Read-only feedback detail: question, answers, earlier reviews and corpus checks. */
 export function FeedbackDetail({ detail }: { detail: FeedbackDetailData }) {
   const { feedback, reviews, promotions, checks } = detail
   const { corpus, overlap } = checks

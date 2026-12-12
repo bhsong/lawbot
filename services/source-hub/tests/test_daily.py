@@ -1,3 +1,5 @@
+"""Tests for the daily collection run and calendar publishing."""
+
 import json
 import os
 import shutil

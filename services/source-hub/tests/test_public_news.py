@@ -1,3 +1,5 @@
+"""Tests for the public news snapshot and its review rules."""
+
 import json
 from datetime import timedelta
 

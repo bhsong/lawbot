@@ -355,6 +355,7 @@ def test_leakage_blocks_original_and_corrected(db, admin, question, correction, 
     assert listed[0]['warnings'] == [code, 'corpus_changed']
 
 
+@pytest.mark.dataset
 def test_db_and_csv_protect_same_questions(db):
     from collections import Counter
 

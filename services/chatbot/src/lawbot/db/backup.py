@@ -1,3 +1,5 @@
+"""Online, integrity-checked backup and restore of the chatbot SQLite database."""
+
 from pathlib import Path
 
 from lawbot.db.connection import check_db_path, connect, new_database

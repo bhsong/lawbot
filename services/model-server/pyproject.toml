@@ -1,7 +1,7 @@
 [project]
 name = "lawbot-model-server"
 version = "0.1.0"
-description = "OpenAI 호환 로컬 모델 서버 (FastAPI · MLX · sentence-transformers): embeddings·rerank"
+description = "OpenAI-compatible local model server (FastAPI · MLX · sentence-transformers): embeddings and rerank"
 authors = [
     { name = "bhsong", email = "sbh3003@gmail.com" }
 ]
@@ -17,7 +17,7 @@ dependencies = [
 ]
 
 [project.scripts]
-# 레포 최상위에서 uv run lawbot-model-server
+# Run from the repo root with uv run lawbot-model-server
 lawbot-model-server = "lawbot_model_server.server:main"
 
 [tool.uv.sources]

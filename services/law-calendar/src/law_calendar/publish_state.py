@@ -58,6 +58,7 @@ def private_directory() -> Path:
 
 @contextmanager
 def checked_file(path: Path, flags: int, *, private: bool = True) -> Iterator[int]:
+    """Open a regular file owned by this user, with one link and the expected mode, and yield its descriptor."""
     fd = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     try:
         info = os.fstat(fd)

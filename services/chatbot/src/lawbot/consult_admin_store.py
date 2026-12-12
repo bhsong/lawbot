@@ -19,6 +19,7 @@ def _where(filters):
 
 
 def list_consults(db, filters, limit, cursor):
+    """Return one page of consults (newest first) and the cursor for the next page."""
     where, args = _where(filters)
     if cursor is not None:
         where += ' AND (created_at, id) < (?, ?)'
@@ -46,6 +47,7 @@ def _body(value: bytes | None):
 
 
 def detail(db, consult_id):
+    """Return a consult with its steps, model calls and redaction counts, or None when it does not exist."""
     with connect(db) as conn:
         conn.row_factory = sqlite3.Row
         conn.execute('BEGIN')

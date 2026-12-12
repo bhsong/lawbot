@@ -1,9 +1,13 @@
-# lawbot/check_deploy.py  →  uv run python -m lawbot.check_deploy
-# 웹앱이 쓸 조문 CSV·매니페스트·system·검색 설정과 웹앱 포트를 검사하고, 모델 서버에 접속해 필요한 모델 id가 있는지 본다
-# 모델 폴더(양자화·어댑터·토크나이저) 검사는 모델 서버 쪽: uv run python -m lawbot_model_server.check
-# 실패 항목이 있으면 종료 코드 1
+"""Deployment check: ``uv run python -m lawbot.check_deploy``.
+
+Checks the article CSV, manifest, system prompt, retrieval settings and port the web app will use, then
+connects to the model server to confirm the required model ids are served. Model folders (quantization,
+adapters, tokenizer) are checked on the model server side: ``uv run python -m lawbot_model_server.check``.
+Exits with status 1 when any check fails.
+"""
 # pyright: reportAttributeAccessIssue=false, reportCallIssue=false, reportArgumentType=false, reportOptionalMemberAccess=false
-# ↑ 배포 점검: pandas 필터 결과를 ndarray로 잘못 추론 (pandas 타입 선언 한계). 이 파일의 다른 검사는 그대로
+# the pyright line above: pandas stubs wrongly infer filter results as ndarray; other checks in this file still apply
+
 import argparse
 import asyncio
 import hashlib
@@ -21,12 +25,15 @@ from lawbot_common.llm_endpoint import endpoint
 from lawbot_common.model_use import mark_use
 from lawbot_common.readiness import ReadinessError
 
-EXPECTED_ARTICLES = 415  # 법률 조문 수 (매니페스트가 없을 때 기준. 있으면 매니페스트의 법률 수: lawbot-reindex로 바뀜)
-EXPECTED_DECREE = {'시행령': 273, '시행규칙': 124}  # 하위법령을 켰을 때 812조문 CSV의 하위법령 수
+# number of law articles when there is no manifest (with a manifest, its law count; lawbot-reindex updates it)
+EXPECTED_ARTICLES = 415
+# decree counts in the v4 812-article CSV when decree attachment is on
+EXPECTED_DECREE = {'시행령': 273, '시행규칙': 124}
 DECREE_COLUMNS = {'kind', 'parent_law', 'article_no'}
 COLUMNS = {'law', 'article_id', 'title', 'deleted', 'text'}
 ARTICLE_NO = (
-    r'(?:부칙<제\d+호>)?제\d+조(?:의\d+)?'  # 조문 번호. 부칙 특례 행은 '부칙<제N호>제M조' (lawbot-build-articles)
+    # article number; supplementary special-case rows are '부칙<제N호>제M조' (lawbot-build-articles)
+    r'(?:부칙<제\d+호>)?제\d+조(?:의\d+)?'
 )
 
 
@@ -35,6 +42,7 @@ def _read_articles(articles):
 
 
 def check_articles(p, out, part=None):
+    """Check the article CSV: required columns, expected law article count, duplicates and the manifest sha256."""
     if part is None and not p.articles.is_file():
         return out.append(('FAIL', f'조문 CSV 없음: {p.articles}'))
     articles = part.data if part else p.articles
@@ -45,11 +53,12 @@ def check_articles(p, out, part=None):
     live = law[law['deleted'] == 0]
     key = ['law', 'article_id']
     dup = live[live.duplicated(key, keep=False)]
-    n_law = int((live['kind'] == '법률').sum()) if 'kind' in live else len(live)  # 검색기는 kind로 법률만 법률 인덱스에
+    # the retriever indexes only kind == law rows as laws
+    n_law = int((live['kind'] == '법률').sum()) if 'kind' in live else len(live)
     m = part.manifest if part else manifest.load(p.articles)
     expected = ((m or {}).get('articles_by_kind') or {}).get(manifest.DEFAULT_KIND, EXPECTED_ARTICLES)
     n_ok = n_law == expected
-    if 'kind' in live:  # 812조문 CSV (하위법령 첨부)
+    if 'kind' in live:  # v4 812-article CSV (with decrees attached)
         out.append(
             (
                 'OK' if n_ok else 'FAIL',
@@ -66,9 +75,10 @@ def check_articles(p, out, part=None):
         )
     if len(dup):
         out.append(('FAIL', f'중복 조문 {len(dup)}행: {dup[key].head().values.tolist()}'))
-    nums = live['article_no'] if 'article_no' in live else live['article_id']  # retriever와 같은 규칙
+    nums = live['article_no'] if 'article_no' in live else live['article_id']  # same rule as the retriever
     bad = nums[~nums.astype(str).str.fullmatch(ARTICLE_NO)]
-    if len(bad):  # 법령명이 붙은 번호는 검색 문서·인용 대조에서 법령명이 두 번 들어감
+    # numbers already prefixed with a law name would repeat the name in search documents and citation checks
+    if len(bad):
         out.append(
             (
                 'FAIL',
@@ -80,7 +90,10 @@ def check_articles(p, out, part=None):
 
 
 def check_decree(p, out, release=None, *, skip_articles=False):
-    """하위법령 첨부 설정과 812조문 CSV: 종류별 수, parent_law, 법률 415행이 415조문 CSV와 같은지(법률 검색이 같다는 전제)"""
+    """Decree attachment settings and the v4 812-article CSV.
+
+    Checks counts by kind, parent_law, and that the 415 law rows equal the 415-article CSV (so law retrieval is unchanged).
+    """
     try:
         dc = deploy.decree(p)
     except ValueError as e:
@@ -110,7 +123,7 @@ def check_decree(p, out, release=None, *, skip_articles=False):
     by_kind = (m or {}).get('articles_by_kind') or {}
     expected = {
         k: v for k, v in by_kind.items() if k != manifest.DEFAULT_KIND
-    } or EXPECTED_DECREE  # 갱신된 데이터는 매니페스트 수
+    } or EXPECTED_DECREE  # updated data uses the manifest counts
     out.append(('OK' if got == expected else 'FAIL', f'하위법령 조문 {got} (기대 {expected})'))
     laws = set(live.loc[live['kind'] == '법률', 'law'])
     orphan = live[(live['kind'] != '법률') & ~live['parent_law'].isin(laws)]
@@ -146,9 +159,12 @@ def check_decree(p, out, release=None, *, skip_articles=False):
 
 
 def check_manifest(p, out, part=None):
-    """조문 CSV가 매니페스트(조문 수·sha256)와 같은지. 웹앱(load_app)은 FAIL이면 시작을 거부한다"""
+    """Check that the article CSV matches its manifest (article count and sha256).
+
+    The web app (load_app) refuses to start on FAIL.
+    """
     if part is None and not p.articles.is_file():
-        return  # check_articles가 FAIL
+        return  # check_articles reports FAIL
     m = part.manifest if part else manifest.load(p.articles)
     if m is None:
         return out.append(('FAIL' if p.name == 'v5' else 'WARN', f'매니페스트 없음: {manifest.path_for(p.articles)}'))
@@ -176,7 +192,7 @@ def check_system(p, out):
 
 
 def check_reranker(p, out):
-    """리랭커 설정 (켜져 있으면 후보 수와 모델 id. 모델 폴더는 모델 서버 점검)"""
+    """Reranker settings (when enabled, candidate count and model id; model folders are checked by the model server)."""
     try:
         rr = deploy.reranker(p)
     except ValueError as e:
@@ -235,7 +251,7 @@ def check_model_server(p, out, *, wake=False):
     out.append(('OK', f'생성 API: {"외부" if external else "로컬"}'))
     try:
         rr = deploy.reranker(p)
-    except ValueError:  # check_reranker가 FAIL로 알림
+    except ValueError:  # check_reranker reports FAIL
         rr = None
     missing = service.missing_models(available, p, rr, chat_available=chat_available)
     out.extend(
@@ -253,6 +269,7 @@ def check_model_server(p, out, *, wake=False):
 
 
 def run(*, wake=False):
+    """Run every deployment check and return the (level, message) lines; ``wake`` starts the model server first."""
     p = get_profile()
     out = [('INFO', f'프로필 {p.name}: {p.title}')]
     model_checks = []

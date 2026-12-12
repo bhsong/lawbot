@@ -1,5 +1,5 @@
-# tests/test_security.py  →  uv run pytest
-# 모델·네트워크 없이 보안 설정만 검사 (env 픽스처·set_auth는 conftest.py)
+"""Security settings only, without models or network (the env fixture and set_auth are in conftest.py)."""
+
 import subprocess
 import sys
 
@@ -9,7 +9,7 @@ from conftest import set_auth
 from lawbot import security
 
 
-# 정상 설정
+# valid settings
 def test_valid_config(env):
     set_auth(env)
     assert security.SERVER_NAME == '127.0.0.1'
@@ -22,7 +22,7 @@ def test_username_is_stripped(env):
     assert security.auth()[0] == 'tester'
 
 
-# 잘못된 설정
+# invalid settings
 @pytest.mark.parametrize(
     'user,pw,missing',
     [
@@ -54,17 +54,17 @@ def test_error_does_not_leak_password(env):
     assert 'secret-should-not-appear' not in str(e.value)
 
 
-# 로컬 전용 설정 (주소를 바꾸는 환경 변수 무시: test_pipeline.test_app_launches_local_only)
+# local-only settings (environment variables that change the address are ignored: test_pipeline.test_app_launches_local_only)
 def test_no_model_libraries_loaded():
-    # security 모듈은 모델·UI 라이브러리를 끌어오지 않아야 함
-    # 다른 테스트가 같은 프로세스에서 이미 import했을 수 있으므로 새 인터프리터에서 확인
+    # the security module must not pull in model or UI libraries
+    # another test in the same process may already have imported them, so check in a fresh interpreter
     mods = ('lawbot.web', 'lawbot.retriever', 'lawbot.llm', 'sentence_transformers', 'mlx_lm', 'torch', 'fastapi')
     code = f'import sys, lawbot.security\nprint(",".join(m for m in {mods!r} if m in sys.modules))'
     out = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, check=True)
     assert out.stdout.strip() == ''
 
 
-# 웹앱 포트 (LAWBOT_PORT) · 인스턴스 이름 (LAWBOT_INSTANCE)
+# web app port (LAWBOT_PORT) and instance name (LAWBOT_INSTANCE)
 from conftest import free_port
 
 

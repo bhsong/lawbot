@@ -1,3 +1,5 @@
+"""Tests for the weekly holiday pay and minimum wage calculators."""
+
 import json
 from pathlib import Path
 

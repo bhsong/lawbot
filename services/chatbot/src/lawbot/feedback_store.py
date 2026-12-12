@@ -109,6 +109,7 @@ def overlap_of(index, feedback, review):
 
 
 def list_feedback(path, index, *, current_sha, current_version, status, label, reason, q, limit, cursor):
+    """Return one page of feedback (latest per turn, newest first) with review status, filtered as requested."""
     from lawbot.qa_rules import latest_rows
 
     with connect(path) as conn:
@@ -172,6 +173,7 @@ def list_feedback(path, index, *, current_sha, current_version, status, label, r
 
 
 def feedback_detail(path, feedback_id):
+    """Return a feedback with its turn's reviews and promotions, or None when it does not exist."""
     with connect(path) as conn:
         conn.execute('BEGIN')
         rows = _rows(conn, 'SELECT * FROM feedbacks WHERE feedback_id=?', (feedback_id,))
@@ -207,6 +209,8 @@ class StoreError(Exception):
 
 @dataclass(frozen=True)
 class Mutation:
+    """Idempotency record of one admin write: replays the stored response for a repeated key."""
+
     actor: str
     endpoint: str
     key: str
@@ -302,6 +306,7 @@ def _review_overlap(conn, index, articles, feedback_id, review):
 
 
 def save_review(path, index, articles, mutation, feedback_id, review):
+    """Store a review of a feedback (idempotent) and return (status code, result)."""
     rejected = None
     with connect(path) as conn:
         if (saved := mutation.receipt(conn)) is not None:
@@ -466,6 +471,7 @@ def promote_up(path, index, articles, mutation, ids):
 
 
 def promote_down(path, index, articles, mutation, feedback_id, review):
+    """Promote a thumbs-down feedback with its reviewed answer to an evaluation question (idempotent, retried on races)."""
     for _ in range(5):
         with connect(path) as conn:
             if (saved := mutation.receipt(conn)) is not None:
@@ -489,6 +495,7 @@ def promote_down(path, index, articles, mutation, feedback_id, review):
 
 
 def revoke(path, mutation, promotion_id, note):
+    """Revoke an active promotion and retire its evaluation question (idempotent)."""
     at = _now()
     with connect(path, write=True) as conn, transaction(conn):
         if (saved := mutation.receipt(conn)) is not None:

@@ -1,3 +1,5 @@
+"""Tests for finding amounts in answer text."""
+
 import pytest
 
 from lawbot.calc_numbers import amount_spans

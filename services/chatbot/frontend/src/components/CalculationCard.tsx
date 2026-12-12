@@ -7,6 +7,7 @@ function formatValue(value: number | string, unit?: string) {
   return typeof value === 'number' ? `${numberFormat.format(value)}${unit ?? '원'}` : value + (unit ?? '')
 }
 
+/** Calculation result card (inputs, steps and results) or the calculator's guidance message. */
 export function CalculationCard({ calculation, check }: { calculation: Calculation; check?: CalculationCheck }) {
   if (calculation.status !== 'calculated') {
     return (

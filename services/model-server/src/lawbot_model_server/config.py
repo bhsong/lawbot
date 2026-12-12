@@ -1,6 +1,10 @@
-# lawbot_model_server/config.py  →  모델 서버 설정 (.env의 LAWBOT_* 중 서버가 읽는 값). 모델 라이브러리를 import하지 않음
-# 주소는 127.0.0.1 고정, 포트는 LAWBOT_MODEL_SERVER_PORT (코드 기본값 없음), 토큰은 LAWBOT_MODEL_TOKEN (16자 이상)
-# Served embedding/rerank models use comma-separated id=path entries relative to the repository root.
+"""Model server settings (the LAWBOT_* values in .env that the server reads); imports no model library.
+
+The address is fixed to 127.0.0.1, the port is LAWBOT_MODEL_SERVER_PORT (no default in code) and the token is
+LAWBOT_MODEL_TOKEN (at least 16 characters).
+Served embedding/rerank models use comma-separated id=path entries relative to the repository root.
+"""
+
 import os
 import re
 from dataclasses import dataclass
@@ -9,7 +13,7 @@ from pathlib import Path
 from lawbot_common.ports import parse_port
 from lawbot_model_server.envfile import ROOT
 
-HOST = '127.0.0.1'  # 고정값: 설정으로 바꾸지 않음 (질문이 맥 밖으로 나가지 않게)
+HOST = '127.0.0.1'  # fixed: not configurable (so questions never leave the machine)
 TOKEN_MIN = 16
 KINDS = {'embedding': 'LAWBOT_SERVE_EMBEDDING', 'rerank': 'LAWBOT_SERVE_RERANK'}
 MODEL_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:-]{0,63}')
@@ -17,9 +21,9 @@ MODEL_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:-]{0,63}')
 
 @dataclass(frozen=True)
 class ModelEntry:
-    id: str  # API의 model 값
+    id: str  # the API's model value
     kind: str  # 'embedding' / 'rerank'
-    path: Path  # 로컬 모델 폴더 (절대 경로)
+    path: Path  # local model folder (absolute path)
 
 
 @dataclass(frozen=True)
@@ -37,7 +41,7 @@ def port():
 
 
 def token():
-    """값은 출력하지 않는다"""
+    """Values are never printed."""
     value = (os.environ.get('LAWBOT_MODEL_TOKEN') or '').strip()
     if len(value) < TOKEN_MIN:
         raise RuntimeError(
@@ -52,7 +56,7 @@ def _path(value):
 
 
 def parse_models(kind, value):
-    """'id=경로,id=경로' → ModelEntry 목록"""
+    """'id=path,id=path' -> list of ModelEntry."""
     name, out = KINDS[kind], []
     for item in (value or '').split(','):
         item = item.strip()
@@ -77,6 +81,6 @@ def models():
 
 
 def load():
-    """포트·토큰을 먼저 확인한다 (모델을 올리기 전에 실행 거부)"""
+    """Check port and token first (refuse to run before loading models)."""
     p, t = port(), token()
     return Config(p, t, models())

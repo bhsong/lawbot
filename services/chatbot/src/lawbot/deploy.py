@@ -1,11 +1,13 @@
-# Web app deployment profiles pair a retrieval corpus with one answer model.
+"""Web app deployment profiles pair a retrieval corpus with one answer model."""
+
 import os
 from dataclasses import dataclass
 from pathlib import Path
 
 from lawbot import paths
 
-MAX_SEQ = 2304  # 법률 조문 인코딩 최대 토큰 (v4 최장 2,088토큰을 256 단위로 올림, v4 노트북 규칙)
+# max tokens for encoding a law article (longest v4 article, 2,088 tokens, rounded up to a multiple of 256)
+MAX_SEQ = 2304
 
 
 @dataclass(frozen=True)
@@ -17,11 +19,11 @@ class ModelSpec:
 
 @dataclass(frozen=True)
 class Profile:
-    name: str  # 'v4' / 'v5' (요청 로그·피드백 기록에 남김)
-    title: str  # 웹앱 제목
-    articles: Path  # 조문 CSV
-    emb_model: str  # 검색 임베딩 모델 id (모델 서버 /v1/embeddings)
-    max_seq: int  # 조문 인코딩 최대 토큰
+    name: str  # 'v4' / 'v5' (stored in request logs and feedback records)
+    title: str  # web app title
+    articles: Path  # article CSV
+    emb_model: str  # retrieval embedding model id (model server /v1/embeddings)
+    max_seq: int  # max tokens for encoding an article
     system_file: Path  # System prompt for the selected corpus profile.
     model: ModelSpec
 
@@ -31,7 +33,7 @@ def _model(name, default, env):
 
 
 def _positive_int(name, default, env):
-    """양의 정수 설정 (없으면 default)"""
+    """Positive integer setting (``default`` when unset)."""
     raw = (env.get(name) or '').strip() or str(default)
     if not raw.isdigit() or int(raw) < 1:
         raise ValueError(f'{name}는 1 이상의 정수: {raw!r}')
@@ -39,7 +41,10 @@ def _positive_int(name, default, env):
 
 
 def _path(name, default, env):
-    """환경 변수가 있으면 그 경로 (조문 CSV·system 파일). 상대 경로는 레포 최상위 기준 절대 경로로 바꾼다"""
+    """Return the path from the environment variable if set (article CSV, system file).
+
+    Relative paths are resolved against the repo root.
+    """
     p = Path(env.get(name) or default).expanduser()
     return p if p.is_absolute() else paths.ROOT / p
 
@@ -84,12 +89,16 @@ def get_profile(env=None) -> Profile:
 
 @dataclass(frozen=True)
 class RerankerConfig:
-    model: str  # 리랭커 모델 id (모델 서버 /v1/rerank, Qwen3-Reranker-4B)
-    candidates: int  # 리랭커에 넘길 임베딩 상위 후보 수 (v4 실험 10). 최종 조문 수는 service.TOP_K
+    model: str  # reranker model id (model server /v1/rerank, Qwen3-Reranker-4B)
+    # embedding top candidates passed to the reranker (10 in the v4 experiment); the final article count is service.TOP_K
+    candidates: int
 
 
 def reranker(profile, env=None):
-    """LAWBOT_RERANKER_ENABLED=1이면 리랭커 설정, 아니면 None (기본 꺼짐: 임베딩 상위 3개를 그대로 씀)"""
+    """Return reranker settings when LAWBOT_RERANKER_ENABLED=1, otherwise None.
+
+    Off by default: the embedding top 3 are used as is.
+    """
     env = os.environ if env is None else env
     flag = env.get('LAWBOT_RERANKER_ENABLED', '0')
     if flag not in ('0', '1'):
@@ -102,25 +111,29 @@ def reranker(profile, env=None):
     return RerankerConfig(_model('LAWBOT_RERANK_MODEL', 'qwen3-reranker-4b', env), int(raw))
 
 
-# ---- 시행령·시행규칙(하위법령) 첨부 (docs/archives/decree-attach.md) ----
-# 법률 검색(임베딩 10 → 리랭커 → 3개)은 그대로 두고, 하위법령 397개를 따로 임베딩 10 → 같은 리랭커 → 필터 → 최대 k개 첨부
-# 필터(val로 고른 same1+other0.9): 법률 1위와 같은 법의 하위법령은 그대로, 다른 법은 리랭커 점수 ≥ τ일 때만 (lawbot.decree)
-DECREE_CANDIDATES = 10  # 하위법령 임베딩 후보 수 (실험과 같음)
-DECREE_MAX_SEQ = 3072  # 하위법령 인코딩 최대 토큰 (최장 3,017토큰 · 실험과 같음). 법률은 프로필 max_seq 그대로
-# 다른 조문 CSV는 LAWBOT_MAX_SEQ·LAWBOT_DECREE_MAX_SEQ (lawbot-max-seq가 같은 규칙으로 계산, v5: 4,352 · 5,120)
+# ---- Decree (enforcement decree and rule) attachment ----
+# Law retrieval (embedding top 10 -> reranker -> 3) is unchanged; the 397 decree articles go separately through embedding top 10 -> the same reranker -> filter -> at most k attached
+# Filter (same1+other0.9, chosen on val): decrees of the same law as the top law article pass; other laws pass only when the reranker score >= tau (lawbot.decree)
+DECREE_CANDIDATES = 10  # decree embedding candidates (same as the experiment)
+# max tokens for encoding a decree article (longest 3,017 tokens, same as the experiment); laws keep the profile max_seq
+DECREE_MAX_SEQ = 3072
+# other article CSVs use LAWBOT_MAX_SEQ and LAWBOT_DECREE_MAX_SEQ (lawbot-max-seq computes them with the same rule; v5: 4,352 and 5,120)
 DECREE_TAU, DECREE_K = 0.9, 2
 
 
 @dataclass(frozen=True)
 class DecreeConfig:
-    tau: float  # 다른 법 하위법령이 통과할 리랭커 점수
-    k: int  # 최대 첨부 수
+    tau: float  # reranker score a decree of another law needs to pass
+    k: int  # maximum number of attached decrees
     candidates: int = DECREE_CANDIDATES
     max_seq: int = DECREE_MAX_SEQ
 
 
 def decree_max_seq(env=None):
-    """하위법령 인코딩 최대 토큰 (LAWBOT_DECREE_MAX_SEQ, 없으면 DECREE_MAX_SEQ). 웹앱과 캐시(lawbot-reindex)가 같이 쓴다"""
+    """Max tokens for encoding decree articles (LAWBOT_DECREE_MAX_SEQ, else DECREE_MAX_SEQ).
+
+    Shared by the web app and the cache (lawbot-reindex).
+    """
     env = os.environ if env is None else env
     default = 5120 if profile_name(env) == 'v5' else DECREE_MAX_SEQ
     return _positive_int('LAWBOT_DECREE_MAX_SEQ', default, env)
@@ -135,8 +148,10 @@ def decree_enabled(env=None):
 
 
 def decree(profile, env=None):
-    """LAWBOT_DECREE_ENABLED=1이면 하위법령 첨부 설정, 아니면 None (기본 꺼짐: 법률 3개만)
-    리랭커 점수로 거르므로 리랭커가 꺼져 있으면 거부"""
+    """Return decree attachment settings when LAWBOT_DECREE_ENABLED=1, otherwise None.
+
+    Off by default (three law articles only). Rejected when the reranker is off, because filtering uses reranker scores.
+    """
     env = os.environ if env is None else env
     if not decree_enabled(env):
         return None

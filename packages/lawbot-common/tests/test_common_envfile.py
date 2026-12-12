@@ -1,4 +1,5 @@
-# tests/test_common_envfile.py  →  공통 .env 파서 (lawbot_common.envfile)와 세 서비스가 같은 규칙으로 읽는지
+"""Shared .env parser (lawbot_common.envfile) and that all three services read with the same rules."""
+
 import pytest
 
 from lawbot_common import envfile
@@ -31,7 +32,7 @@ def test_parse_rules():
 def test_parse_rejects_with_line_number_only(bad):
     with pytest.raises(ValueError, match='1번째 줄') as e:
         envfile.parse(bad + 'secretvalue', allowed=envfile.lawbot_keys)
-    assert 'secretvalue' not in str(e.value)  # 값은 오류에 넣지 않음
+    assert 'secretvalue' not in str(e.value)  # values are not included in errors
 
 
 def test_read_missing_file_is_none(tmp_path):
@@ -80,9 +81,9 @@ def test_monitor_env_file_rules(tmp_path, monkeypatch):
     monkeypatch.setattr(secrets, 'ENV_FILE', mon)
     for key in ('LAW_OC', 'DATA_GO_KR_KEY', 'LAW_MONITOR_SUMMARY_MODEL', 'LAWBOT_LLM_API_KEY'):
         monkeypatch.delenv(key, raising=False)
-    assert secrets.law_oc() == 'oc1' and secrets.get('DATA_GO_KR_KEY') is None  # 빈 값은 없음
+    assert secrets.law_oc() == 'oc1' and secrets.get('DATA_GO_KR_KEY') is None  # no empty values
     assert secrets.get('LAW_MONITOR_SUMMARY_MODEL') == 'm' and secrets.get('LAWBOT_LLM_API_KEY') == 't'
-    mon.write_text('LAWBOT_PW=x\n', encoding='utf-8')  # monitor .env에 웹앱 비밀번호는 적을 수 없음
+    mon.write_text('LAWBOT_PW=x\n', encoding='utf-8')  # the web app password cannot be set in the monitor .env
     with pytest.raises(ValueError, match='1번째 줄'):
         secrets.get('LAW_OC')
 

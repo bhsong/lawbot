@@ -68,6 +68,7 @@ def editions(conn: sqlite3.Connection, source_key: str, scope_id: str) -> list[s
 
 
 def check_confirmed(conn: sqlite3.Connection, review: Submission, rows: list[sqlite3.Row]) -> None:
+    """Check that a confirmed rule edition cites an approved official source revision and fits the existing timeline."""
     version = review.version
     assert isinstance(version, ErpRuleVersion)
     approved = conn.execute(
@@ -104,6 +105,7 @@ def check_confirmed(conn: sqlite3.Connection, review: Submission, rows: list[sql
 
 
 def record_review(conn: sqlite3.Connection, review: Submission, sources: list[Source], reviewer: str) -> None:
+    """Record a rule edition review (confirmed, recheck or withdrawn) in one write transaction."""
     if review.sourceKey not in {source.key for source in sources} or not reviewer.strip():
         raise store.StoreError('Use a registered ERP source key and reviewer')
     if review.decision == 'withdrawn' and not (review.reason or '').strip():
@@ -168,6 +170,7 @@ def history(conn: sqlite3.Connection, version_id: str) -> list[dict]:
 
 
 def build(conn: sqlite3.Connection, sources: list[Source]) -> RuleSnapshot:
+    """Build the ERP rule snapshot from reviewed editions, one entry per registered source."""
     # A plain export on an old DB has no rule reviews and preserves its legacy feed.
     results = {
         source.key: {

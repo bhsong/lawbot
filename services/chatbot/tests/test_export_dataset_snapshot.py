@@ -1,3 +1,5 @@
+"""Tests for exporting dataset snapshots and evaluating from them."""
+
 import codecs
 import csv
 import json
@@ -102,6 +104,7 @@ def add_promotion(db, name, *, verdict='correct', label='like', emb='train', sll
             retire_feedback_qa(conn, uid)
 
 
+@pytest.mark.dataset
 def test_v5_roundtrip_and_evaluation_consumers(corpus_db, tmp_path, monkeypatch):
     assert migrate(corpus_db, 'qa', '--set', 'v5') == 0
     assert migrate(corpus_db, 'qa', '--set', 'labor_eval') == 0
@@ -275,6 +278,7 @@ def test_unregistered_directory_and_tampered_snapshot_are_not_overwritten(corpus
     assert file.read_bytes() == b'tampered'
 
 
+@pytest.mark.dataset
 def test_export_keeps_a_single_read_snapshot(corpus_db, tmp_path, monkeypatch):
     from lawbot_tools import export_dataset_snapshot
 

@@ -31,6 +31,8 @@ Target = Literal['group', 'agency', 'source', 'law', 'law-part']
 
 
 class Source(BaseModel):
+    """One registered collection source and its policy settings."""
+
     model_config = ConfigDict(strict=True, extra='forbid', frozen=True, str_strip_whitespace=True)
 
     source_id: str = Field(pattern=r'^[a-z][a-z0-9_-]{1,79}$')
@@ -55,6 +57,7 @@ class Source(BaseModel):
 
     @model_validator(mode='after')
     def validate_source(self):
+        """Check the agency, adapter and mode combination and the policy settings."""
         if self.agency not in HOSTS or self.mode not in MODES.get(self.adapter, set()):
             raise ValueError('기관·수집 모드·어댑터 조합을 확인하세요')
         if self.adapter not in {self.agency, 'legacy', 'local'}:
@@ -75,6 +78,7 @@ class Source(BaseModel):
         return self
 
     def validate_url(self, value: str) -> None:
+        """Raise ValueError unless the URL is an https URL on the agency's official hosts with allowed query fields."""
         if re.search(r'[\s\\\x00-\x1f\x7f]', value):
             raise ValueError('공식 HTTPS URL을 입력하세요')
         url = urlsplit(value)

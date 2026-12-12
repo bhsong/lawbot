@@ -1,8 +1,11 @@
-# src/lawbot/feedback.py  →  답변 피드백(👍·깃발) 저장 (웹앱 쪽, B6)
-# 답변이 끝난 턴의 입력 전체(질문·참고 조문·system·답변 원문·판정·측정값)를 메모리에 두었다가,
-# Persist selected turns to the configured SQLite DB or legacy JSONL file.
-# Keep question text out of request and console logs.
-# 이 모듈은 웹 서버(fastapi)·모델 라이브러리(mlx·torch)를 import하지 않는다 (tests/test_feedback.py가 검사)
+"""Answer feedback (👍 and flag) storage on the web app side.
+
+Keeps the full input of each finished turn (question, context articles, system prompt, raw answer, verdicts,
+measurements) in memory. Persist selected turns to the configured SQLite DB or legacy JSONL file.
+Keep question text out of request and console logs. This module imports neither the web server (fastapi) nor
+model libraries (mlx, torch); tests/test_feedback.py checks this.
+"""
+
 import fcntl
 import hashlib
 import json
@@ -22,9 +25,9 @@ log = logger('lawbot', 'lawbot')
 
 DEFAULT_DIR = ROOT / 'feedback'  # .gitignore
 REASONS = {'검색 오류': 'retrieval', '답변 오류': 'answer', '불필요한 거절': 'false_refusal', '기타': 'other'}
-TURNS_PER_SESSION = 50  # 세션마다 최근 턴만 둔다 (메모리 상한)
-MAX_SESSIONS = 200  # 오래된 세션은 LRU로 버림
-DEDUP_S = 2.0  # 같은 답변에 같은 버튼이 이 안에 다시 오면(두 번 누름) 저장 안 함
+TURNS_PER_SESSION = 50  # keep only recent turns per session (memory limit)
+MAX_SESSIONS = 200  # old sessions are dropped in LRU order
+DEDUP_S = 2.0  # the same button on the same answer again within this window (double click) is not saved
 HIT_FIELDS = (
     'law',
     'article_id',
@@ -52,7 +55,7 @@ TIMING_FIELDS = (
 
 
 def enabled(env=None):
-    """LAWBOT_FEEDBACK: '0'(기본)·'1'만"""
+    """LAWBOT_FEEDBACK: only '0' (default) or '1'."""
     env = os.environ if env is None else env
     value = (env.get('LAWBOT_FEEDBACK') or '0').strip()
     if value not in ('0', '1'):
@@ -61,7 +64,7 @@ def enabled(env=None):
 
 
 def feedback_dir(env=None):
-    """LAWBOT_FEEDBACK_DIR (상대 경로는 레포 최상위 기준), 없으면 feedback/"""
+    """LAWBOT_FEEDBACK_DIR (relative to the repo root), else feedback/."""
     env = os.environ if env is None else env
     value = (env.get('LAWBOT_FEEDBACK_DIR') or '').strip()
     if not value:
@@ -71,15 +74,19 @@ def feedback_dir(env=None):
 
 
 def check_private(path, what='LAWBOT_FEEDBACK_DIR', folder=True):
-    """레포 안의 경로면 .gitignore에 걸리는지 확인한다 (공개 레포: 질문 원문이 든 파일은 커밋되면 안 됨)
-    레포 밖이면 그대로 통과. 걸리지 않거나 확인할 수 없으면 RuntimeError. folder=False면 path는 파일"""
+    """Check that a path inside the repo is covered by .gitignore.
+
+    The repo is public, so files containing question text must never be committed. Paths outside the
+    repo pass as is. Raises RuntimeError when the path is not ignored or cannot be checked.
+    With ``folder=False`` the path is a file.
+    """
     path = Path(path).resolve()
     root = ROOT.resolve()
     if path != root and root not in path.parents:
         return
     probe = (
         path / 'feedback_check.jsonl' if folder else path
-    )  # 아직 없는 폴더는 'feedback/' 같은 패턴에 안 걸려 안의 파일로 묻는다
+    )  # a folder that does not exist yet does not match patterns like 'feedback/', so ask about a file inside it
     try:
         r = subprocess.run(
             ['git', 'check-ignore', '-q', '--no-index', str(probe)], cwd=root, capture_output=True, timeout=10
@@ -89,7 +96,7 @@ def check_private(path, what='LAWBOT_FEEDBACK_DIR', folder=True):
             f'{what}가 .gitignore에 걸리는지 확인하지 못했습니다 ({type(e).__name__}). '
             '레포 밖의 절대 경로를 지정하세요.'
         ) from e
-    if r.returncode != 0:  # 1: 무시되지 않음, 128: git 오류 (레포가 아님 등)
+    if r.returncode != 0:  # 1: not ignored, 128: git error (not a repository, etc.)
         raise RuntimeError(
             f'{what}가 레포 안에서 .gitignore에 걸리지 않는 경로입니다: {path}. '
             '질문 원문이 커밋될 수 있어 실행을 거부합니다. 레포 밖의 절대 경로나 feedback/를 쓰세요.'
@@ -100,7 +107,7 @@ _commit = None
 
 
 def commit():
-    """레포의 git rev-parse HEAD (처음 한 번만). 알 수 없으면 None"""
+    """Return the repo's git rev-parse HEAD (computed once), or None when unknown."""
     global _commit
     if _commit is None:
         try:
@@ -128,14 +135,14 @@ def from_env(env=None, *, db: Path | None = None):
     return Feedback(d)
 
 
-# ---- 턴 기록 ----
+# ---- Turn records ----
 def turn_id(session, n, request_id):
-    """세션 + assistant 순번 + 요청 id의 해시. 재시도로 같은 순번에 새 답이 나오면 다른 turn_id"""
+    """Hash of session + assistant index + request id; a retry that produces a new answer at the same index gets a new turn_id."""
     return hashlib.sha256(f'{session}:{n}:{request_id}'.encode()).hexdigest()[:16]
 
 
 def cite_details(app, raw, hits):
-    """B1 판정: [{law, article_id, verdict}] (판정에 실패하면 None)"""
+    """Citation verdicts as [{law, article_id, verdict}] (None when checking fails)."""
     try:
         from lawbot import citation
 
@@ -148,7 +155,7 @@ def cite_details(app, raw, hits):
 
 
 def jsonable(v):
-    """numpy 값 → 파이썬 값 (검색 결과의 점수·순위)"""
+    """numpy value -> Python value (scores and ranks of hits)."""
     return v.item() if hasattr(v, 'item') else v
 
 
@@ -158,7 +165,7 @@ def decree_settings(app):
 
 
 def turn_record(app, question, hits, raw, shown, st):
-    """저장할 한 턴 (label·reason·feedback_id·ts·turn_id는 저장할 때 붙인다)"""
+    """One turn to save (label, reason, feedback_id, ts and turn_id are added when saving)."""
     release_id = getattr(app, 'corpus_release_id', None)
     m = manifest.for_app(app)
     system = st.get('_system')
@@ -209,14 +216,14 @@ class Feedback:
     def __init__(self, folder=DEFAULT_DIR, *, db: Path | None = None):
         self.folder = Path(folder)
         self.db = db
-        self.turns = OrderedDict()  # session → OrderedDict(assistant 순번 → (turn_id, 기록))
-        self.recent = {}  # (turn_id, liked) → 마지막으로 받은 시각
-        self.counts = OrderedDict()  # session → 다음 순번
+        self.turns = OrderedDict()  # session -> OrderedDict(assistant index -> (turn_id, record))
+        self.recent = {}  # (turn_id, liked) -> last time received
+        self.counts = OrderedDict()  # session -> next index
         self.lock = threading.Lock()
         self.write_lock = threading.Lock()
 
     def remember(self, session, n, record):
-        """답변이 끝난 턴을 둔다. 같은 순번(재시도·실행 취소 뒤 새 답)은 새 기록으로 바꾼다"""
+        """Keep a finished turn. A turn at the same index (retry or a new answer after undo) replaces the record."""
         if session is None:
             return
         with self.lock:
@@ -250,7 +257,7 @@ class Feedback:
             return row
 
     def remember_turn(self, session, record):
-        """세션의 다음 순번에 끝난 턴을 두고 turn_id를 돌려준다"""
+        """Store a finished turn at the session's next index and return its turn_id."""
         with self.lock:
             n = self.counts.pop(session, 0)
             self.counts[session] = n + 1
@@ -260,13 +267,17 @@ class Feedback:
         return turn_id(session, n, record['request_id'])
 
     def save(self, session, tid, label, reason=None, now=None):
-        """화면의 버튼 하나. label: like·flag·cleared, flag면 reason은 REASONS의 값(retrieval 등)
-        저장한 줄 (같은 버튼이 DEDUP_S 안에 다시 오면 None). 모르는 label·reason은 ValueError, 이 세션에 없는 turn_id는 LookupError"""
+        """Handle one button press. ``label``: like, flag or cleared; for flag, ``reason`` is a REASONS value (retrieval, ...).
+
+        Returns the saved row, or None when the same button repeats within DEDUP_S. Unknown labels or
+        reasons raise ValueError; a turn_id not in this session raises LookupError.
+        """
         if label not in ('like', 'flag', 'cleared') or (reason not in REASONS.values() if label == 'flag' else reason):
             raise ValueError(f'알 수 없는 피드백: {label!r}, {reason!r}')
         with self.lock:
             found = next((t for t in self.turns.get(session, {}).values() if t[0] == tid), None)
-        if found is None:  # 앱 재시작·다른 세션의 답: 화면 글만으로는 저장하지 않는다 (참고 조문이 없음)
+        # answers from before an app restart or another session: screen text alone is not saved (no context articles)
+        if found is None:
             raise LookupError('기록이 없는 답변')
         now = time.monotonic() if now is None else now
         return self.save_row(tid, found[1], (label, reason), f'{label}:{reason}', now)
@@ -305,7 +316,7 @@ class Feedback:
                         os.ftruncate(fd, size)
                     raise
             finally:
-                os.close(fd)  # 닫으면 잠금도 풀린다
+                os.close(fd)  # closing also releases the lock
         except OSError as exc:
             log.warning('경고: 피드백을 쓰지 못했습니다 (%s)', type(exc).__name__)
             raise FeedbackWriteError from exc

@@ -59,6 +59,7 @@ def source_snapshot(
     rows: list[sqlite3.Row],
     scope: tuple[LawScope, ...],
 ) -> tuple[str, list[tuple[Path, dict]], int, int]:
+    """Read the monitor's events for one source collected since the last import; return (source, events, skipped, unchanged)."""
     event_id = None
     try:
         if not run or not run['finished_at'] or run['status'] not in ('ok', 'partial'):
@@ -144,6 +145,7 @@ def _mark_collected(database: Path, collected_at: str) -> None:
 
 
 def synchronize(database: Path, monitor_home: Path) -> dict[str, int]:
+    """Import the monitor's latest law and attachment events into the calendar database and return the counts."""
     scope = load_law_scope()
     run, collectors, rows = registrations(monitor_home)
     result = {'imported': 0, 'unchanged': 0, 'failed': 0, 'skipped': 0}

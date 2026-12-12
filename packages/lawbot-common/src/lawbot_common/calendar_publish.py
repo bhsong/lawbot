@@ -33,6 +33,7 @@ FAILURES = frozenset(
 
 
 def read_report(proc: CompletedProcess[str]) -> dict:
+    """Parse the publish script's JSON report into a status dict; malformed or unexpected output becomes ``publish_failed``."""
     failed = {'status': 'failed', 'error': 'publish_failed'}
     try:
         payload = json.loads(proc.stdout)

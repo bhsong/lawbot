@@ -1,3 +1,5 @@
+"""Read CSV files with their exact layout so imported rows can be written back byte for byte."""
+
 import csv
 import hashlib
 import io
@@ -20,6 +22,8 @@ def source_name(path: Path) -> str:
 
 @dataclass(frozen=True)
 class CsvLayout:
+    """Layout of a source CSV (columns, BOM, newline) so rows can be written back byte for byte."""
+
     columns: list[str]
     bom: bool
     newline: str

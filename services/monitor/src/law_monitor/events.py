@@ -1,4 +1,4 @@
-"""변경 이벤트 저장. event_id는 내용 기반이라 같은 변경을 여러 번 저장해도 파일이 하나다."""
+"""Store change events. event_id is content based, so saving the same change repeatedly yields one file."""
 
 import hashlib
 import json
@@ -18,7 +18,7 @@ def _write_atomic(path: Path, text: str) -> None:
 
 
 class EventStore:
-    """events/YYYY-MM-DD/<id>.json (+ <id>.diff). dated=False면 base 폴더에 바로 (replay)."""
+    """events/YYYY-MM-DD/<id>.json (+ <id>.diff). With dated=False, directly in the base folder (replay)."""
 
     def __init__(self, home: Path, base: Path, *, dated: bool = True):
         self.home, self.base, self.dated = home, base, dated

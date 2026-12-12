@@ -1,3 +1,5 @@
+"""Tests for the calendar's law and agency news."""
+
 import json
 import sqlite3
 import sys

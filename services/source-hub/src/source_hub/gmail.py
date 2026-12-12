@@ -44,6 +44,8 @@ def message(body: Message, sender: str, recipient: str, snapshot_hash: str) -> b
 
 
 class Gmail:
+    """Gmail API client that sends a MIME message with an OAuth refresh token."""
+
     def __init__(self, http: httpx.Client, credentials: Credentials):
         self.http = http
         self.credentials = credentials
@@ -74,6 +76,7 @@ class Gmail:
         return None
 
     def send(self, mime: bytes) -> Result:
+        """Send a MIME message and classify the result: accepted, retryable, failed or unknown."""
         if not self._access and (failure := self._refresh()):
             return failure
         try:

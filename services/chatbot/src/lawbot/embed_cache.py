@@ -1,9 +1,14 @@
-# lawbot/embed_cache.py  →  조문 임베딩 캐시: 웹앱을 다시 시작할 때 조문 전체(812개, 수십 초)를 다시 임베딩하지 않는다
-# 키: 임베딩 모델 id + max_seq + 문서 문자열 전체의 sha256 (조문 CSV·문서 형식이 한 글자만 바뀌어도 새 키)
-# 같은 id로 모델 폴더가 바뀐 경우: 캐시를 만들 때 첫 문서 1개만 따로 임베딩한 '확인용 벡터'를 함께 저장하고,
-#   시작할 때 같은 방식(1개만)으로 다시 임베딩해 비트 단위로 비교한다. 다르면 전체를 다시 임베딩해 캐시를 바꾼다
-#   (1개만 임베딩한 값은 batch 구성이 달라 전체 임베딩의 같은 행과 fp16에서 다를 수 있으므로, 같은 호출끼리 비교)
-# 캐시를 읽거나 쓰지 못하면 경고만 하고 지금처럼 매번 임베딩한다. LAWBOT_EMBED_CACHE=0으로 끔 (lawbot.settings)
+"""Article embedding cache: a web app restart does not re-embed every article (tens of seconds).
+
+Key: embedding model id + max_seq + sha256 of all document strings (any one-character change to the article
+CSV or document format gives a new key). To catch a model folder replaced under the same id, building the
+cache also stores a check vector embedded from the first document alone; at startup that document is embedded
+the same way (alone) and compared bit for bit, and a mismatch re-embeds everything and replaces the cache.
+(An embedding of one document can differ in fp16 from the same row of a full batch, so like calls are
+compared.) If the cache cannot be read or written, a warning is logged and every start embeds as before.
+LAWBOT_EMBED_CACHE=0 disables it (lawbot.settings).
+"""
+
 import hashlib
 import json
 import os
@@ -17,7 +22,7 @@ import numpy as np
 from lawbot.paths import ROOT
 from lawbot_common.logs import logger
 
-CACHE_DIR = ROOT / 'cache' / 'embeddings'  # .gitignore의 cache/
+CACHE_DIR = ROOT / 'cache' / 'embeddings'  # cache/ in .gitignore
 log = logger('lawbot', 'lawbot')
 
 
@@ -56,13 +61,18 @@ class EmbeddingCacheUnavailable(RuntimeError):
 
 
 class EmbedCache:
+    """On-disk cache of article embeddings, keyed by model, max_seq and texts, and checked with one probe vector."""
+
     def __init__(self, folder=CACHE_DIR, *, model_revision=None, read_only=False):
         self.folder = Path(folder)
         self.model_revision = model_revision
         self.read_only = read_only
 
     def encode(self, encoder, texts, max_seq):
-        """encoder.encode(texts, 'document', max_seq)와 같은 float32 배열 (캐시가 맞으면 확인용 1개만 임베딩)"""
+        """Return the same float32 array as ``encoder.encode(texts, 'document', max_seq)``.
+
+        On a cache hit only the single check vector is embedded.
+        """
         texts = list(texts)
         path = self.folder / f'{cache_key(encoder.model, max_seq, texts)}.npz'
         if self.read_only:
@@ -109,7 +119,7 @@ class EmbedCache:
         try:
             with np.load(path) as z:
                 vectors, probe = z['vectors'], z['probe']
-        except Exception as e:  # 깨진 파일: 다시 만든다
+        except Exception as e:  # corrupt file: rebuild it
             log.warning(f'경고: 조문 임베딩 캐시를 읽지 못해 다시 임베딩합니다 ({path.name[:12]}…: {type(e).__name__})')
             return None
         if vectors.dtype != np.float32 or len(vectors) != n:
@@ -117,7 +127,7 @@ class EmbedCache:
         return vectors, probe
 
     def _write(self, path, vectors, probe, meta):
-        """임시 파일에 쓴 뒤 바꿔 넣는다 (쓰는 중에 멈춰도 깨진 캐시가 남지 않게)"""
+        """Write to a temporary file, then replace, so an interrupted write never leaves a corrupt cache."""
         try:
             self.folder.mkdir(parents=True, exist_ok=True)
             fd, tmp = tempfile.mkstemp(dir=self.folder, suffix='.tmp')

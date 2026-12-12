@@ -1,12 +1,16 @@
-# tests/chat_support.py  →  질문 하나를 새 화면 API의 이벤트 흐름(web.chat_events)으로 끝까지 돌려 화면에 남는 상태를 본다
-# (예전 Gradio chat 함수의 단계별 출력을 검사하던 테스트가 같은 기대값을 이 결과로 본다)
+"""Run one question through the new UI API's event flow (web.chat_events) and inspect the state left on screen.
+
+Tests that once checked the step-by-step output of the old Gradio chat function now check the same
+expectations against this result.
+"""
+
 import types
 
 from lawbot import web
 
 
 def run(app, question, remember=None):
-    """→ text(마지막 화면 글), sources(묶음 목록), src(조문 카드 글), stats, status, error(안내 문구), kind, done, events"""
+    """Return text (final screen text), sources (groups), src (article card text), stats, status, error (message), kind, done, events."""
     r = types.SimpleNamespace(text='', sources=None, stats='', status=None, error=None, kind=None, done=None, events=[])
     for event, data in web.chat_events(app, question, remember):
         r.events.append((event, data))
@@ -27,7 +31,7 @@ def run(app, question, remember=None):
 
 
 def sources_text(groups):
-    """조문 카드 묶음을 글 하나로: 묶음 제목, 카드마다 '제목 · 점수' 줄과 본문"""
+    """Flatten article card groups into one text: group title, then a 'title · score' line and body per card."""
     out = []
     for g in groups:
         if g['label']:

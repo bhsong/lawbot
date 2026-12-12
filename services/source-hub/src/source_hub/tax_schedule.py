@@ -15,6 +15,8 @@ TOPICS = re.compile(r'원천세|지급명세서|연말정산')
 
 
 class Tables(HTMLParser):
+    """Parse the National Tax Service tax schedule page: its year links and table rows."""
+
     def __init__(self, data: bytes):
         super().__init__()
         self.years: set[str] = set()
@@ -48,6 +50,7 @@ class Tables(HTMLParser):
 
 
 def parse_year(data: bytes, year: int) -> list[Article]:
+    """Return the labor and withholding tax deadlines of one year from the National Tax Service schedule page."""
     page = Tables(data)
     if page.years != {str(year)}:
         raise ValueError('Unexpected NTS schedule year')

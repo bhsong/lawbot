@@ -43,6 +43,7 @@ def _review_effective(database: Path, change_id: str, payload: dict, reviewer: s
 
 
 def router(database: Path, *, on_review: Callable[[], None] | None = None) -> APIRouter:
+    """Build the calendar admin API router, protected by the service token and closed to Cloudflare traffic."""
     token = os.environ.get('LAWBOT_CALENDAR_ADMIN_TOKEN', '').strip()
     expected = f'Bearer {token}'.encode()
 

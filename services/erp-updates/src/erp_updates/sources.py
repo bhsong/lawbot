@@ -114,6 +114,7 @@ def attachments(meta: dict) -> list[dict]:
 
 
 def find_admrules(source: Source, repo: Repo) -> list[Found]:
+    """Find administrative rules in the admrule-kr clone that match the source's agency and name pattern."""
     rule = source.admrule or {}
     pattern = re.compile(rule['name'])
     found = []
@@ -145,6 +146,7 @@ def find_admrules(source: Source, repo: Repo) -> list[Found]:
 
 
 def find_form(source: Source, repo: Repo) -> list[Found]:
+    """Find the source's appended table or form in the law file's front-matter attachment list."""
     rule = source.form or {}
     meta, _ = split_document(repo.read(rule['file']))
     for entry in meta.get('첨부파일') or []:
@@ -172,6 +174,7 @@ def find_form(source: Source, repo: Repo) -> list[Found]:
 
 
 def find_article(source: Source, repo: Repo) -> list[Found]:
+    """Find the source's article in the law file and return its text."""
     rule = source.article or {}
     meta, body = split_document(repo.read(rule['file']))
     heading = re.search(rf'^#####\s+{re.escape(rule["article"])}\s*\((.+?)\)\s*$', body, re.M)
@@ -193,6 +196,7 @@ def find_article(source: Source, repo: Repo) -> list[Found]:
 
 
 def record(source: Source, **values) -> dict:
+    """Return the ERP item record for a source, with unset fields as None."""
     data = {
         'sourceKey': source.key,
         'sourceTitle': source.title,

@@ -12,6 +12,7 @@ SCHEMA_VERSION = 1
 
 
 def build(conn: sqlite3.Connection) -> dict:
+    """Build the ERP feed from approved versions, with attachment hashes and sizes."""
     items = []
     for row in store.rows(conn):
         version, data = row['version'], row['data']

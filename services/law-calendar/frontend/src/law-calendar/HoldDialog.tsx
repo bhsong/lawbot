@@ -4,6 +4,7 @@ import { loadHolds } from './data'
 import type { HoldPage } from './api-types'
 import type { HoldLoader } from './types'
 
+/** Paged list of changes whose effective date is on hold. */
 export function HoldDialog({ demo, onClose, loader }: { demo: boolean; onClose: () => void; loader?: HoldLoader }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [page, setPage] = useState(1)

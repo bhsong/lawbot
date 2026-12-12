@@ -1,6 +1,9 @@
-# services/model-server/tests/test_ms_real_models.py  →  uv run pytest -m models services/model-server
-# Explicit-only smoke tests: local embedding/rerank weights and the standalone generation server.
-# Generation requires LAWBOT_LLM_BASE_URL, LAWBOT_LLM_API_KEY and LAWBOT_PRO_MODEL.
+"""Explicit-only smoke tests: ``uv run pytest -m models services/model-server``.
+
+Covers local embedding/rerank weights and the standalone generation server.
+Generation requires LAWBOT_LLM_BASE_URL, LAWBOT_LLM_API_KEY and LAWBOT_PRO_MODEL.
+"""
+
 import asyncio
 import csv
 import os
@@ -18,7 +21,7 @@ pytestmark = pytest.mark.models
 
 
 def first(kind, default):
-    """conftest가 환경 변수를 지우기 전(모듈 import 때)에 읽음"""
+    """Read at module import, before conftest clears the environment variables."""
     env = {'embedding': 'LAWBOT_SERVE_EMBEDDING', 'rerank': 'LAWBOT_SERVE_RERANK'}[kind]
     entries = parse_models(kind, os.environ.get(env))
     return entries[0].path if entries else ROOT / default
@@ -41,7 +44,7 @@ QUESTION = '해고 예고 없이 갑자기 해고되면 어떻게 하나요?'
 
 
 def need(path):
-    if not path.is_dir():  # -m models로 직접 요청했으므로 건너뛰지 않고 실패
+    if not path.is_dir():  # requested explicitly with -m models, so fail instead of skipping
         pytest.fail(f'모델 폴더가 없습니다: {path} (docs/operations.md 모델 준비 참고)')
 
 
@@ -79,7 +82,7 @@ def test_reranker_one_question(reranker):
     keys = ['최저임금법 제6조', '남녀고용평등과 일ㆍ가정 양립 지원에 관한 법률 제19조', '근로기준법 제26조']
     s = reranker.score(QUESTION, [docs[k] for k in keys], LAW_TASK)
     assert max(range(3), key=lambda i: s[i]) == 2 and all(0 <= x <= 1 for x in s)
-    assert reranker.score(QUESTION, [docs[k] for k in keys], LAW_TASK) == s  # 같은 입력 같은 점수
+    assert reranker.score(QUESTION, [docs[k] for k in keys], LAW_TASK) == s  # same input, same score
 
 
 def test_embedding_finds_article():

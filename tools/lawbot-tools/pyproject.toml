@@ -1,7 +1,7 @@
 [project]
 name = "lawbot-tools"
 version = "0.1.0"
-description = "웹앱 평가·분석 도구 (eval_v4·채점·피드백 검수/내보내기·요청 로그 요약). 웹앱 런타임(lawbot)을 import하고, 런타임은 이 패키지를 import하지 않는다"
+description = "Web app evaluation and analysis tools (eval_v4, scoring, feedback review/export, request log summary). Imports the web app runtime (lawbot); the runtime never imports this package"
 authors = [
     { name = "bhsong", email = "sbh3003@gmail.com" }
 ]
@@ -15,15 +15,15 @@ dependencies = [
 ]
 
 [project.scripts]
-# 레포 최상위에서 uv run lawbot-eval-v4
-lawbot-eval-v4 = "lawbot_tools.eval_v4:main"   # v4 웹앱 구성 전체 재평가 (단계 생략 시 all)
+# Run from the repo root with uv run lawbot-eval-v4
+lawbot-eval-v4 = "lawbot_tools.eval_v4:main"   # re-evaluate the whole v4 web app setup (all stages when omitted)
 lawbot-eval-m5 = "lawbot_tools.eval_m5:main"
-lawbot-reindex = "lawbot_tools.reindex:main"   # 새 조문 CSV → 검사·매니페스트·임베딩 캐시
-lawbot-build-articles = "lawbot_tools.build_articles:main"   # Legalize KR + 기준일 → 조문 CSV 두 개
-lawbot-articles-check = "lawbot_tools.articles_check:main"   # 오늘 시행 중인 법과 지금 조문 데이터 비교 (보고서만, 파일은 안 바꿈)
-lawbot-articles-update = "lawbot_tools.articles_update:main"   # 조문 데이터 자동 갱신 (data/live, law-monitor daily가 부름)
-lawbot-max-seq = "lawbot_tools.max_seq:main"   # 조문 CSV → 임베딩 최대 토큰 (.env LAWBOT_MAX_SEQ·LAWBOT_DECREE_MAX_SEQ)
-lawbot-qa-split = "lawbot_tools.qa_split:main"   # 질문 배치 → 합친 질문·정답 키·train/val/test 분할 (v4 노트북 규칙)
+lawbot-reindex = "lawbot_tools.reindex:main"   # new article CSV -> checks, manifest, embedding cache
+lawbot-build-articles = "lawbot_tools.build_articles:main"   # Legalize KR + reference date -> two article CSVs
+lawbot-articles-check = "lawbot_tools.articles_check:main"   # compare laws in force today with the current article data (report only, changes no files)
+lawbot-articles-update = "lawbot_tools.articles_update:main"   # automatic article data update (data/live; called by law-monitor daily)
+lawbot-max-seq = "lawbot_tools.max_seq:main"   # article CSV -> maximum embedding tokens (.env LAWBOT_MAX_SEQ, LAWBOT_DECREE_MAX_SEQ)
+lawbot-qa-split = "lawbot_tools.qa_split:main"   # question batches -> merged questions, answer key, train/val/test split (v4 notebook rules)
 
 [tool.uv.sources]
 lawbot = { workspace = true }

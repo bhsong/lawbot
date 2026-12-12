@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { NETWORK_ERROR } from '../api'
 
+/** Admin API error with the HTTP status, error code and server message. */
 export class AdminApiError extends Error {
   constructor(readonly status: number, readonly code: string, readonly detail: string, readonly answerId?: string) {
     super(detail)
@@ -19,6 +20,7 @@ function safeDetail(detail: unknown) {
   return typeof detail === 'string' && !/[\r\n]/.test(detail) ? detail : ''
 }
 
+/** User-facing message for an admin API error. */
 export function adminMessage(error: unknown, answerKey?: string): string {
   if (!(error instanceof AdminApiError)) return NETWORK_ERROR
   if (error.status === 403 && (!error.code || error.code === 'admin_required')) {
@@ -41,10 +43,12 @@ async function request<T>(path: string, init: RequestInit): Promise<T> {
   return response.json() as Promise<T>
 }
 
+/** GET an admin API path without caching. */
 export function adminGet<T>(path: string, signal?: AbortSignal) {
   return request<T>(path, { signal, cache: 'no-store' })
 }
 
+/** Load admin data, calling `onUnauthorized` on 401; returns the data, error and a retry function. */
 export function useAdminRead<T>(load: (signal: AbortSignal) => Promise<T>, onUnauthorized: () => void) {
   const [state, setState] = useState<{ data?: T; error?: unknown }>({})
   const [revision, setRevision] = useState(0)
@@ -64,6 +68,7 @@ export function useAdminRead<T>(load: (signal: AbortSignal) => Promise<T>, onUna
   return { ...state, retry: () => setRevision((value) => value + 1) }
 }
 
+/** Send admin writes with an idempotency key, reusing the key when the same request is retried. */
 export function useAdminMutation(onUnauthorized: () => void) {
   const pending = useRef<{ path: string; payload: string; body: string } | null>(null)
   const active = useRef<AbortController | null>(null)

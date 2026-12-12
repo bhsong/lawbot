@@ -1,6 +1,10 @@
-# tests/test_web_integration.py  →  새 화면 API를 실제 프로세스(web_server.py, 가짜 모델)로 띄워 HTTP로 검사
-# 로그인 보호 · 스트림이 끝나기 전에 조각이 도착 · 동시 처리 1이면 둘째 질문은 기다림 · 연결을 끊으면 요청 로그에 cancelled
-# 접속은 127.0.0.1만 (conftest.py의 integration 마커 처리)
+"""Start the UI API as a real process (web_server.py, fake models) and check it over HTTP.
+
+Login protection, chunks arriving before the stream ends, a second question waiting at concurrency 1, and
+'cancelled' in the request log after a disconnect. Connections go to 127.0.0.1 only (integration marker
+handling in conftest.py).
+"""
+
 import json
 import os
 import subprocess
@@ -21,14 +25,14 @@ from lawbot.db import migrate
 
 pytestmark = pytest.mark.integration
 
-USER, PW = 'tester', 'test-only-pw'  # 테스트 전용 가짜 값
+USER, PW = 'tester', 'test-only-pw'  # fake value for tests only
 SERVER = Path(__file__).with_name('web_server.py')
 START_TIMEOUT = 60
-DELAY = 0.2  # 가짜 모델 토큰 간격 (초): 조각 10개 → 생성 약 2초
-WAIT_LIMIT = 15  # 기다리는 반복문의 상한 (초)
+DELAY = 0.2  # fake model token gap (seconds): 10 chunks -> about 2 s of generation
+WAIT_LIMIT = 15  # upper bound for waiting loops (seconds)
 
 
-def server_log(path):  # 실패 진단용 서버 출력 (비밀번호는 가림)
+def server_log(path):  # server output for failure diagnostics (passwords masked)
     return path.read_text(encoding='utf-8', errors='replace').replace(PW, '***')
 
 
@@ -76,7 +80,7 @@ def start_server(tmp, *, module_entry=False, **overrides):
                 pytest.fail(f'테스트 서버가 {START_TIMEOUT}초 안에 뜨지 않음\n{server_log(out_path)}')
             time.sleep(0.2)
         yield types.SimpleNamespace(url=url, calls=calls, request_log=request_log, out=out_path)
-    finally:  # 테스트 실패·중단 시에도 서버를 남기지 않음
+    finally:  # never leave the server running, even when a test fails or is interrupted
         proc.terminate()
         try:
             proc.wait(timeout=5)
@@ -99,7 +103,7 @@ def client(server):
 
 
 def stream_events(c, question=view.EXAMPLES[0]):
-    """채팅 스트림을 읽으며 (도착 시각, 이벤트, 데이터)를 차례로"""
+    """Yield (arrival time, event, data) while reading the chat stream."""
     body = {'question': question}
     with c.stream('POST', '/api/chat', json=body) as r:
         assert r.status_code == 200
@@ -132,7 +136,7 @@ def test_answer_arrives_in_pieces(server):
     assert events[-1] == 'done' and '예고해야 합니다' in got[-1][2]['text']
     assert all(d['draft'] is True for _, e, d in got if e == 'answer')
     first_answer = next(t for t, e, _ in got if e == 'answer')
-    assert got[-1][0] - first_answer > DELAY  # 끝나기 전에 첫 조각이 도착함 (모아서 한 번에 보내지 않음)
+    assert got[-1][0] - first_answer > DELAY  # the first chunk arrives before the end (not buffered and sent at once)
     row = log_rows(server)[-1]
     assert row['status'] == 'ok' and row['answer_verdict'] == 'shown'
 
@@ -156,16 +160,16 @@ def test_second_question_waits_for_first(server):
     assert results['first'][-1][0] == 'done' and results['second'][-1][0] == 'done'
     marks = [line.split() for line in server.calls.read_text().splitlines()]
     kinds, times = [k for k, _ in marks], [float(t) for _, t in marks]
-    assert kinds == ['start', 'end'] * (len(kinds) // 2) and times == sorted(times)  # 생성이 겹치지 않음
+    assert kinds == ['start', 'end'] * (len(kinds) // 2) and times == sorted(times)  # generations do not overlap
 
 
 def test_disconnect_marks_request_cancelled(server):
-    """간결형은 결론 뒤 토큰이 화면 글을 바꾸지 않아 보낼 조각이 없다: 그 사이에도 끊김을 알아채야 한다"""
+    """In the concise form, tokens after the conclusion change nothing on screen, so there are no chunks to send; disconnects must still be noticed."""
     before = len(log_rows(server))
     with client(server) as c:
         for _, event, data in stream_events(c):
             if event == 'answer' and '합니다' in data['text']:
-                break  # 결론이 다 보인 뒤 끊는다 (화면의 중지 버튼). 간결형은 남은 토큰이 화면 글을 바꾸지 않음
+                break  # disconnect after the whole conclusion is shown (the stop button); in the concise form the remaining tokens do not change the screen text
     deadline = time.monotonic() + WAIT_LIMIT
     while len(log_rows(server)) == before:
         assert time.monotonic() < deadline, f'요청 로그가 남지 않음\n{server_log(server.out)}'

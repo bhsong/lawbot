@@ -37,6 +37,7 @@ function ArticlePicker({ gold, onChange, onUnauthorized }: {
   </section>
 }
 
+/** Dialog for correcting a feedback's question, answer and gold articles before promotion. */
 export function FeedbackCorrectionDialog({ item, detail, onClose, onSaved, onUnauthorized }: {
   item: FeedbackItem; detail: FeedbackDetailData; onClose: () => void
   onSaved: (message: string) => void; onUnauthorized: () => void

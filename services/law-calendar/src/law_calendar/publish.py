@@ -46,6 +46,8 @@ class PublishInterrupted(BaseException):
 
 
 class Deadline:
+    """Kill the publish child process on a deadline or signal, even while it is starting."""
+
     interrupted = False
     starting = False
     killed = False
@@ -66,6 +68,7 @@ class Deadline:
 
     @contextmanager
     def child(self, args: list[str], work: Path, env: dict[str, str]) -> Iterator[subprocess.Popen]:
+        """Start the child in its own process group, so a signal during start-up cannot leave it running."""
         # A signal during Popen must not arrive before the child PID can be collected.
         self.starting = True
         try:
@@ -111,6 +114,8 @@ def time_limit() -> Iterator[Deadline]:
 
 @dataclass(frozen=True, repr=False)
 class PagesSettings:
+    """Cloudflare Pages project, account and API token, read from the private pages.env."""
+
     project: str
     account: str
     token: str
@@ -175,6 +180,7 @@ def _raise_walk_error(error: OSError) -> None:
 
 
 def wrangler_command(config: dict[str, str]) -> tuple[Path, Path]:
+    """Return (node, wrangler.js) after checking both are trusted files; raise PublishError otherwise."""
     node = Path(config.get('LAWBOT_CALENDAR_NODE', ''))
     wrangler = settings.SERVICE / 'frontend/node_modules/wrangler/bin/wrangler.js'
     try:
@@ -200,6 +206,7 @@ def wrangler_command(config: dict[str, str]) -> tuple[Path, Path]:
 
 
 def upload(pages: PagesSettings, command: tuple[Path, Path], stage: Path, work: Path, deadline: Deadline) -> str:
+    """Deploy the staged site with wrangler and return the deployment ID from its output file."""
     node, wrangler = command
     receipt = work / 'deploy.jsonl'
     env = {
@@ -257,6 +264,7 @@ def upload(pages: PagesSettings, command: tuple[Path, Path], stage: Path, work: 
 
 
 async def verify(client: httpx.AsyncClient, project: str, expected: bytes) -> None:
+    """Wait until the deployed site serves the expected build marker; raise PublishError on timeout."""
     try:
         async with asyncio.timeout(VERIFY_TIMEOUT):
             while True:
@@ -305,6 +313,8 @@ async def check_canonical(client: httpx.AsyncClient, pages: PagesSettings, ident
 
 @dataclass(frozen=True)
 class Deployment:
+    """A Cloudflare Pages deployment as listed by the API."""
+
     id: str
     created: datetime
     production: bool
@@ -313,6 +323,7 @@ class Deployment:
 
     @classmethod
     def parse(cls, row: object) -> Deployment:
+        """Validate one deployment row from the API; raise PublishError on unexpected fields."""
         try:
             if not isinstance(row, dict):
                 raise ValueError
@@ -342,6 +353,7 @@ class Deployment:
 
 
 async def deployments(client: httpx.AsyncClient, url: str, headers: dict[str, str]) -> dict[str, Deployment]:
+    """Return every deployment of the project by ID, checking the API's paging is consistent."""
     found: dict[str, Deployment] = {}
     total = None
     page = 1
@@ -378,6 +390,7 @@ async def deployments(client: httpx.AsyncClient, url: str, headers: dict[str, st
 
 
 async def prune(client: httpx.AsyncClient, pages: PagesSettings, identifier: str, result: PublishResult) -> None:
+    """Delete every deployment except the new production one, checking production after each step."""
     url = pages.url + '/deployments'
     headers = pages.headers
     try:
@@ -413,6 +426,7 @@ async def deploy(
     *,
     transport: httpx.AsyncBaseTransport | None,
 ) -> None:
+    """Upload the staged site, verify it is served, then delete older deployments."""
     async with httpx.AsyncClient(transport=transport, trust_env=False, timeout=10) as client:
         await project_metadata(client, pages)
         expected = (stage / BUILD_MARKER).read_bytes()
@@ -423,6 +437,7 @@ async def deploy(
 
 
 def fixed_inputs(config: dict[str, str], args: argparse.Namespace) -> tuple[Path, Path, Path, Path]:
+    """Return the database, feed, frontend and output paths from the service config; given arguments must match them."""
     if not config.get(settings.DB_KEY) or not config.get(settings.DAILY_KEY):
         raise PublishError('missing_inputs')
     try:
@@ -446,6 +461,7 @@ def fixed_inputs(config: dict[str, str], args: argparse.Namespace) -> tuple[Path
 def publish_site(
     args: argparse.Namespace, deadline: Deadline, result: PublishResult, transport: httpx.AsyncBaseTransport | None
 ) -> str:
+    """Export the static site and publish it to Cloudflare Pages; return 'skipped' when publishing is not configured."""
     try:
         config = settings.publish_config()
     except OSError, ValueError:

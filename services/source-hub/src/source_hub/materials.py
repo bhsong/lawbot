@@ -118,6 +118,7 @@ def save(
     board: list[Article] | None = None,
     board_attempted: bool = False,
 ) -> tuple[Run, dict[str, int]]:
+    """Store a collection run's articles (and board listing) as documents and revisions; return (run, counts)."""
     source_id = run.source_id
     now = run.model_dump()['finished_at']
     counts: dict[str, int] = dict.fromkeys(('baseline_count', 'new_count', 'modified_count'), 0)
@@ -208,6 +209,7 @@ def tax_schedule(path: Path) -> dict | None:
 
 
 def documents(path: Path, source_id: str) -> list[dict]:
+    """Return the latest revision of each document of a source, as metadata only."""
     if not path.exists():
         return []
     with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)) as conn:

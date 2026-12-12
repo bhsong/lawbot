@@ -1,3 +1,5 @@
+"""Tests for automatic article updates when the corpus is read from the database."""
+
 import fcntl
 import json
 from argparse import Namespace

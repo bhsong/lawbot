@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import type { Sources } from '../types'
 
+/** Number of articles in the sources panel. */
 export function countSources(s?: Sources) {
   return s ? s.groups.reduce((n, g) => n + g.items.length, 0) : 0
 }

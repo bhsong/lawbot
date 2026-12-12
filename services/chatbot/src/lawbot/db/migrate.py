@@ -1,3 +1,5 @@
+"""Schema migrations for the chatbot database (SQL files in migrations/)."""
+
 import hashlib
 import re
 import sqlite3

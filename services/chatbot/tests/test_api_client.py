@@ -1,4 +1,5 @@
-# Test model-server requests and dedicated generation API contracts.
+"""Test model-server requests and dedicated generation API contracts."""
+
 import base64
 import json
 import os
@@ -23,7 +24,7 @@ from lawbot_model_server.config import ModelEntry
 from lawbot_model_server.registry import Registry
 
 
-# ---- 질문 처리 중 호출의 시간 상한 (LAWBOT_MODEL_READ_TIMEOUT) ----
+# ---- Time limit for calls while answering (LAWBOT_MODEL_READ_TIMEOUT) ----
 def test_read_timeout_is_model_server_timeout():
     def slow(req):
         raise httpx.ReadTimeout('slow', request=req)
@@ -44,7 +45,7 @@ def test_connect_timeout_stays_connection_error():
 
 
 def test_timeout_only_on_question_calls():
-    # 시작할 때의 조문 인덱스 임베딩은 오래 걸려 제한 없음, 질문 임베딩·리랭크에만 상한
+    # encoding the article index at startup is slow and unlimited; only query embedding and rerank are limited
     seen = []
 
     def handler(req):
@@ -66,7 +67,7 @@ def test_timeout_only_on_question_calls():
 
 
 def test_read_timeout_setting(env):
-    assert service.read_timeout() == 300  # 기본
+    assert service.read_timeout() == 300  # default
     env.setenv('LAWBOT_MODEL_READ_TIMEOUT', '60')
     assert service.read_timeout() == 60
     for bad in ('0', '-1', 'x'):
@@ -82,8 +83,8 @@ def test_load_app_applies_read_timeout(env):
     env.setattr(service, 'LLM', FakeLLM)
     env.setenv('LAWBOT_MODEL_READ_TIMEOUT', '90')
     a = service.load_app()
-    assert a.retriever.args[0][0].query_timeout.read == 90  # 질문 임베딩
-    oa = a.llm.client  # 생성 (openai SDK)
+    assert a.retriever.args[0][0].query_timeout.read == 90  # query embedding
+    oa = a.llm.client  # generation (openai SDK)
     assert oa.kw['timeout'].read == 90 and oa.kw['timeout'].connect == 5
 
 
@@ -106,7 +107,7 @@ def test_embed_base64_exact_and_request_fields():
             {'index': i, 'embedding': base64.b64encode(row.astype('<f4').tobytes()).decode()}
             for i, row in enumerate(want)
         ]
-        return httpx.Response(200, json={'data': data[::-1]})  # 순서가 바뀌어 와도 index로 맞춤
+        return httpx.Response(200, json={'data': data[::-1]})  # matched by index even when returned out of order
 
     got = mock_client(handler).embed('emb', ['가', '나'], 'query', 2304)
     assert got.dtype == np.float32 and np.array_equal(got, want)
@@ -156,7 +157,7 @@ def test_model_response_indices_must_match_inputs(endpoint, indices):
 
 
 def test_request_bodies_pass_server_validation():
-    # 웹앱이 만드는 요청 본문을 모델 서버가 쓰는 계약 모델(lawbot_common.api)이 그대로 받는다
+    # the contract models the model server uses (lawbot_common.api) accept the request bodies the web app builds as is
     from lawbot_common import api as contract
 
     bodies = []
@@ -175,16 +176,16 @@ def test_request_bodies_pass_server_validation():
     c.rerank('rr', 'q', ['a'])
     models = {contract.EMBEDDINGS_PATH: contract.EmbeddingRequest, contract.RERANK_PATH: contract.RerankRequest}
     for path, body in bodies:
-        models[path].model_validate_json(body)  # 모르는 필드·타입 오류면 ValidationError
+        models[path].model_validate_json(body)  # unknown fields or wrong types raise ValidationError
 
 
 @pytest.mark.parametrize(
     'path,body',
     [
-        ('/v1/models', {'object': 'list'}),  # data 없음
-        ('/v1/models', {'data': [{'id': 'x', 'type': 'llm', 'loaded': True}]}),  # 모르는 type
-        ('/v1/embeddings', {'data': [{'embedding': 'AAAA'}]}),  # index 없음
-        ('/v1/rerank', {'results': [{'index': 0}]}),  # 점수 없음
+        ('/v1/models', {'object': 'list'}),  # no data
+        ('/v1/models', {'data': [{'id': 'x', 'type': 'llm', 'loaded': True}]}),  # unknown type
+        ('/v1/embeddings', {'data': [{'embedding': 'AAAA'}]}),  # no index
+        ('/v1/rerank', {'results': [{'index': 0}]}),  # no score
         ('/health', {}),
     ],
 )
@@ -234,7 +235,7 @@ def test_connection_error_is_connection_error():
 
 
 def test_proxy_env_is_ignored(env):
-    # 프록시 환경 변수가 있어도 127.0.0.1 모델 서버에 직접 접속 (질문이 프록시로 나가지 않음)
+    # even with proxy environment variables set, connect directly to the 127.0.0.1 model server (questions never go through a proxy)
     env.setenv('HTTP_PROXY', 'http://10.255.255.1:3128')
     env.setenv('ALL_PROXY', 'http://10.255.255.1:3128')
     c = ac.ModelServerClient('http://127.0.0.1:9', TEST_TOKEN)
@@ -380,7 +381,7 @@ def test_load_app_shares_readiness_deadline_between_servers(generation_startup):
     assert [(when, timeout['read']) for when, timeout in state.requests] == [(2, 0.5)]
 
 
-# ---- 생성 API 주소 ----
+# ---- Generation API address ----
 
 
 @pytest.mark.parametrize('value', [None, '', '   '])
@@ -463,7 +464,7 @@ def test_external_llm_skips_server_chat_models(env, model_server):
 
     env.setattr(service, 'generation_models', unexpected_discovery)
     env.setenv('LAWBOT_PRO_MODEL', 'gpt-cloud')
-    model_server.available = [{'id': 'lawbot-emb-v4', 'type': 'embedding'}]  # 서버에는 임베딩만
+    model_server.available = [{'id': 'lawbot-emb-v4', 'type': 'embedding'}]  # the server serves embeddings only
     a = service.load_app()
     assert a.llm_mode == 'external'
     llm = a.llm
@@ -680,7 +681,7 @@ def real_server(env):
 
 def test_end_to_end_through_real_server_app(env, real_server, tmp_path):
     env.setenv('LAWBOT_REQUEST_LOG', str(tmp_path / 'requests.jsonl'))
-    a = service.load_app()  # 415조문 인덱스를 서버 임베딩으로
+    a = service.load_app()  # build the 415-article index from server embeddings
     emb = real_server.fixed['lawbot-emb-v4']
     assert emb.calls == [(415, 'document', 2304)]
     assert len(a.retriever.ids) == 415 and a.retriever.D.shape == (415, 64)
@@ -887,7 +888,7 @@ def test_router_unavailable_shows_temporary_guidance_and_continues_rag(env, real
 
 
 def test_request_id_reaches_model_server_log(env, real_server, capsys):
-    # 질문 하나의 임베딩·리랭크·생성 요청이 같은 X-Request-Id를 보내고, 모델 서버 접근 로그 줄에 남는다 (질문 내용은 없음)
+    # the embedding, rerank and generation requests of one question send the same X-Request-Id, which appears in the model server access log (without question text)
 
     env.setenv('LAWBOT_RERANKER_ENABLED', '1')
     a = service.load_app()
@@ -899,8 +900,9 @@ def test_request_id_reaches_model_server_log(env, real_server, capsys):
     paths = [line.split()[2] for line in server if ' POST ' in line and line.endswith(f'rid={rid}')]
     assert paths == ['/v1/embeddings', '/v1/rerank']
     assert real_server.generation_requests == [('/v1/chat/completions', rid)]
-    assert not any('수습' in line for line in server)  # 질문 내용은 모델 서버 로그에 없음
-    assert all(line.endswith(f'rid={rid}') for line in server if ' /v1/' in line)  # 모델 목록 확인(GET)도 같은 id
+    assert not any('수습' in line for line in server)  # question text is not in the model server log
+    # the model list check (GET) uses the same id
+    assert all(line.endswith(f'rid={rid}') for line in server if ' /v1/' in line)
 
 
 def test_model_server_ignores_bad_request_id(env, real_server, capsys):
@@ -937,7 +939,7 @@ def test_server_errors_reach_web_app_as_known_types(env, real_server):
     env.setattr(llm.client.chat.completions, 'create', unavailable)
     assert run(a, '질문').error.startswith('모델 서버가 준비되지 않았습니다')
     env.setenv('LAWBOT_PRO_MODEL', '없는-모델')
-    with pytest.raises(RuntimeError, match='chat 없는-모델'):  # 시작할 때 /v1/models로 확인
+    with pytest.raises(RuntimeError, match='chat 없는-모델'):  # checked against /v1/models at startup
         service.load_app()
 
 

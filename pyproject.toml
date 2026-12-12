@@ -1,10 +1,10 @@
-# uv workspace 루트 (가상 루트: 패키지 없음). 서비스는 services/* (docs/archives/monorepo-openai-api.md)
-#   services/chatbot       패키지 lawbot: 웹앱·평가 (uv run lawbot-app)
-#   services/model-server  패키지 lawbot_model_server: OpenAI 호환 모델 서버 (uv run lawbot-model-server)
-#   services/monitor       패키지 law_monitor: 법령 변경 수집기 (uv run law-monitor, docs/plans/monitor-collector.md)
-#   tools/lawbot-tools     패키지 lawbot_tools: 평가·분석 도구 (uv run lawbot-eval-v4). 런타임 lawbot을 import, 반대는 안 됨
-#   packages/lawbot-common 패키지 lawbot_common: 서비스 공통 규칙 (.env 파서, 포트 검증, API 계약). 서비스끼리는 import하지 않고 이것만 같이 씀
-# 공통 개발 도구(pytest·ruff)와 설정은 여기에 둔다. uv.lock은 workspace 전체에 하나
+# uv workspace root (virtual root, no package). Services live in services/*
+#   services/chatbot       package lawbot: web app and evaluation (uv run lawbot-app)
+#   services/model-server  package lawbot_model_server: OpenAI-compatible model server (uv run lawbot-model-server)
+#   services/monitor       package law_monitor: law change collector (uv run law-monitor)
+#   tools/lawbot-tools     package lawbot_tools: evaluation and analysis tools (uv run lawbot-eval-v4). Imports the lawbot runtime, never the reverse
+#   packages/lawbot-common package lawbot_common: shared service rules (.env parser, port checks, API contract). Services import only this, never each other
+# Shared development tools (pytest, ruff) and their settings live here. One uv.lock covers the whole workspace
 [tool.uv.workspace]
 members = ["services/*", "packages/*", "tools/*"]
 exclude = [
@@ -35,22 +35,22 @@ explicit = true
 
 [dependency-groups]
 dev = [
-    "lawbot",   # 루트에서 uv sync·uv run 하면 서비스 패키지가 함께 설치됨
+    "lawbot",   # uv sync / uv run at the root also installs the service packages
     "lawbot-model-server",
     "law-monitor",
     "lawbot-tools",
-    "openai>=2.0",   # 모델 서버가 OpenAI SDK로 그대로 쓰이는지 보는 계약 테스트
+    "openai>=2.0",   # contract tests that the model server works with the OpenAI SDK as is
     "pytest>=9.1.1",
-    "pyright==1.1.408",   # 타입 검사 (설정은 아래 [tool.pyright], 평가 도구 tools/는 제외)
+    "pyright==1.1.408",   # type checking (settings in [tool.pyright] below; evaluation tools in tools/ excluded)
     "ruff==0.17.3",
-    "playwright>=1.64.1",   # 브라우저 E2E (tests/test_e2e_*.py). 브라우저는 uv run playwright install chromium
+    "playwright>=1.64.1",   # browser E2E (tests/test_e2e_*.py). Install the browser with uv run playwright install chromium
 ]
 
 [tool.pytest.ini_options]
 testpaths = ["services/chatbot/tests", "services/model-server/tests", "services/monitor/tests", "services/law-calendar/tests", "services/erp-updates/tests", "services/source-hub/tests", "packages/lawbot-common/tests"]
-addopts = "-ra --strict-markers -m 'not models and not network and not e2e_live'"   # 실제 모델·외부 접속 테스트는 -m models / -m network / -m e2e_live로 따로 실행
+addopts = "-ra --strict-markers -m 'not models and not network and not e2e_live'"   # real model and network tests run separately with -m models / -m network / -m e2e_live
 filterwarnings = [
-    # OpenAI SDK가 TestClient(계약 테스트)에 요청마다 timeout을 넘김: 테스트 대역에서만 나는 경고
+    # OpenAI SDK passes a per-request timeout to TestClient (contract tests): a warning only seen with test doubles
     "ignore:You should not use the 'timeout' argument with the TestClient",
 ]
 markers = [
@@ -59,38 +59,39 @@ markers = [
     "integration: 실제 웹앱 서버를 별도 프로세스로 띄우는 테스트 (127.0.0.1만 접속)",
     "network: 실제 외부 API·git 저장소에 접속하는 테스트 (services/monitor, 기본 실행에서 제외)",
     "e2e_stub: 브라우저 E2E: 실제 임베딩·리랭크 서버 앱+가짜 모델 및 별도 가짜 생성 서버 (127.0.0.1만, 기본 실행·CI 포함)",
+    "dataset: 저장소 data/의 학습·평가 데이터 자체를 검사하는 테스트 (기본 실행·CI 포함. 데이터를 뺀 사본에서는 -m 'not dataset'으로 제외)",
     "e2e_live: 브라우저 E2E (실제 모델): 개발 웹앱 → 공유 임베딩·리랭크 서버와 단독 생성 서버. 승인 후 맥 미니에서만 (기본 실행에서 제외)",
 ]
 
 [tool.ruff]
-line-length = 120   # 포맷터가 줄을 나누는 기준. 줄 길이 검사(E501)는 켜지 않음 (줄 끝 주석이 길어도 됨)
+line-length = 120   # formatter wrap width. The line length check (E501) stays off, so long trailing comments are fine
 target-version = "py314"
-src = ["services/*/src", "services/*/tests", "packages/*/src", "packages/*/tests", "tools/*/src"]   # import 정렬에서 lawbot·tests 모듈(conftest·fakes)을 프로젝트 모듈로 봄
-# data_gd/ 등은 .gitignore에 있어 자동으로 건너뜀 (docs/archives/ruff-lint-format.md)
+src = ["services/*/src", "services/*/tests", "packages/*/src", "packages/*/tests", "tools/*/src"]   # import sorting treats lawbot and test modules (conftest, fakes) as first-party
+# Paths in .gitignore such as data_gd/ are skipped automatically
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F", "I", "B", "UP", "RUF"]
 ignore = [
-    "RUF001", "RUF002", "RUF003",   # 한국어 문장의 전각 기호(【】 등)를 헷갈리는 문자로 오탐
-    "B905",     # zip(strict=): 동작이 바뀔 수 있어 하나씩 판단해야 함
-    "B007",     # for … in ask(...): pass 뒤 마지막 값을 루프 밖에서 씀 → _로 바꾸면 깨짐
-    "E741",     # 짧은 컴프리헨션 변수 l
-    "E731",     # 짧은 함수·테스트 대역에 lambda 대입
-    "RUF005",   # [*a, b] 표기 권장 (취향)
+    "RUF001", "RUF002", "RUF003",   # full-width symbols in Korean text (【】 etc.) flagged as confusable
+    "B905",     # zip(strict=): may change behavior, so decide case by case
+    "B007",     # for … in ask(...): pass, then the last value is used after the loop; renaming to _ breaks it
+    "E741",     # short comprehension variable l
+    "E731",     # lambda assigned for short functions and test doubles
+    "RUF005",   # [*a, b] style suggestion (taste)
 ]
 
 [tool.ruff.lint.per-file-ignores]
 "{services,packages}/*/tests/**" = [
-    "E402",     # 가짜 모듈을 sys.modules에 넣은 뒤 import, 절마다 import
-    "RUF012",   # 테스트 대역의 공유 기록용 클래스 속성
-    "RUF059",   # 튜플 풀기로 반환 구조를 보여 줌
+    "E402",     # import after putting fake modules in sys.modules; imports per section
+    "RUF012",   # class attributes shared as records by test doubles
+    "RUF059",   # tuple unpacking shows the returned structure
 ]
 
 [tool.ruff.format]
-quote-style = "single"   # 기존 코드가 작은따옴표
+quote-style = "single"   # existing code uses single quotes
 
 [tool.pyright]
-# 웹앱 런타임·모델 서버·monitor·공통 패키지만 (평가 도구 tools/는 pandas 위주라 제외, docs/archives/engineering-cleanup.md 7.4)
+# Web app runtime, model server, monitor and the common package only (evaluation tools in tools/ are pandas-heavy and excluded)
 include = ["packages/lawbot-common/src", "services/chatbot/src", "services/model-server/src", "services/monitor/src"]
 pythonVersion = "3.14"
 typeCheckingMode = "basic"

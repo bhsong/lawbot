@@ -85,7 +85,7 @@ uv workspace 모노레포입니다. 서비스끼리는 서로 import하지 않�
 | `packages/lawbot-ui/` | 챗봇 관리자 화면과 캘린더가 함께 쓰는 React 컴포넌트 |
 | `tools/lawbot-tools/` | 평가·조문 데이터 생성·재색인 도구 |
 | `data/` | 조문 CSV, 매니페스트, system 프롬프트, 평가셋 (웹앱이 실행 중에 읽음) |
-| `results/` | 기록된 평가 결과 (일부 테스트가 읽음) |
+| `results/` | 기록된 평가 결과 (실행·테스트에는 필요 없음) |
 | `deploy/` | 상시 운영용 launchd 템플릿 |
 
 ---
@@ -130,7 +130,7 @@ uv workspace 모노레포입니다. 서비스끼리는 서로 import하지 않�
 - Apple Silicon 맥 (27B 답변 모델은 메모리 32GB 권장)
 - [uv](https://docs.astral.sh/uv/) (Python 3.14는 `uv sync`가 자동 설치)
 - Node.js 26 (`services/chatbot/frontend/.nvmrc`, 화면 빌드용)
-- git 2.44 이상 (조문 데이터 생성 도구)
+- git 2.44 이상 (필수: 조문 데이터 생성, 법령 변경 수집기, 테스트)
 
 #### 설치 명령
 
@@ -141,7 +141,7 @@ uv sync                                                      # 모든 서비스�
 (cd services/chatbot/frontend && npm ci && npm run build)    # 챗봇 화면 빌드 (dist/)
 ```
 
-압축 파일로 받았다면 먼저 `git init`을 한 번 실행하세요. 웹앱은 피드백·DB 경로가 `.gitignore`에 걸리는지 git으로 확인하고, 걸리지 않으면 질문 원문이 커밋될 수 있다며 실행을 거부합니다.
+압축 파일로 받았다면 먼저 `git init`을 한 번 실행하세요. 웹앱은 피드백·DB 경로가 `.gitignore`에 걸리는지 git으로 확인하고, 걸리지 않으면 질문 원문이 커밋될 수 있다며 실행을 거부합니다. 기본 테스트도 git과 git 저장소가 있어야 통과합니다(수집기·조문 생성 테스트는 임시 git 저장소를 만들어 검증합니다).
 
 화면 코드를 고친 뒤에는 다시 빌드해야 합니다. 빌드 결과가 지금 소스와 다르면 웹앱이 시작을 거부합니다.
 
@@ -247,7 +247,8 @@ uv run ruff check && uv run ruff format --check && uv run pyright
 (cd services/law-calendar/frontend && npm ci && npm run typecheck && npm test && npm run build)
 ```
 
-- 일부 테스트는 `data/`와 `results/`의 기록 파일을 읽어 채점 규칙이 과거 결과를 그대로 재현하는지 확인합니다.
+- 일부 테스트는 과거 평가 결과의 사본(`services/chatbot/tests/fixtures/recorded_results/`)을 읽어 채점 규칙이 기록을 그대로 재현하는지 확인합니다.
+- 학습·평가 데이터를 입력으로 쓰는 테스트는 그 일부를 추린 사본(`services/chatbot/tests/fixtures/eval_data/`)을 읽습니다. 데이터 자체(행 수, 분할, 기록 수치)를 검사하는 테스트에는 `dataset` 마커가 있고 `data/`를 읽습니다. 학습·평가 데이터가 없는 사본에서는 `uv run pytest -m 'not models and not network and not e2e_live and not dataset'`로 실행하며, 이때 `dataset` 테스트는 실행되지 않습니다.
 - 실제 모델을 부르는 테스트(`-m models`, `-m e2e_live`)는 기본 실행에서 빠져 있습니다.
 - GitHub Actions가 모든 pull request에서 위 검사를 실행합니다(`.github/workflows/ci.yml`).
 
@@ -343,7 +344,7 @@ A uv workspace monorepo. Services never import each other; they talk only over H
 | `packages/lawbot-ui/` | React components shared by the chatbot admin pages and the calendar |
 | `tools/lawbot-tools/` | Evaluation, article data generation and reindexing tools |
 | `data/` | Article CSVs, manifests, system prompts, evaluation sets (read by the web app at runtime) |
-| `results/` | Recorded evaluation results (read by some tests) |
+| `results/` | Recorded evaluation results (not needed to run or test) |
 | `deploy/` | launchd templates for always-on operation |
 
 ---
@@ -388,7 +389,7 @@ The first row was measured on a narrower scope (415 articles of 7 labor Acts). T
 - Apple Silicon Mac (32 GB of memory recommended for the 27B answer model)
 - [uv](https://docs.astral.sh/uv/) (`uv sync` installs Python 3.14 automatically)
 - Node.js 26 (`services/chatbot/frontend/.nvmrc`, to build the UI)
-- git 2.44 or later (article data generation tool)
+- git 2.44 or later (required: article data generation, the law change collector, tests)
 
 #### Install
 
@@ -399,7 +400,7 @@ uv sync                                                      # install every ser
 (cd services/chatbot/frontend && npm ci && npm run build)    # build the chatbot UI (dist/)
 ```
 
-If you received the code as an archive, run `git init` once first. The web app uses git to check that feedback and DB paths are covered by `.gitignore`, and refuses to start otherwise because question text could end up committed.
+If you received the code as an archive, run `git init` once first. The web app uses git to check that feedback and DB paths are covered by `.gitignore`, and refuses to start otherwise because question text could end up committed. The default tests also need git and a git repository (the collector and article generation tests build temporary git repositories).
 
 Rebuild after changing UI code. If the build does not match the current source, the web app refuses to start.
 
@@ -505,7 +506,8 @@ uv run ruff check && uv run ruff format --check && uv run pyright
 (cd services/law-calendar/frontend && npm ci && npm run typecheck && npm test && npm run build)
 ```
 
-- Some tests read recorded files in `data/` and `results/` to confirm the scoring rules still reproduce past results.
+- Some tests read copies of past evaluation results (`services/chatbot/tests/fixtures/recorded_results/`) to confirm the scoring rules still reproduce them.
+- Tests that use the training and evaluation data as input read a trimmed copy (`services/chatbot/tests/fixtures/eval_data/`). Tests that check the data itself (row counts, splits, recorded figures) carry the `dataset` marker and read `data/`. In a copy without the training and evaluation data, run `uv run pytest -m 'not models and not network and not e2e_live and not dataset'`; the `dataset` tests are then not run.
 - Tests that call real models (`-m models`, `-m e2e_live`) are excluded from the default run.
 - GitHub Actions runs these checks on every pull request (`.github/workflows/ci.yml`).
 

@@ -1,5 +1,8 @@
-# tests/test_articles_update.py  →  조문 데이터 자동 갱신 (lawbot_tools.articles_update, 계획 docs/archives/articles-auto-update.md)
-# Exercise the update pipeline with synthetic corpora and stubbed search and restart.
+"""Automatic article data updates (lawbot_tools.articles_update).
+
+Exercise the update pipeline with synthetic corpora and stubbed search and restart.
+"""
+
 import fcntl
 import io
 import json
@@ -26,7 +29,7 @@ HEAD = 'd' * 40
 
 
 def frame(texts: dict[str, str]):
-    """{'근로기준법 제1조': 본문, '근로기준법 시행령 제1조': 본문} → 생성기와 같은 열"""
+    """{'근로기준법 제1조': text, '근로기준법 시행령 제1조': text} -> the generator's columns."""
     out = []
     for aid, text in texts.items():
         law, no = aid.rsplit(' ', 1)
@@ -79,11 +82,11 @@ def write_set(folder, df, ref_date='2026-10-20', source_ref='c' * 40):
 
 
 class World:
-    """가짜 생성기·웹앱 설정·검색기·재시작. calls에 순서를 남긴다"""
+    """Fake generator, web app settings, retriever and restart; records the call order in ``calls``."""
 
     def __init__(self, monkeypatch, live, new_df, *, found=True, ready=True):
         self.calls, self.found, self.ready = [], found, ready
-        (live.parent / 'HEAD').write_text('ref: refs/heads/main\n')  # 가짜 클론 (--repo = tmp_path)
+        (live.parent / 'HEAD').write_text('ref: refs/heads/main\n')  # fake clone (--repo = tmp_path)
         monkeypatch.setattr(au.ac.ba, 'build', self.build)
         monkeypatch.setattr(au.ac, 'commits_since', lambda repo, ref, paths: [])
         monkeypatch.setattr(au, 'web_csv', lambda: live / ba.DECREE_CSV)
@@ -260,9 +263,9 @@ def test_update_archives_switches_embeds_and_restarts(live, tmp_path, monkeypatc
     ]
     assert (arch / 'law_articles_v4_decree_2026-10-20.csv').read_bytes() == old[ba.DECREE_CSV]
     assert (live / ba.DECREE_CSV).read_bytes() == files_of(NEW)[ba.DECREE_CSV]
-    m = manifest.check(live / ba.DECREE_CSV)  # 웹앱과 같은 검사 통과
+    m = manifest.check(live / ba.DECREE_CSV)  # passes the same checks as the web app
     assert (m['dataset_version'], m['reference_date'], m['source']['ref']) == ('live-2026-11-27', '2026-11-27', HEAD)
-    assert m['trained_on'] == {'embedding': 'v4'}  # 모델이 학습한 데이터는 그대로
+    assert m['trained_on'] == {'embedding': 'v4'}  # the data the model was trained on stays unchanged
     assert not list(live.glob('.staging-*'))
     md = (tmp_path / 'reports' / '2026-11-27.md').read_text(encoding='utf-8')
     assert '## 갱신' in md and 'law_articles_v4_decree_2026-10-20.csv' in md and '재시작: ok' in md
@@ -271,7 +274,7 @@ def test_update_archives_switches_embeds_and_restarts(live, tmp_path, monkeypatc
 def test_second_update_same_reference_date_gets_unique_archive_name(live, tmp_path, monkeypatch, capsys):
     World(monkeypatch, live, NEW)
     assert run(live, tmp_path) == 1
-    write_set(live, OLD)  # 같은 기준일 파일을 다시 두고 갱신
+    write_set(live, OLD)  # put back a file with the same reference date and update
     assert run(live, tmp_path) == 1
     names = sorted(p.name for p in (live / 'archive').iterdir())
     assert 'law_articles_v4_decree_2026-10-20_2.csv' in names and 'manifest_decree_2026-10-20_2.json' in names
@@ -375,7 +378,7 @@ def test_rollback_restores_previous_set(live, tmp_path, monkeypatch, capsys):
     assert au.main(['--rollback', '--live-dir', str(live), '--restart']) == 0
     assert {name: (live / name).read_bytes() for name in before} == before
     assert 'restart' in w.calls
-    assert '2026-11-27' in last_line(capsys)  # 되돌리며 보관한 새 데이터 이름
+    assert '2026-11-27' in last_line(capsys)  # name of the new data kept while rolling back
 
 
 def test_launchd_workdir_guard():
@@ -406,7 +409,7 @@ def test_restart_skips_other_worktree(monkeypatch, tmp_path):
 
 
 def test_staging_is_removed_after_validation_error(live, tmp_path, monkeypatch, capsys):
-    bad = NEW.assign(text=['', '처음 정의', '영 목적'])  # 빈 본문
+    bad = NEW.assign(text=['', '처음 정의', '영 목적'])  # empty body
     World(monkeypatch, live, bad)
     assert run(live, tmp_path) == 2
     assert '본문이 빈' in last_line(capsys) and not list(live.glob('.staging-*'))

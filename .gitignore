@@ -15,22 +15,22 @@ models/
 
 .DS_Store
 
-# 요청 로그 (lawbot.service.log_request, 질문 원문 없음)
+# Request logs (lawbot.service.log_request; no question text)
 logs/
 
-# 드라이브
+# Drive
 data_gd/
 
-# 답변 피드백 (lawbot.feedback, 질문 원문 있음: 절대 커밋하지 않음)
+# Answer feedback (lawbot.feedback; contains question text: never commit)
 feedback/
 feedback_review_*
 data/feedback/
 data/v6/
 
-# 챗봇 DB (lawbot.db, 백업 및 복원본에 질문 원문 포함)
+# Chatbot DB (lawbot.db; backups and restores contain question text)
 data/db/
 
-# 법령 변경 수집기 실행 데이터 (저장소 클론·상태 DB·이벤트, services/monitor/README.md)
+# Law change collector runtime data (repository clones, state DB, events; services/monitor/README.md)
 services/monitor/data/
 services/law-calendar/data/
 /services/law-calendar/.pages-publish/
@@ -38,13 +38,13 @@ services/law-calendar/data/
 services/erp-updates/data/
 services/source-hub/data/
 
-# 조문 임베딩 캐시 (lawbot.embed_cache, 다시 만들 수 있음)
+# Article embedding cache (lawbot.embed_cache; can be rebuilt)
 cache/
 
-# 운영 조문 데이터 (lawbot-articles-update가 관리, git 밖: docs/plans/articles-auto-update.md)
+# Production article data (managed by lawbot-articles-update, kept outside git)
 data/live/
 
-# E2E 실패 진단 산출물 (성공하면 테스트가 지움, docs/archives/e2e-playwright.md)
+# E2E failure diagnostics (tests delete them on success)
 results/e2e_stub/
 results/e2e_live/
 results/suggestions-val/

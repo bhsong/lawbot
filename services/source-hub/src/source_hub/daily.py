@@ -114,6 +114,7 @@ def legacy_rows(database: Path, run_id: str) -> tuple[dict, str | None, str | No
 
 
 def run_legacy(config: DailyConfig, plan: dict, previous: dict) -> dict:
+    """Run the law-monitor daily command for the selected legacy collectors and read back their results."""
     database = config.monitor_home / 'data/state.db'
     flags = ['--config', str(config.monitor_config)] if config.monitor_config else []
     with NamedTemporaryFile('w', dir=config.public.parent, encoding='utf-8') as file:
@@ -158,6 +159,7 @@ def erp_args(config: DailyConfig) -> list[str]:
 
 
 def run_erp(config: DailyConfig, *, collect: bool) -> dict:
+    """Run the erp-updates collection when due and return its outcome."""
     result: dict = {'outcome': 'not_due'}
     if collect:
         proc = command(
@@ -177,6 +179,7 @@ def run_erp(config: DailyConfig, *, collect: bool) -> dict:
 
 
 def capture(config: DailyConfig, paths: FeedPaths, cutoff: datetime) -> dict:
+    """Export the approved ERP feeds and capture the daily ERP snapshot for the calendar."""
     for name, path in (('export', paths.erp), ('export-rules', paths.rules)):
         if command(config, 'erp-updates', *erp_args(config), name, '--out', str(path)).returncode:
             raise ValueError('ERP approved feed export failed')
@@ -243,6 +246,7 @@ def stage(state: dict, journal: Path, key: str, action: Callable[[], dict]) -> d
 
 
 def legacy_selection(rows: dict, previous: dict, state: dict, now: datetime) -> dict:
+    """Return the law-monitor source plan: due legacy collectors and enabled or disabled law paths."""
     selected = [
         key
         for key in LEGACY
@@ -269,6 +273,7 @@ def legacy_selection(rows: dict, previous: dict, state: dict, now: datetime) -> 
 
 
 def public_status(key: str, row: dict, result: dict, prior: dict, now: datetime) -> dict:
+    """Return the public status row of one source after a daily run."""
     stamp = result.get('last_success_at') or (
         (result.get('finished_at') or now.isoformat())
         if result['outcome'] == 'ok'
@@ -301,6 +306,7 @@ def collect_sources(
     previous: dict,
     now: datetime,
 ) -> list[dict]:
+    """Run each due source of the daily plan (legacy, ERP and news collectors) and return their results."""
     plan = state['plan']
     rows = {row['source_id']: row for row in plan['sources']}
     legacy = {}
@@ -369,6 +375,7 @@ def collect_sources(
 
 
 def news_plan(plan: dict, statuses: list[dict]) -> dict:
+    """Return the plan with each source's last success time and public status."""
     status = {entry['sourceId']: entry for entry in statuses}
     return plan | {
         'sources': [
@@ -500,6 +507,7 @@ def run(
     now: Callable[[], datetime] = lambda: datetime.now(KST),
     republish: bool = False,
 ) -> dict:
+    """Run one KST collection day and publish the calendar; return 'busy' when another run holds the lock."""
     for key in PAGES_CREDENTIALS:
         os.environ.pop(key, None)
     try:

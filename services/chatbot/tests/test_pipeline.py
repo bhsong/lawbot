@@ -1,5 +1,9 @@
-# tests/test_pipeline.py  →  검색(Retriever)·생성(LLM: openai SDK 스트림 → 응답)·웹앱(app) 흐름 테스트
-# 모델 서버 대신 가짜 인코더·가짜 OpenAI 클라이언트(SDK의 실제 응답 타입)를 쓴다: 네트워크 불필요
+"""Retrieval (Retriever), generation (LLM: openai SDK stream -> response) and web app (app) flow tests.
+
+A fake encoder and a fake OpenAI client (with the SDK's real response types) replace the model server; no
+network needed.
+"""
+
 import subprocess
 import sys
 import types
@@ -23,9 +27,9 @@ from lawbot.paths import V4_ARTICLES
 SYSTEM = '테스트 4항목 system'
 
 
-# ---- 검색 ----
+# ---- Retrieval ----
 class FakeEncoder:
-    """api_client.Embedder 대역: 글자 해시 bag-of-chars. 같은 글자를 많이 공유할수록 유사도가 높다"""
+    """Stand-in for api_client.Embedder: bag-of-characters hash; more shared characters means higher similarity."""
 
     calls = []
 
@@ -50,7 +54,7 @@ def test_retriever_indexes_only_current_articles(retriever):
     assert len(retriever.ids) == 415 == len(retriever.docs)
     assert set(zip(retriever.laws, retriever.ids)) == set(zip(live['law'], live['article_no']))
     assert retriever.D.shape == (415, 512)
-    assert FakeEncoder.calls == [(415, 'document', 2304)]  # 조문 목록 하나를 한 번에 (query 프롬프트 없이)
+    assert FakeEncoder.calls == [(415, 'document', 2304)]  # one article list at once (no query prompt)
 
 
 def test_search_returns_top_k_sorted(retriever):
@@ -62,7 +66,8 @@ def test_search_returns_top_k_sorted(retriever):
     assert len({(h['law'], h['article_id']) for h in hits}) == 3
     for h in hits:
         assert h['doc'].startswith(f'{h["law"]} {h["article_id"]}({h["title"]})\n')
-    assert FakeEncoder.calls[-1] == (1, 'query', 2304)  # 질문은 query 프롬프트, 조문과 같은 max_seq
+    # questions use the query prompt and the same max_seq as articles
+    assert FakeEncoder.calls[-1] == (1, 'query', 2304)
 
 
 def test_search_finds_exact_article(retriever):
@@ -72,7 +77,7 @@ def test_search_finds_exact_article(retriever):
 
 
 def test_search_unrelated_query_still_returns_k(retriever):
-    # 검색은 항상 k개를 돌려주고, 근거 부족 판단(거절)은 sLLM이 한다
+    # retrieval always returns k results; the sLLM decides whether the basis is insufficient (refusal)
     assert len(retriever.search('', k=3)) == 3
     assert len(retriever.search('오늘 점심 메뉴 추천해줘', k=5)) == 5
 
@@ -83,9 +88,9 @@ def test_rank_all_is_full_ranking(retriever):
     assert all(sorted(r) == list(range(415)) for r in rank)
 
 
-# ---- 생성 ----
+# ---- Generation ----
 def chunk(content=None, finish=None, usage=None, timings=None, role=False):
-    """모델 서버가 보내는 SSE 청크와 같은 SDK 객체"""
+    """SDK objects equal to the SSE chunks the model server sends."""
     delta = ({'role': 'assistant'} if role else {}) | ({'content': content} if content is not None else {})
     d = {
         'id': 'chatcmpl-x',
@@ -124,7 +129,7 @@ class FakeStream:
 
 
 class FakeClient:
-    """openai.OpenAI 대역: chat.completions.create 인자를 기록하고 FakeStream을 돌려준다"""
+    """Stand-in for openai.OpenAI: records chat.completions.create arguments and returns a FakeStream."""
 
     def __init__(self, items=SERVER_CHUNKS, error=None):
         self.calls, self.items, self.error, self.streams = [], items, error, []
@@ -144,10 +149,11 @@ def test_llm_request_and_responses():
     hits = HITS
     out = list(m.stream('해고 예고?', hits))
     assert ''.join(r.text for r in out) == '【결론】답' and [r.text for r in out] == ['【결론】', '답', '']
-    last = out[-1]  # 측정값은 마지막 응답에 (service.ask가 읽음)
+    last = out[-1]  # measurements come in the last response (read by service.ask)
     assert (last.prompt_tokens, last.generation_tokens, last.finish_reason) == (11, 2, 'length')
     assert (last.prompt_tps, last.generation_tps, last.peak_memory) == (100.0, 20.0, 1.5)
-    assert out[0].generation_tps is None  # 토큰 응답은 받는 즉시 (첫 토큰 시간 그대로)
+    # token responses are yielded as soon as they arrive (first-token time preserved)
+    assert out[0].generation_tps is None
     assert c.calls[0] == {
         'model': 'qwen3.8-27b-4bit',
         'messages': [
@@ -163,7 +169,7 @@ def test_llm_request_and_responses():
 
 
 def test_llm_prompt_and_system():
-    # 프로필의 system 문자열과 법령명이 붙은 참고 조문, 개정 표시는 뺀다
+    # the profile's system string and context articles with law names; amendment markers removed
     c = FakeClient()
     m = LLM('m', client=c, system='V4 SYSTEM')
     hits = [
@@ -189,11 +195,12 @@ def test_llm_system_override():
     list(m.stream('질문', HITS[:1], system='4항목 SYSTEM'))
     assert c.calls[-1]['messages'][0] == {'role': 'system', 'content': '4항목 SYSTEM'}
     list(m.stream('질문', HITS[:1]))
-    assert c.calls[-1]['messages'][0] == {'role': 'system', 'content': SYSTEM}  # 다음 요청은 기본 system
+    # the next request uses the default system prompt
+    assert c.calls[-1]['messages'][0] == {'role': 'system', 'content': SYSTEM}
 
 
 def test_llm_closing_stops_stream():
-    # 정지 버튼: 생성기를 닫으면 SDK 스트림(HTTP 연결)을 닫는다 → 서버가 생성을 멈춤
+    # stop button: closing the generator closes the SDK stream (HTTP connection), so the server stops generating
     c = FakeClient([chunk('a', role=True)] + [chunk('b')] * 100)
     g = LLM('m', client=c, system=SYSTEM).stream('질문', HITS[:1])
     next(g)
@@ -286,14 +293,14 @@ def test_llm_errors_before_stream(error, kind, match):
 def test_llm_timeouts_are_model_server_timeout():
     from lawbot.api_client import ModelServerTimeout
 
-    with pytest.raises(ModelServerTimeout):  # 첫 응답 전 (SDK가 감싼 시간 초과)
+    with pytest.raises(ModelServerTimeout):  # before the first response (timeout wrapped by the SDK)
         list(
             LLM('m', client=FakeClient(error=openai.APITimeoutError(request=REQ)), system=SYSTEM).stream('q', HITS[:1])
         )
     c = FakeClient([chunk('【결론】', role=True), httpx.ReadTimeout('slow', request=REQ)])
     g = LLM('m', client=c, system=SYSTEM).stream('q', HITS[:1])
     assert next(g).text == '【결론】'
-    with pytest.raises(ModelServerTimeout):  # 스트림 중 (httpx 예외 그대로)
+    with pytest.raises(ModelServerTimeout):  # during the stream (raw httpx exception)
         next(g)
     assert c.streams[0].closed
 
@@ -308,7 +315,7 @@ def test_llm_error_mid_stream():
     assert c.streams[0].closed
 
 
-# ---- 질의응답 흐름 (service) ----
+# ---- Question answering flow (service) ----
 @pytest.fixture
 def fake_models(env):
     FakeRetriever.created = FakeLLM.created = 0
@@ -318,19 +325,19 @@ def fake_models(env):
 
 
 def test_service_does_not_import_web_server():
-    # 핵심 흐름은 화면과 독립: 평가 스크립트가 웹 서버(fastapi) 없이 가져다 쓸 수 있어야 함
+    # the core flow is independent of the UI: evaluation scripts must be able to use it without the web server (fastapi)
     code = 'import sys, lawbot.service; print("fastapi" in sys.modules)'
     out = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, check=True)
     assert out.stdout.strip() == 'False'
 
 
-# ---- 웹앱 (lawbot.web) ----
+# ---- Web app (lawbot.web) ----
 @pytest.fixture
 def web(env, fake_models):
-    """가짜 모델을 쓰는 lawbot.web. uvicorn.run은 실제 서버 대신 설정만 기록한다"""
+    """lawbot.web with fake models; uvicorn.run only records its settings instead of running a server."""
     import lawbot.web as web
 
-    env.setattr(web, 'launched', [], raising=False)  # 테스트가 끝나면 지워짐
+    env.setattr(web, 'launched', [], raising=False)  # removed when the test ends
     env.setattr(web.uvicorn, 'run', lambda api, **kw: web.launched.append((api, kw)))
     return web
 
@@ -354,7 +361,7 @@ def test_create_app_with_fakes_needs_no_auth_check(web):
     lawbot = service.load_app()
     FakeRetriever.created = FakeLLM.created = 0
     web.create_app(lawbot, ('u', 'p'))
-    assert FakeRetriever.created == 0 and FakeLLM.created == 0  # 넘겨준 객체 외에 모델을 만들지 않음
+    assert FakeRetriever.created == 0 and FakeLLM.created == 0  # no models are created besides the objects passed in
     assert web.launched == []
 
 
@@ -370,15 +377,16 @@ def test_app_launches_local_only(web, env):
     set_auth(env)
     env.setattr(web, 'require_build', lambda dist: None)
     for k, v in (('GRADIO_SERVER_NAME', '0.0.0.0'), ('UVICORN_HOST', '0.0.0.0'), ('UVICORN_PORT', '80')):
-        env.setenv(k, v)  # 주소를 바꾸는 환경 변수는 무시
+        env.setenv(k, v)  # environment variables that change the address are ignored
     web.main([])
     [(api, launched)] = web.launched
     assert launched == {'host': '127.0.0.1', 'port': 7860, 'log_level': 'warning'}
-    assert FakeRetriever.created == 1 and FakeLLM.created == 0  # 검색기 1개. 답변 모델 클라이언트는 첫 질문 때
+    # one retriever; the answer model client is created on the first question
+    assert FakeRetriever.created == 1 and FakeLLM.created == 0
 
 
 def test_app_loads_models_via_service(web, env):
-    # main은 service.load_app으로 만든 검색기·모델(LAWBOT_PRO_MODEL 반영)을 API에 넘긴다
+    # main passes the retriever and model built by service.load_app (honoring LAWBOT_PRO_MODEL) to the API
     set_auth(env)
     env.setattr(web, 'require_build', lambda dist: None)
     env.setenv('LAWBOT_PRO_MODEL', 'lawbot-pro-8bit')
@@ -387,7 +395,7 @@ def test_app_loads_models_via_service(web, env):
     web.main([])
     [a] = apps
     assert isinstance(a.retriever, FakeRetriever)
-    assert a.llm.path == 'lawbot-pro-8bit'  # FakeLLM의 첫 인자 = API 모델 id
+    assert a.llm.path == 'lawbot-pro-8bit'  # first argument of FakeLLM = API model id
     assert len(web.launched) == 1
 
 
@@ -396,7 +404,7 @@ def test_chat_streams_answer_with_sources(web, env):
     env.setattr(FakeLLM, 'chunks', [*FakeLLM.chunks, cite])
     lawbot = service.load_app()
     r = run(lawbot, '수습 기간에도 해고 예고?')
-    # 먼저 처리 중 문구, 조문, 그다음 간결형 결론이 늘어나고, 끝나면 실제 인용한 근거 줄이 붙는다
+    # first the progress message, then articles, then the concise conclusion grows, and finally the actually cited basis lines are added
     assert r.events[0] == ('status', {'text': '⏳ 조문 검색 중…'})
     assert [d['text'] for e, d in r.events if e == 'answer'] == ['예고해야', '예고해야 합니다.']
     assert r.done['text'] == '예고해야 합니다.\n\n근거: 근로기준법 제26조(해고의 예고)'
@@ -404,7 +412,7 @@ def test_chat_streams_answer_with_sources(web, env):
     assert first['groups'][0]['label'] is None and final['groups'][0]['label'] == '✅ 답변에서 인용한 조문'
     assert '근로기준법 제26조 해고의 예고 · 유사도 0.912' in r.src
     assert '30일 전에 예고' in r.src
-    assert r.src.count('제26조 해고의 예고') == 1  # 조문 본문 첫 줄(제목 줄)은 중복 표시 안 함
+    assert r.src.count('제26조 해고의 예고') == 1  # the first line of the article text (title line) is not shown twice
     assert lawbot.retriever.query == '수습 기간에도 해고 예고?'
     assert lawbot.llm.args == ('수습 기간에도 해고 예고?', HITS)
     assert r.stats.startswith('Lawbot Pro · 검색') and '완료' in r.stats

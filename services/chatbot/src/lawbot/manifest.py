@@ -1,11 +1,15 @@
-# src/lawbot/manifest.py  →  법령 데이터 매니페스트 (조문 CSV의 버전·기준일·출처·조문 수·sha256)
-# 매니페스트는 조문 CSV와 같은 폴더의 manifest.json (data/v4/manifest.json, 812조문은 manifest_decree.json)
-# 한 폴더에 조문 CSV가 여럿이면 manifest_<이름>.json을 더 둔다 (v4 812조문: data/v4/manifest_decree.json)
-#   → articles_file이 그 CSV 이름인 매니페스트를 고른다 (manifest.json 먼저, 그다음 manifest_*.json 이름순)
-# 검사하는 곳: 웹앱 load_app(불일치면 실행 거부), check_deploy(PASS/FAIL). 조문 데이터는 웹앱에만 있다
-# 검색 인덱스는 파일이 아니라 웹앱이 시작할 때 모델 서버의 임베딩으로 만든다: 대신 임베딩·4B LoRA가 학습한 dataset_version을 기록한다
+"""Law data manifest: version, reference date, source, article counts and sha256 of an article CSV.
+
+The manifest is manifest.json next to the article CSV. A folder with several article CSVs adds
+manifest_<name>.json files (v4 812 articles: data/v4/manifest_decree.json); the manifest whose
+articles_file names the CSV is chosen (manifest.json first, then manifest_*.json by name).
+Checked by the web app's load_app (refuses to run on mismatch) and check_deploy (PASS/FAIL). Article data
+lives only in the web app. The search index is not a file but is built at web app startup from model server
+embeddings, so the manifest records the dataset_version the embedding model and the 4B LoRA were trained on.
+"""
 # pyright: reportAttributeAccessIssue=false, reportCallIssue=false, reportArgumentType=false, reportOptionalMemberAccess=false
-# ↑ pandas 필터 결과를 ndarray로 잘못 추론 (pandas 타입 선언 한계). 이 파일의 다른 검사는 그대로
+# the pyright line above: pandas stubs wrongly infer filter results as ndarray; other checks in this file still apply
+
 import hashlib
 import json
 from io import BytesIO
@@ -15,7 +19,7 @@ from lawbot_common.logs import logger
 log = logger('lawbot', 'lawbot')
 
 NAME = 'manifest.json'
-DEFAULT_KIND = '법률'  # kind 열이 없는 조문 CSV는 모두 법률
+DEFAULT_KIND = '법률'  # article CSVs without a kind column are all laws
 
 
 def _candidates(articles):
@@ -24,7 +28,7 @@ def _candidates(articles):
 
 
 def _find(articles):
-    """(경로, dict) 또는 None. 같은 CSV를 설명하는 매니페스트가 둘 이상이면 어느 쪽을 믿을지 몰라 오류"""
+    """Return (path, dict) or None. Raises when several manifests describe the same CSV, since it is unclear which to trust."""
     found = []
     for p in _candidates(articles):
         m = json.loads(p.read_text(encoding='utf-8'))
@@ -36,13 +40,13 @@ def _find(articles):
 
 
 def path_for(articles):
-    """그 CSV의 매니페스트 경로 (없으면 기본 manifest.json 경로: 안내 문구용)"""
+    """Return the manifest path for that CSV (the default manifest.json path when none exists, for messages)."""
     f = _find(articles)
     return f[0] if f else articles.parent / NAME
 
 
 def load(articles):
-    """조문 CSV(Path)에 해당하는 매니페스트 dict. 그 CSV를 설명하는 매니페스트가 없으면 None"""
+    """Return the manifest dict for an article CSV path, or None when no manifest describes it."""
     f = _find(articles)
     return f[1] if f else None
 
@@ -60,14 +64,14 @@ def sha256(articles):
 
 
 def summary(m):
-    """모델 서버 /info의 dataset 필드 (없으면 None): 웹앱 레포의 매니페스트와 비교하는 값"""
+    """The dataset field of the model server /info (None if absent), compared with the web app's manifest."""
     if m is None:
         return None
     return {k: m.get(k) for k in ('dataset_version', 'reference_date', 'articles_sha256')}
 
 
 def kinds_text(m):
-    """'법률 415 · 시행령 273 · 시행규칙 124' (articles_by_kind에 법률 말고 다른 종류가 있을 때만, 아니면 '')"""
+    """Return '법률 415 · 시행령 273 · 시행규칙 124' when articles_by_kind has kinds other than law, otherwise ''."""
     by = (m or {}).get('articles_by_kind') or {}
     if set(by) <= {DEFAULT_KIND}:
         return ''
@@ -76,7 +80,7 @@ def kinds_text(m):
 
 
 def verify(articles, m):
-    """[(수준, 메시지)]. 수준: OK / FAIL(해시·조문 수 불일치) / WARN(시행일이 수집일보다 늦은 조문)"""
+    """Return [(level, message)]. Levels: OK, FAIL (hash or count mismatch), WARN (articles effective after the collection date)."""
     import pandas as pd
 
     out = []
@@ -127,7 +131,7 @@ def verify(articles, m):
 
 
 def describe(m):
-    """한 줄 설명 (check_deploy·로그)"""
+    """One-line summary (check_deploy and logs)."""
     return (
         f'dataset {m["dataset_version"]} · 기준일 {m["reference_date"]}'
         + (f' · {kinds_text(m)}' if kinds_text(m) else '')
@@ -137,7 +141,10 @@ def describe(m):
 
 
 def check(articles, m=None, *, name=None):
-    """웹앱 load_app용: 불일치면 RuntimeError, 매니페스트가 없으면 경고만 출력. 매니페스트 dict 또는 None"""
+    """For the web app's load_app: raise RuntimeError on mismatch, only warn when there is no manifest.
+
+    Returns the manifest dict or None.
+    """
     if m is None:
         m = load(articles)
     if m is None:

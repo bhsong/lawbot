@@ -1,4 +1,4 @@
-"""legalize_git 수집기: 임시 git 저장소로 법령(legalize-kr)과 행정규칙(admrule-kr) 변경을 재현한다."""
+"""legalize_git collector: reproduces law (legalize-kr) and administrative rule (admrule-kr) changes in temporary git repositories."""
 
 import json
 import logging
@@ -70,11 +70,11 @@ def test_bootstrap_makes_no_events_and_sets_cursor(tmp_path, legalize, admrule):
     assert summary.events == [] and summary.failed == {}
     assert mon.state.cursor('legalize-kr') == legalize.head()
     assert mon.state.cursor('admrule-kr') == admrule.head()
-    assert set(mon.state.items('legalize_law')) == {LAW_PATH, WAGE_PATH}  # 대상 밖 민법은 없음
-    assert set(mon.state.items('legalize_admrule')) == {'100', '200'}  # 경비율 고시는 키워드 없음
+    assert set(mon.state.items('legalize_law')) == {LAW_PATH, WAGE_PATH}  # the Civil Act is not a target
+    assert set(mon.state.items('legalize_admrule')) == {'100', '200'}  # the expense-ratio notice has no keyword
     assert list(mon.paths.events.glob('**/*.json')) == []
     clone = mon.paths.repos / 'legalize-kr'
-    assert git(clone, 'config', 'remote.origin.partialclonefilter') == 'blob:none'  # 부분 클론 (bare)
+    assert git(clone, 'config', 'remote.origin.partialclonefilter') == 'blob:none'  # partial clone (bare)
     assert git(clone, 'rev-parse', '--is-bare-repository') == 'true'
 
 
@@ -316,13 +316,13 @@ def test_amendment_makes_one_event_then_zero(tmp_path, legalize, admrule):
     assert ev['context']['addenda_added'] == [
         '부칙 <제21784호,2026.6.9>\n\n제1조 (시행일) 이 법은 2026년 12월 10일부터 시행한다.'
     ]
-    assert ev['context']['amendment_reason'] is None  # 법제처 API(PR 2)가 채움
+    assert ev['context']['amendment_reason'] is None  # filled from the Ministry of Government Legislation API
     assert ev['meta_changes']['시행일자'] == {'old': '2026-01-01', 'new': '2026-12-10'}
     assert [c['article'] for c in ev['diff']['chunks']] == ['제54조', '부칙 <제21784호,2026.6.9>']
 
     home = mon.paths.home
     diff_text = (home / ev['diff']['path']).read_text(encoding='utf-8')
-    assert '+휴게시간을 30분 이상 준다.' in diff_text and '공포일자' not in diff_text  # 본문만 diff
+    assert '+휴게시간을 30분 이상 준다.' in diff_text and '공포일자' not in diff_text  # diff of the body only
     assert (home / ev['old']['file']).read_text(encoding='utf-8') == law_md('근로기준법', LABOR_V1)
     assert (home / ev['new']['file']).exists()
     saved = json.loads((mon.paths.events / '2026-11-02' / f'{ev["event_id"]}.json').read_text(encoding='utf-8'))
@@ -340,7 +340,7 @@ def test_non_target_and_backdated_commits(tmp_path, legalize, admrule):
     legalize.commit({'kr/민법/법률.md': law_md('민법', {'제1조 (법원)': '바뀜'})}, '법률: 민법')
     assert _law_events(mon.collect()) == []
 
-    # legalize-kr은 커밋 날짜가 공포일: 오늘 들어온 커밋이 커서보다 과거 날짜일 수 있다
+    # legalize-kr commit dates are promulgation dates: a commit that arrived today can be dated before the cursor
     legalize.commit(
         {WAGE_PATH: law_md('최저임금법', {'제1조 (목적)': '최저임금 바뀜'}, promulgated='2019-03-01')},
         '법률: 최저임금법',
@@ -386,7 +386,7 @@ def test_attachment_links_only_vs_new_form(tmp_path, legalize, admrule):
     mon = make_monitor(tmp_path, make_config(legalize, admrule))
     mon.bootstrap()
 
-    # 개정마다 모든 첨부 링크(flSeq)가 바뀐다: 링크만 바뀌면 첨부 변경으로 보지 않는다
+    # every amendment changes all attachment links (flSeq): link-only changes are not attachment changes
     relinked = [attachment('0001', '근로계약서', seq=77)]
     legalize.commit({LAW_PATH: law_md('근로기준법', LABOR_V2, attachments=relinked)}, '개정')
     ev = _law_events(mon.collect())[0]
@@ -396,7 +396,7 @@ def test_attachment_links_only_vs_new_form(tmp_path, legalize, admrule):
     legalize.commit({LAW_PATH: law_md('근로기준법', LABOR_V2, attachments=more)}, '서식 신설')
     ev = _law_events(mon.collect())[0]
     assert [a['제목'] for a in ev['attachments']['added']] == ['취업규칙 신고서']
-    assert ev['diff']['chunks'] == []  # 본문은 그대로
+    assert ev['diff']['chunks'] == []  # body unchanged
 
 
 def test_link_only_change_makes_no_event(tmp_path, legalize, admrule):
@@ -407,10 +407,10 @@ def test_link_only_change_makes_no_event(tmp_path, legalize, admrule):
         {LAW_PATH: law_md('근로기준법', LABOR_V1, attachments=[attachment('0001', '서식', seq=9)])}, '링크만'
     )
     assert _law_events(mon.collect()) == []
-    assert mon.state.items('legalize_law')[LAW_PATH].version_key != ''  # 상태는 새 blob으로 갱신
+    assert mon.state.items('legalize_law')[LAW_PATH].version_key != ''  # state updated to the new blob
 
 
-# ---- 행정규칙 ----
+# ---- Administrative rules ----
 
 
 def _admrule_events(summary):
@@ -427,10 +427,10 @@ def test_admrule_keyword_and_agency_filter(tmp_path, legalize, admrule):
             ),
             '재정경제부/국세청/고시/2025년 귀속 경비율 고시/본문.md': admrule_md(
                 '300', '2025년 귀속 경비율 고시', '국세청', '경비율 개정'
-            ),  # 키워드 없음
+            ),  # no keyword
             '행정안전부/_본부/고시/원천징수 협조 고시/본문.md': admrule_md(
                 '400', '원천징수 협조 고시', '행정안전부', '다른 부처'
-            ),  # 부처 다름
+            ),  # different ministry
             '재정경제부/국세청/고시/지급명세서 제출 고시/본문.md': admrule_md(
                 '500', '지급명세서 제출 고시', '국세청', '신설'
             ),
@@ -464,7 +464,7 @@ def test_admrule_yearly_name_pattern(tmp_path, legalize, admrule):
 
 
 def test_admrule_move_with_same_id_is_not_a_change(tmp_path, legalize, admrule):
-    """부처 이름이 바뀌면 경로가 바뀐다 (기획재정부 → 재정경제부). 같은 행정규칙ID·같은 내용이면 이벤트 없음."""
+    """A renamed ministry changes the path (기획재정부 -> 재정경제부); the same rule ID and content produce no event."""
     mon = make_monitor(tmp_path, make_config(legalize, admrule))
     mon.bootstrap()
     admrule.move(
@@ -487,7 +487,7 @@ def test_admrule_removed(tmp_path, legalize, admrule):
     assert '200' not in mon.state.items('legalize_admrule')
 
 
-# ---- 강제 푸시 ----
+# ---- Force push ----
 
 
 def test_force_push_falls_back_to_content_compare(tmp_path, legalize, admrule, caplog):
@@ -507,7 +507,7 @@ def test_force_push_falls_back_to_content_compare(tmp_path, legalize, admrule, c
     first = _law_events(mon.collect())
     assert len(first) == 1
 
-    # 저장소 재구성: 모든 커밋 해시가 바뀜. 그 사이 최저임금법이 새로 바뀜
+    # repository rebuilt: every commit hash changes; meanwhile the Minimum Wage Act changed
     decree = 'kr/최저임금법/시행령.md'
     legalize.commit(
         {

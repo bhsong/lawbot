@@ -1,2 +1,1 @@
-def main() -> None:
-    print('Hello from lawbot!')
+"""Labor law RAG chatbot web app."""

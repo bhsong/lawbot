@@ -10,6 +10,7 @@ import { countSources } from './SourcesView'
 // cjk-friendly: lets **bold** end right before Korean particles, e.g. **수당**을 (CommonMark alone does not)
 const PLUGINS = [remarkGfm, remarkCjkFriendly]
 
+/** Render answer text as Markdown without images. */
 export function AnswerMarkdown({ text }: { text: string }) {
   return <Markdown remarkPlugins={PLUGINS} components={{ img: ({ alt }) => alt ?? null }}>{text}</Markdown>
 }
