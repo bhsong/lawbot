@@ -19,5 +19,5 @@ git archive --format=zip --prefix=lawbot/ -o ~/lawbot-code.zip HEAD -- . ':!docs
 - 환경 문제 23건은 저장소에서도 같은 항목이다: `test_api_client` 11, `test_build_articles` 7, `test_mon_summary` 2, `test_model_hours_script` 1, `test_web` 1, torch 없는 `test_ms_embeddings` 수집 오류 1.
 - `uv sync` 생략 1건: `source-hub/tests/test_daily.py::test_daily_publish_command_reaches_installed_cli_help`는 `uv sync`가 설치하는 `law-calendar` 명령을 부른다.
 - `test_like_saves_full_turn`은 피드백에 기록되는 git 커밋 해시를 요구하므로, `git init`만 하고 커밋이 없으면 실패한다. 사용자 결정에 따라 git이 없거나 저장소가 아니면 실패하도록 그대로 둔다.
-- 처음 `/tmp` 아래에 풀었을 때 캘린더 테스트 62건이 추가로 실패했다. 게시 폴더 안전 검사가 모든 사람이 쓸 수 있는 상위 폴더(`/tmp`)를 거부하기 때문이며, 홈 폴더 아래에서는 모두 통과했다.
+- 처음 `/tmp` 아래에 풀었을 때 캘린더 테스트 71건(실패 62, 오류 9)이 추가로 실패했다. 게시 폴더 안전 검사가 모든 사람이 쓸 수 있는 상위 폴더(`/tmp`)를 거부하기 때문이며, 홈 폴더 아래에서는 모두 통과했다.
 - 실제 모델 E2E·모델 스모크·품질 평가: 실행 안 함.
