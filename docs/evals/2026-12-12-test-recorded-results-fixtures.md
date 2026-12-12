@@ -1,6 +1,6 @@
 # 기록 결과 테스트 고정 데이터 분리 검증
 
-[계획](../plans/test-recorded-results-fixtures.md)
+[계획](../archives/test-recorded-results-fixtures.md)
 
 - 변경: `test_scoring.py`·`test_eval_data.py`·`test_eval_v4.py::test_classify_saved_test_results`가 `results/` 대신 `services/chatbot/tests/fixtures/recorded_results/`(원본 9개 파일의 모든 행, 테스트가 읽는 열만, 820KB)를 읽는다. 기대값은 바꾸지 않았다. `results/` 원본과 `docs/` 링크는 그대로다.
 - 실행 환경: 클라우드 컨테이너(Linux). 루트 의존성(torch) 설치 실패로 세 테스트 파일은 `uv run --no-project --with pytest --with-editable packages/lawbot-common --with-editable services/chatbot --with-editable tools/lawbot-tools`로 실행했다. 저장소 전체 기본 테스트는 CI에서 확인한다.
