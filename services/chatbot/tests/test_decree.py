@@ -88,6 +88,7 @@ def webapp_attach(art, law, dec, tau=0.9, k=2):
     return law_order[:3], [c['j'] for c in decree.attach(cands[::-1], parent[law_order[0]], tau, k)]
 
 
+@pytest.mark.dataset
 def test_filter_reproduces_val_numbers(exp):
     art, dv, dc, rp, lc = exp
     idx = {a: i for i, a in enumerate(art.article_id)}
@@ -99,6 +100,7 @@ def test_filter_reproduces_val_numbers(exp):
     assert len(att) == 1110 and round(other / sum(map(len, att)), 3) == 0.055
 
 
+@pytest.mark.dataset
 def test_filter_matches_saved_contexts(exp):
     art, dv, dc, rp, lc = exp
     aid = art.article_id.values
@@ -172,12 +174,12 @@ def test_retriever_law_encoding_unchanged(enc):
     assert len(law_only.ids) == 415 and np.array_equal(law_only.D, off.D)
 
 
-def test_prompt_format_matches_experiment(enc):
+def test_prompt_format_matches_experiment(enc, eval_data):
     """The prompt for web app hits (3 laws + 2 decrees) matches the experiment (eval_decree) prompt built from the article table character for character."""
     R = retriever_mod.Retriever(enc, law_csv=V4_DECREE_ARTICLES, max_seq_length=2304, decree_max_seq=3072)
     keys = [f'{l} {a}' for l, a in zip(R.laws, R.ids)]
     table = article_table()
-    row = pd.read_csv(DATA / 'v4' / 'decree_ctx_dq_val200.csv', dtype=str, **E).iloc[0]
+    row = pd.read_csv(eval_data / 'v4' / 'decree_ctx_dq_val200.csv', dtype=str, **E).iloc[0]
     ctx = row.ctx_o09.split('|')
     hits = []
     for k in ctx:

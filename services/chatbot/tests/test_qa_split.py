@@ -20,6 +20,7 @@ def v4_new():
     return qa[qa['eval_cat'] == 'B_newlaw'].reset_index(drop=True)
 
 
+@pytest.mark.dataset
 def test_reproduces_the_v4_split_of_new_questions(v4_new):
     got = qa_split.split(v4_new)
     want = pd.read_csv(V4_SPLIT, **E).set_index('id').loc[v4_new['id']].reset_index()
@@ -27,6 +28,7 @@ def test_reproduces_the_v4_split_of_new_questions(v4_new):
     pd.testing.assert_frame_equal(got, want[list(got.columns)])
 
 
+@pytest.mark.dataset
 def test_reproduces_the_v4_question_order(v4_new):
     """Stable sort by law -> article (row order of the article CSV) -> question type; shuffled input yields the original ID order."""
     articles = pd.read_csv(V4_ARTICLES, **E)

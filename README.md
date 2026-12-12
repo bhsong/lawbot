@@ -248,6 +248,7 @@ uv run ruff check && uv run ruff format --check && uv run pyright
 ```
 
 - 일부 테스트는 과거 평가 결과의 사본(`services/chatbot/tests/fixtures/recorded_results/`)을 읽어 채점 규칙이 기록을 그대로 재현하는지 확인합니다.
+- 학습·평가 데이터를 입력으로 쓰는 테스트는 그 일부를 추린 사본(`services/chatbot/tests/fixtures/eval_data/`)을 읽습니다. 데이터 자체(행 수, 분할, 기록 수치)를 검사하는 테스트에는 `dataset` 마커가 있고 `data/`를 읽습니다. 학습·평가 데이터가 없는 사본에서는 `uv run pytest -m 'not models and not network and not e2e_live and not dataset'`로 실행하며, 이때 `dataset` 테스트는 실행되지 않습니다.
 - 실제 모델을 부르는 테스트(`-m models`, `-m e2e_live`)는 기본 실행에서 빠져 있습니다.
 - GitHub Actions가 모든 pull request에서 위 검사를 실행합니다(`.github/workflows/ci.yml`).
 
@@ -506,6 +507,7 @@ uv run ruff check && uv run ruff format --check && uv run pyright
 ```
 
 - Some tests read copies of past evaluation results (`services/chatbot/tests/fixtures/recorded_results/`) to confirm the scoring rules still reproduce them.
+- Tests that use the training and evaluation data as input read a trimmed copy (`services/chatbot/tests/fixtures/eval_data/`). Tests that check the data itself (row counts, splits, recorded figures) carry the `dataset` marker and read `data/`. In a copy without the training and evaluation data, run `uv run pytest -m 'not models and not network and not e2e_live and not dataset'`; the `dataset` tests are then not run.
 - Tests that call real models (`-m models`, `-m e2e_live`) are excluded from the default run.
 - GitHub Actions runs these checks on every pull request (`.github/workflows/ci.yml`).
 

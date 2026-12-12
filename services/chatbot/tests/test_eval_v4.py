@@ -61,6 +61,7 @@ def test_cite_gold_needs_law_and_no_refusal():
 
 
 # ---- Questions ----
+@pytest.mark.dataset
 def test_test_split_and_sample():
     t = ev.load_test()
     assert len(t) == 2075 and t['eval_cat'].value_counts().to_dict() == {'B_newlaw': 1425, 'A_lsa': 650}
@@ -74,6 +75,7 @@ def test_test_split_and_sample():
     assert set(t['article_id']) <= set(articles['article_id'])
 
 
+@pytest.mark.dataset
 def test_keyword_fix_follows_2026_amendment():
     # the 2026-04-07 amendment moved the unpaid-wage penalty to Article 107 (5 years, 50 million KRW): align the v4 gold article and keywords
     t = ev.load_test().set_index('id')
@@ -87,6 +89,7 @@ def test_keyword_fix_follows_2026_amendment():
     assert '3년이하' in raw.loc['Q2443', 'must_include']  # the evaluation file itself is unchanged
 
 
+@pytest.mark.dataset
 def test_oos_reclassification():
     oos = pd.read_csv(DATA / 'oos_eval.csv', **E)
     inside = oos[oos['source'].isin(ev.OOS_IN_SCOPE)]
@@ -401,6 +404,7 @@ def test_fail_answer_rules(kw, ranks, expected):
 
 
 # ---- val split ----
+@pytest.mark.dataset
 def test_val_split_and_sample():
     v = ev.load_test('val')
     assert len(v) == 1110 and v['eval_cat'].value_counts().to_dict() == {'B_newlaw': 719, 'A_lsa': 391}
@@ -426,7 +430,7 @@ def test_val_skips_oos_and_records_run(env, monkeypatch, tmp_path):
     ev.main()
     # out-of-scope questions are for evaluation only
     assert [c[0] for c in calls] == ['run_retrieval', 'run_answers', 'run_refusal', 'summary']
-    assert calls[-1] == ('summary', 'rr_val', 1110)
+    assert calls[-1] == ('summary', 'rr_val', len(ev.load_test('val')))
     meta = json.loads((tmp_path / 'run_rr_val.json').read_text(encoding='utf-8'))
     run = meta['runs'][0]
     assert (run['mode'], run['split'], run['model']) == ('api', 'val', 'pro') and 'fmt' not in run
@@ -562,20 +566,25 @@ def test_v5_questions_split_by_gold_kind_and_keep_v4_samples():
     dq, dq_v4 = ev.load_decree_questions('val', 'v5'), ev.load_decree_questions('val')
     dq_tax = dq[dq['eval_cat'] == 'D_tax']
     assert len(dq) == len(dq_v4) + len(dq_tax) and dq_tax['article_id'].map(ev.gold_is_decree).all()
-    assert len(tax) + len(dq_tax) == 2052  # all val questions of split_tax_v5.csv
+    assert len(tax) + len(dq_tax) == len(ev.load_tax('val'))  # all val questions of split_tax_v5.csv
     s = ev.answer_sample(t, 200, n_tax=100)
     assert s[s['eval_cat'] != 'D_tax']['id'].tolist() == ev.answer_sample(v4, 200)['id'].tolist()
-    assert (s['eval_cat'] == 'D_tax').sum() == 100 and s['id'].tolist() == ev.answer_sample(t, 200, n_tax=100)[
-        'id'
-    ].tolist()
+    assert (s['eval_cat'] == 'D_tax').sum() == min(100, len(tax)) and s['id'].tolist() == ev.answer_sample(
+        t, 200, n_tax=100
+    )['id'].tolist()
     assert ev.answer_sample(v4, 200).equals(ev.answer_sample(v4, 200, n_tax=100))  # v4 has no D_tax
 
 
-def test_v5_tax_answers_use_answer_key_keywords():
+@pytest.mark.dataset
+def test_v5_val_tax_question_count():
+    assert len(ev.load_tax('val')) == 2052  # all val questions of split_tax_v5.csv
+
+
+def test_v5_tax_answers_use_answer_key_keywords(eval_data):
     t = ev.load_test('val', 'v5')
     q = t[t['eval_cat'] == 'D_tax'].iloc[0]
     kw = ev.keywords('v5')
-    key = pd.read_csv(DATA / 'v5' / 'answer_key_tax_v5.csv', **E).set_index('answer_key').loc[q['answer_key']]
+    key = pd.read_csv(eval_data / 'v5' / 'answer_key_tax_v5.csv', **E).set_index('answer_key').loc[q['answer_key']]
     assert kw.loc[q['id'], 'must_include'] == key['must_include']
     good = key['answer'].replace('【근거 조문】', f'【근거 조문】\n{q["article_id"]}\n', 1)
     sc = ev.score_answer(q['id'], 'D_tax', q['article_id'], good, kw)
@@ -622,9 +631,10 @@ def test_v5_main_adds_tax_questions_and_writes_results_v5(env, monkeypatch, tmp_
     monkeypatch.setattr(ev, 'summarize', lambda tag, test: calls.append(('summary', tag)))
     monkeypatch.setattr('sys.argv', ['lawbot-eval-v4', '--split', 'val', '--dataset', 'v5', '--n-tax', '50'])
     ev.main()
-    n_tax_law = (ev.load_test('val', 'v5')['eval_cat'] == 'D_tax').sum()
-    assert calls[0] == ('retrieval', 1110 + n_tax_law, tmp_path / 'v5' / 'retrieval_rr_val.csv')
-    assert calls[1][:2] == ('answers', 250)  # v4 sample of 200 + 50 D_tax
+    v5_val = ev.load_test('val', 'v5')
+    assert calls[0] == ('retrieval', len(v5_val), tmp_path / 'v5' / 'retrieval_rr_val.csv')
+    # v4 sample of 200 + 50 D_tax
+    assert calls[1][:2] == ('answers', len(ev.answer_sample(v5_val, 200, n_tax=50)))
     v4_sample = ev.answer_sample(ev.load_test('val'), 200)
     # the no-gold-context test uses the same questions as v4
     assert calls[2][1]['id'].tolist() == v4_sample['id'].tolist()

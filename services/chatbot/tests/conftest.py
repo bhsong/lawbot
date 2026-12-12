@@ -5,9 +5,13 @@ fake by default (fakes.FakeServerClient). Real-model tests live on the model ser
 (services/model-server/tests, -m models).
 """
 
+import importlib
 import socket
+from pathlib import Path
 
 import pytest
+
+from lawbot.paths import DATA
 
 ENV_KEYS = (
     'LAWBOT_USER',
@@ -51,6 +55,15 @@ ENV_KEYS = (
 
 
 LOCAL_MARKERS = ('integration', 'e2e_stub', 'e2e_live')  # tests that connect to the test server on 127.0.0.1
+EVAL_FIXTURES = Path(__file__).with_name('fixtures') / 'eval_data'
+# modules that read training and evaluation data only through module-level paths under data/
+EVAL_DATA_MODULES = (
+    'lawbot_tools.eval_v4',
+    'lawbot_tools.eval_reasoning',
+    'lawbot_tools.eval_m5',
+    'lawbot_tools.feedback_review',
+    'lawbot.db.dataset_import',
+)
 
 
 @pytest.hookimpl(wrapper=True, tryfirst=True)
@@ -165,3 +178,23 @@ def page(browser):
     ctx = browser.new_context(locale='ko-KR')
     yield ctx.new_page()
     ctx.close()
+
+
+@pytest.fixture(autouse=True)
+def eval_data(request, monkeypatch):
+    """Root of the training and evaluation data this test reads.
+
+    Tests marked `dataset` check the data itself and read data/. Every other test reads the trimmed copy in
+    fixtures/eval_data (see its README): each path under data/ held by an evaluation module is pointed at the
+    copy when the copy has the same relative path.
+    """
+    if request.node.get_closest_marker('dataset'):
+        return DATA
+    for name in EVAL_DATA_MODULES:
+        module = importlib.import_module(name)
+        for attr, value in list(vars(module).items()):
+            if isinstance(value, Path) and value.is_relative_to(DATA):
+                copy = EVAL_FIXTURES / value.relative_to(DATA)
+                if copy.exists():
+                    monkeypatch.setattr(module, attr, copy)
+    return EVAL_FIXTURES

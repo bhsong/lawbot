@@ -1,8 +1,10 @@
 """Out-of-scope answer verdicts (oos_verdict) and evaluation data checks (oos_eval, scope_controls, refusal_hard_cases).
 
-Reads only data/ and the recorded result copies (fixtures/recorded_results) without modifying them; no model needed.
+Reads the trimmed evaluation data (fixtures/eval_data; data/ for `dataset` tests) and the recorded result copies
+(fixtures/recorded_results) without modifying them; no model needed.
 """
 
+import json
 from pathlib import Path
 
 import pandas as pd
@@ -13,6 +15,7 @@ from lawbot_tools.refusal import is_refusal, oos_verdict
 
 E = dict(encoding='utf-8-sig')
 RECORDED = Path(__file__).with_name('fixtures') / 'recorded_results'
+EVAL_FIXTURES = Path(__file__).with_name('fixtures') / 'eval_data'
 LSA_ARTICLES = (
     DATA / 'labor_articles_20261001.csv'
 )  # articles referenced by the evaluation data (130 Labor Standards Act articles); the web app does not use them
@@ -37,9 +40,9 @@ def test_paths_root_is_repo_top():
     assert DATA == ROOT / 'data' and RESULTS == ROOT / 'results'
 
 
-@pytest.fixture(scope='module')
-def oos():
-    return pd.read_csv(DATA / 'oos_eval.csv', **E)
+@pytest.fixture
+def oos(eval_data):
+    return pd.read_csv(eval_data / 'oos_eval.csv', **E)
 
 
 @pytest.fixture(scope='module')
@@ -81,6 +84,7 @@ def test_oos_verdict_on_recorded_results(oos):
 
 
 # data integrity
+@pytest.mark.dataset
 def test_oos_eval_schema(oos, live):
     assert oos['id'].is_unique and len(oos) == 102
     assert oos['category'].isin(['unrelated', 'other_labor', 'other_law']).all()
@@ -91,6 +95,7 @@ def test_oos_eval_schema(oos, live):
     assert len(added) == 20 and added['near_lsa_v2'].notna().all() and added['note'].notna().all()
 
 
+@pytest.mark.dataset
 def test_scope_controls(oos):
     c = pd.read_csv(DATA / 'scope_controls.csv', **E)
     ev = pd.read_csv(EVAL, **E).set_index('id')
@@ -99,6 +104,7 @@ def test_scope_controls(oos):
     assert ids(c['twin_oos'].str.replace('|', ';')) <= set(oos['id'])
 
 
+@pytest.mark.dataset
 def test_refusal_hard_cases():
     h = pd.read_csv(DATA / 'refusal_hard_cases.csv', **E)
     o = pd.read_csv(RECORDED / 'refusal_v1_4bit.csv', **E).fillna({'answer': ''})
@@ -112,3 +118,28 @@ def test_refusal_hard_cases():
     assert h['label'].value_counts().to_dict() == {'억지적용': 77, '지어냄': 4, '결론타당': 3, '근거밖_정답': 2}
     # the gold article is not among the context articles (the no-basis condition)
     assert not any(g in c.split('|') for g, c in zip(h['article_id'], h['context_ids']))
+
+
+def ordered_subset(rows, source):
+    """True when every row appears in source, in the same order."""
+    remaining = iter(source)
+    return all(any(row == candidate for candidate in remaining) for row in rows)
+
+
+@pytest.mark.dataset
+def test_eval_fixtures_come_from_data():
+    """Every file of fixtures/eval_data keeps the values of its data/ source (rebuild it when data/ changes)."""
+    copies = sorted(p for p in EVAL_FIXTURES.rglob('*') if p.is_file() and p.name != 'README.md')
+    assert copies
+    for copy in copies:
+        source = DATA / copy.relative_to(EVAL_FIXTURES)
+        if copy.read_bytes() == source.read_bytes():
+            continue
+        if copy.suffix == '.json':
+            got, want = (json.loads(p.read_text(encoding='utf-8')) for p in (copy, source))
+            assert got | {'items': []} == want | {'items': []} and got['items'] == want['items'][: len(got['items'])]
+            continue
+        got = pd.read_csv(copy, dtype=str, keep_default_na=False, **E)
+        want = pd.read_csv(source, dtype=str, keep_default_na=False, **E)
+        assert set(got.columns) <= set(want.columns), copy.name
+        assert ordered_subset(got.itertuples(index=False), want[list(got.columns)].itertuples(index=False)), copy.name

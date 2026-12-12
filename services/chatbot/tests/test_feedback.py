@@ -429,29 +429,25 @@ def test_review_csv_escapes_external_text_only(tmp_path, source, text):
     assert json.loads(feedback_review.companion(out).read_text(encoding='utf-8')) == row
 
 
-def test_review_real_eval_sets():
+def test_review_real_eval_sets(eval_data):
     ov = feedback_review.Overlap(feedback_review.eval_sets())
-    t = pd.read_csv(ROOT / 'data/v4/qa_full_v4.csv', encoding='utf-8-sig').merge(
-        pd.read_csv(ROOT / 'data/v4/split_v4.csv', encoding='utf-8-sig')[['id', 'split_emb']], on='id'
+    t = pd.read_csv(eval_data / 'v4/qa_full_v4.csv', encoding='utf-8-sig').merge(
+        pd.read_csv(eval_data / 'v4/split_v4.csv', encoding='utf-8-sig')[['id', 'split_emb']], on='id'
     )
     test_q = t[(t.split_emb == 'test') & t.eval_cat.isin(['A_lsa', 'B_newlaw'])].iloc[0]
     assert ov.match(test_q.question + ' ') == (f'v4_test:{test_q.id}', 'exact')
-    assert sum(src == 'v4_test' for src, _, _ in feedback_review.eval_sets()) == 2075
 
 
-def test_review_excludes_val_and_decree_sets():
+def test_review_excludes_val_and_decree_sets(eval_data):
     """T13: protect the validation splits of both v4 and decree questions."""
     evals = feedback_review.eval_sets()
-    count = lambda s: sum(src == s for src, _, _ in evals)
-    # sllm-only validation adds 444 v4 and 181 decree questions.
-    assert (count('v4_val'), count('decree_val'), count('decree_test')) == (1554, 625, 1880)
     ov = feedback_review.Overlap(evals)
     from lawbot_tools.eval_v4 import load_test
 
     v = load_test('val').iloc[0]
     assert ov.match(v.question) == (f'v4_val:{v.id}', 'exact')
-    qa = pd.read_csv(ROOT / 'data/decree_exp/qa_decree_v4.csv', encoding='utf-8-sig').merge(
-        pd.read_csv(ROOT / 'data/decree_exp/split_decree_v4.csv', encoding='utf-8-sig')[
+    qa = pd.read_csv(eval_data / 'decree_exp/qa_decree_v4.csv', encoding='utf-8-sig').merge(
+        pd.read_csv(eval_data / 'decree_exp/split_decree_v4.csv', encoding='utf-8-sig')[
             ['id', 'split_emb', 'split_sllm']
         ],
         on='id',
@@ -463,9 +459,15 @@ def test_review_excludes_val_and_decree_sets():
     assert not ids & set(qa.loc[(qa.split_emb == 'train') & (qa.split_sllm == 'train'), 'id'])
 
 
-def test_review_eval_sets_include_v5_and_reasoning():
+@pytest.mark.dataset
+def test_review_eval_set_sizes():
     evals = feedback_review.eval_sets()
-    assert {source: sum(s == source for s, _, _ in evals) for source in ('v5_test', 'v5_val', 'reasoning_v5_2')} == {
+    sources = ('v4_test', 'v4_val', 'decree_val', 'decree_test', 'v5_test', 'v5_val', 'reasoning_v5_2')
+    assert {source: sum(s == source for s, _, _ in evals) for source in sources} == {
+        'v4_test': 2075,
+        'v4_val': 1554,  # sllm-only validation adds 444 v4 questions
+        'decree_val': 625,  # and 181 decree questions
+        'decree_test': 1880,
         'v5_test': 3420,
         'v5_val': 2907,  # 855 sllm-only validation questions
         'reasoning_v5_2': 32,

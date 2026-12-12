@@ -40,11 +40,13 @@ def first_row(path, keep=lambda r: True):
         return next(r for r in csv.DictReader(f) if keep(r))
 
 
+# Fixed question of each scenario, read when the scenario runs so that collecting this module needs no data/.
 # Keep the labor smoke question independent of the cards on the start screen.
 SCENARIOS = {
-    'labor': '해고 예고 없이 갑자기 해고되면 어떻게 하나요?',
-    'out_of_scope': first_row('data/oos_eval.csv', lambda r: r['category'] == 'other_law')['question'],  # out of scope
-    'decree': first_row('data/v4/decree_ctx_val200.csv')['question'],  # a question that runs the decree stage (Pro)
+    'labor': lambda: '해고 예고 없이 갑자기 해고되면 어떻게 하나요?',
+    'out_of_scope': lambda: first_row('data/oos_eval.csv', lambda r: r['category'] == 'other_law')['question'],
+    # a question that runs the decree stage (Pro)
+    'decree': lambda: first_row('data/v4/decree_ctx_val200.csv')['question'],
 }
 
 
@@ -224,12 +226,13 @@ def ui(live, page, request):
 def run_scenario(live, page, name):
     """One question: log in -> ask -> wait until done -> check the contract. Results go to live.results."""
     before = len(e2e.request_log(live.request_log))
-    row = {'question': SCENARIOS[name], 'passed': False}
+    question = SCENARIOS[name]()
+    row = {'question': question, 'passed': False}
     live.results[name] = row
     e2e.login(page, live.url)
     e2e.textbox(page).wait_for()
     t0 = time.monotonic()
-    e2e.ask(page, SCENARIOS[name])
+    e2e.ask(page, question)
     e2e.wait_done(page, timeout=ANSWER_TIMEOUT)
     row['browser_s'] = round(time.monotonic() - t0, 1)
     text, st, src = e2e.answer(page).inner_text(), e2e.stats(page).inner_text(), e2e.sources(page).inner_text()

@@ -1,6 +1,7 @@
 """Regression tests for the scorer (score_answers) and refusal detection (refusal).
 
-Reads only data/ and the recorded result copies (fixtures/recorded_results) without modifying them; no model needed.
+Reads the trimmed evaluation data (fixtures/eval_data; data/ for `dataset` tests) and the recorded result copies
+(fixtures/recorded_results) without modifying them; no model needed.
 """
 
 import json
@@ -9,7 +10,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from lawbot.paths import EVAL
+from lawbot.paths import DATA, EVAL
 from lawbot_tools.refusal import cited_articles, conclusion, is_refusal
 from lawbot_tools.score_answers import cite_ok, cite_strict, norm, score_one, term_in
 
@@ -27,9 +28,9 @@ REFUSAL = (
 )
 
 
-@pytest.fixture(scope='module')
-def ev():
-    return pd.read_csv(EVAL, encoding='utf-8-sig', dtype=str)
+@pytest.fixture
+def ev(eval_data):
+    return pd.read_csv(eval_data / EVAL.relative_to(DATA), encoding='utf-8-sig', dtype=str)
 
 
 def results(name):
@@ -163,6 +164,7 @@ def test_score_one_penalties(ev):
 
 
 # data and result regression
+@pytest.mark.dataset
 def test_reference_answers_score_full_marks(ev):
     # the reference answers in the evaluation file score 1.0 on all 650 questions
     assert len(ev) == 650

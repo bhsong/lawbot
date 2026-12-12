@@ -23,6 +23,7 @@ def item(group, ident='I', **kwargs):
     return {'set': group, 'id': ident, 'question': '합성 질문', **kwargs}
 
 
+@pytest.mark.dataset
 def test_fixed_sets_order_and_replies():
     rows, replies = m5.load_items()
     assert [(name, sum(r['set'] == name for r in rows)) for name in m5.SETS] == [

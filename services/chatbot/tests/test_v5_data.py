@@ -192,6 +192,7 @@ def tax_qa():
     return pd.read_csv(V5 / 'qa_tax_v5.csv', **E)
 
 
+@pytest.mark.dataset
 def test_frozen_tax_questions_link_to_live_articles_and_answer_keys(v5, scope, tax_qa):
     keys = pd.read_csv(V5 / 'answer_key_tax_v5.csv', **E)
     live = v5[v5['deleted'] == '0']
@@ -207,6 +208,7 @@ def test_frozen_tax_questions_link_to_live_articles_and_answer_keys(v5, scope, t
     assert (tax_qa['answer_key'].map(owner) == tax_qa['article_id']).all()
 
 
+@pytest.mark.dataset
 def test_tax_split_is_the_v4_rule_and_reproducible(tax_qa):
     from lawbot_tools import qa_split
 
