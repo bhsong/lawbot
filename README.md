@@ -85,7 +85,7 @@ uv workspace 모노레포입니다. 서비스끼리는 서로 import하지 않�
 | `packages/lawbot-ui/` | 챗봇 관리자 화면과 캘린더가 함께 쓰는 React 컴포넌트 |
 | `tools/lawbot-tools/` | 평가·조문 데이터 생성·재색인 도구 |
 | `data/` | 조문 CSV, 매니페스트, system 프롬프트, 평가셋 (웹앱이 실행 중에 읽음) |
-| `results/` | 기록된 평가 결과 (일부 테스트가 읽음) |
+| `results/` | 기록된 평가 결과 (실행·테스트에는 필요 없음) |
 | `deploy/` | 상시 운영용 launchd 템플릿 |
 
 ---
@@ -247,7 +247,7 @@ uv run ruff check && uv run ruff format --check && uv run pyright
 (cd services/law-calendar/frontend && npm ci && npm run typecheck && npm test && npm run build)
 ```
 
-- 일부 테스트는 `data/`와 `results/`의 기록 파일을 읽어 채점 규칙이 과거 결과를 그대로 재현하는지 확인합니다.
+- 일부 테스트는 과거 평가 결과의 사본(`services/chatbot/tests/fixtures/recorded_results/`)을 읽어 채점 규칙이 기록을 그대로 재현하는지 확인합니다.
 - 실제 모델을 부르는 테스트(`-m models`, `-m e2e_live`)는 기본 실행에서 빠져 있습니다.
 - GitHub Actions가 모든 pull request에서 위 검사를 실행합니다(`.github/workflows/ci.yml`).
 
@@ -343,7 +343,7 @@ A uv workspace monorepo. Services never import each other; they talk only over H
 | `packages/lawbot-ui/` | React components shared by the chatbot admin pages and the calendar |
 | `tools/lawbot-tools/` | Evaluation, article data generation and reindexing tools |
 | `data/` | Article CSVs, manifests, system prompts, evaluation sets (read by the web app at runtime) |
-| `results/` | Recorded evaluation results (read by some tests) |
+| `results/` | Recorded evaluation results (not needed to run or test) |
 | `deploy/` | launchd templates for always-on operation |
 
 ---
@@ -505,7 +505,7 @@ uv run ruff check && uv run ruff format --check && uv run pyright
 (cd services/law-calendar/frontend && npm ci && npm run typecheck && npm test && npm run build)
 ```
 
-- Some tests read recorded files in `data/` and `results/` to confirm the scoring rules still reproduce past results.
+- Some tests read copies of past evaluation results (`services/chatbot/tests/fixtures/recorded_results/`) to confirm the scoring rules still reproduce them.
 - Tests that call real models (`-m models`, `-m e2e_live`) are excluded from the default run.
 - GitHub Actions runs these checks on every pull request (`.github/workflows/ci.yml`).
 

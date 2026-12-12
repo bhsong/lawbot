@@ -4,6 +4,7 @@ import dataclasses
 import json
 import subprocess
 import types
+from pathlib import Path
 from unittest.mock import Mock
 
 import numpy as np
@@ -323,7 +324,7 @@ def test_classify_saved_test_results(tmp_path, env):
     """10-25 test 결과 재채점: 실패 유형 합계 = 실패 문항 수, 결과 CSV는 바뀌지 않음"""
     import shutil
 
-    src = ev.RESULTS / 'v4'
+    src = Path(__file__).with_name('fixtures') / 'recorded_results' / 'v4'
     for f in src.glob('*_pro_concise_rr.csv'):
         shutil.copy(f, tmp_path / f.name)
     before = {f.name: f.read_bytes() for f in tmp_path.iterdir()}

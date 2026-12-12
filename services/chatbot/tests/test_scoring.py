@@ -1,13 +1,16 @@
 # tests/test_scoring.py  →  채점기(score_answers)와 거절 판정(refusal) 회귀 테스트
-# 저장소에 든 data/·results/만 읽고 수정하지 않음 (모델 불필요)
+# data/와 기록 결과 사본(fixtures/recorded_results)만 읽고 수정하지 않음 (모델 불필요)
 import json
+from pathlib import Path
 
 import pandas as pd
 import pytest
 
-from lawbot.paths import EVAL, RESULTS
+from lawbot.paths import EVAL
 from lawbot_tools.refusal import cited_articles, conclusion, is_refusal
 from lawbot_tools.score_answers import cite_ok, cite_strict, norm, score_one, term_in
+
+RECORDED = Path(__file__).with_name('fixtures') / 'recorded_results'
 
 ANSWER = (
     '【결론】\n수습 기간에도 해고 예고를 해야 합니다.\n\n'
@@ -27,7 +30,7 @@ def ev():
 
 
 def results(name):
-    return pd.read_csv(RESULTS / name, encoding='utf-8-sig')
+    return pd.read_csv(RECORDED / name, encoding='utf-8-sig')
 
 
 # 거절 판정

@@ -1,5 +1,7 @@
 # tests/test_eval_data.py  →  범위 밖 답변 판정(oos_verdict)과 평가 데이터(oos_eval·scope_controls·refusal_hard_cases) 검증
-# 저장소에 든 data/·results/만 읽고 수정하지 않음 (모델 불필요)
+# data/와 기록 결과 사본(fixtures/recorded_results)만 읽고 수정하지 않음 (모델 불필요)
+from pathlib import Path
+
 import pandas as pd
 import pytest
 
@@ -7,6 +9,7 @@ from lawbot.paths import DATA, EVAL, RESULTS
 from lawbot_tools.refusal import is_refusal, oos_verdict
 
 E = dict(encoding='utf-8-sig')
+RECORDED = Path(__file__).with_name('fixtures') / 'recorded_results'
 LSA_ARTICLES = (
     DATA / 'labor_articles_20261001.csv'
 )  # 평가 데이터(근로기준법 130조문)가 가리키는 조문 (웹앱은 쓰지 않음)
@@ -64,7 +67,7 @@ def test_oos_verdict(answer, refer, verdict):
 
 def test_oos_verdict_on_recorded_results(oos):
     # 82문항 기준선: 다른 노동법 32문항 중 억지적용 13, 안내 5 (퇴직금 4건·산업안전 1건)
-    o = pd.read_csv(RESULTS / 'oos_v1_4bit.csv', **E).fillna({'answer': ''})
+    o = pd.read_csv(RECORDED / 'oos_v1_4bit.csv', **E).fillna({'answer': ''})
     o = o.merge(oos[['id', 'refer_lsa']], on='id')
     o['verdict'] = [oos_verdict(a, r) for a, r in zip(o['answer'], o['refer_lsa'])]
     assert (o['verdict'] == '거절').equals(o['refusal'])
@@ -95,7 +98,7 @@ def test_scope_controls(oos):
 
 def test_refusal_hard_cases():
     h = pd.read_csv(DATA / 'refusal_hard_cases.csv', **E)
-    o = pd.read_csv(RESULTS / 'refusal_v1_4bit.csv', **E).fillna({'answer': ''})
+    o = pd.read_csv(RECORDED / 'refusal_v1_4bit.csv', **E).fillna({'answer': ''})
     # 기준선에서 거절하지 않은 답변 전부를 같은 참고 조문으로 기록
     nr = o[~o['refusal']].set_index(['test', 'id'])
     assert set(h.set_index(['test', 'id']).index) == set(nr.index)
