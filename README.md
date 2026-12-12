@@ -1,213 +1,253 @@
-# Lawbot: 노동법 RAG 챗봇
+# Lawbot: 노동·세무 법령 RAG 챗봇
 
-[한국어](#한국어) | [English](#english)
+대한민국 노동법과 소득세·4대보험 법령 질문에 **조문을 근거로** 답하는 검색 증강 생성(RAG) 챗봇입니다. 질문과 가까운 조문을 튜닝한 임베딩 모델로 찾고, 리랭커로 3개를 고른 뒤, 답변 모델이 그 조문만 근거로 답합니다. 임베딩·리랭크·답변 생성이 모두 Apple Silicon 맥 한 대에서 로컬로 동작해 질문이 맥 밖으로 나가지 않습니다.
+
+챗봇과 함께 법령 변경을 매일 수집·요약하는 수집기와, 시행일별 조문 변경을 보여 주는 공개 법령 캘린더가 같은 저장소에 있습니다.
+
+> 학습·포트폴리오 목적의 프로젝트입니다. 답변은 법률 자문이 아닌 참고 정보입니다.
 
 ---
 
-## 한국어
+## 주요 기능
 
-### 소개
+### 챗봇 (`services/chatbot`)
 
-Lawbot은 대한민국 노동법 질문에 조문을 근거로 답하는 검색 증강 생성(RAG) 챗봇입니다. 근로기준법 등 7개 노동 관련 법률의 415개 조문에서 튜닝한 임베딩 모델이 후보를 찾고, 리랭커가 3개로 좁힌 뒤, 답변 모델이 그 조문만 근거로 답합니다. 모든 구성 요소가 Apple Silicon 맥 한 대에서 로컬로 동작합니다.
+- **조문 근거 답변**: 답변마다 근거를 `법령명 제N조` 형식으로 밝힙니다. 화면 오른쪽(휴대폰은 하단 시트)에 실제로 인용한 조문과 검색만 된 조문을 나눠 보여 줍니다.
+- **근거 부족 시 거절**: 검색한 조문으로 답할 수 없거나 범위 밖 질문이면 추측하지 않고 "확인할 수 없습니다"라고 답합니다.
+- **시행령·시행규칙 첨부**: 법률 조문 3개와 별도로 관련 하위법령을 찾아 최대 2개를 함께 붙입니다.
+- **계산기**: 계산을 요청하면 질문에서 숫자를 뽑아 규칙 기반으로 계산하고, 단계별 식과 근거 조문을 보여 줍니다. 값이 부족하면 무엇을 더 알려 달라고 안내합니다.
+  - 노동: 퇴직금, 연차 일수, 주휴수당, 월 최저임금, 연장·야간·휴일 가산수당
+  - 세금: 의료비 세액공제, 중도퇴사자 연말정산
+- **스트리밍 화면**: React 화면에서 답변을 글자 단위로 받아 보여 주고, 검색·리랭킹·첫 토큰·완료 시간을 측정 줄에 표시합니다.
+- **관리자 화면 (선택)**: 답변 피드백(👍·문제 신고) 검수와 학습 데이터 승격, 법령 캘린더 보류 항목 검토, 상담 기록 조회.
 
-학습·포트폴리오 목적의 프로젝트이며, 답변은 법률 자문이 아닌 참고 정보입니다.
+### 법령 변경 수집기 (`services/monitor`)
 
-### 주요 기능
+- 추적 대상 법률·시행령·시행규칙·행정규칙과 별표·서식을 매일 확인해 **바뀐 것만** 변경 이벤트로 저장합니다.
+- 변경 이벤트를 로컬 생성 모델로 요약하고, 챗봇의 조문 데이터를 자동으로 갱신합니다.
 
-- **조문 근거 답변**: 답변마다 근거 조문을 `법령명 제N조`로 밝히고, 화면에 인용한 조문과 검색만 된 조문을 나눠 보여 줍니다.
-- **근거 부족 시 거절**: 제공된 조문으로 답할 수 없으면 추측하지 않고 "확인할 수 없습니다"라고 답합니다.
-- **시행령·시행규칙 첨부**: 관련 하위법령을 따로 찾아 법률 조문 뒤에 붙입니다 (Pro 모델).
-- **법령 변경 수집·요약**: 추적 대상 법령·행정규칙·별표서식의 변경을 매일 수집하고 요약합니다 ([services/monitor](services/monitor/README.md)).
-- **법령 변경 캘린더 UI**: 챗봇과 별도 서브도메인에서 로그인 없이 보는 Cloudflare Pages 정적 사이트입니다. 맥 미니가 매일 06:30과 관리자 승인 때 다시 게시합니다 ([services/law-calendar](services/law-calendar/README.md)).
-- **로컬 실행**: 임베딩·리랭커는 lawbot 모델 서버, 답변은 단독 생성 서버에서 실행합니다. 모두 같은 맥에 있어 질문이 맥 밖으로 나가지 않습니다.
+### 법령 변경 캘린더 (`services/law-calendar`)
 
-### 구성
+- 시행일 기준으로 어떤 조문이 바뀌는지 달력으로 보여 주는 공개 정적 사이트입니다(로그인 없음, Cloudflare Pages 게시).
+- 조문을 누르면 신·구 원문을 나란히 놓고 바뀐 부분을 강조해 보여 줍니다. 국세청 세무일정과 간이세액표·신고 서식 변경도 같은 달력에 표시합니다.
+- 시행일을 부칙에서 확실히 판정한 항목만 자동 공개하고, 모호한 항목은 보류해 관리자가 검토합니다.
+
+### 보조 서비스
+
+- `services/erp-updates`: 수집한 법령 사본에서 ERP 업무에 필요한 고시·별표·서식을 골라 검토 후 피드로 내보냅니다.
+- `services/source-hub`: 법령·기관 소식 수집원의 등록·변경 이력을 관리합니다.
+
+---
+
+## 구성
 
 ```
-브라우저 ──▶ 웹앱 (services/chatbot, React 화면)
+브라우저 ──▶ 웹앱 (services/chatbot: FastAPI + React)
                ├──▶ 임베딩·리랭크 모델 서버 (services/model-server)
-               └──▶ 단독 생성 서버 (저장소 밖 ~/Services/qwen27b)
-법령 변경 수집기 (services/monitor) ──▶ 단독 생성 서버
-                         OpenAI 호환 HTTP + 각 전용 토큰 (127.0.0.1)
+               └──▶ 생성 서버 (OpenAI 호환 API, 저장소 밖에서 별도 실행)
+법령 변경 수집기 (services/monitor) ──▶ 생성 서버
+법령 캘린더 (services/law-calendar) ──▶ 정적 사이트 게시
+
+모든 서버는 127.0.0.1에만 열고, 서버마다 전용 토큰으로 인증합니다.
 ```
 
-자세한 흐름과 레포 구성은 [docs/architecture.md](docs/architecture.md)에 있습니다.
+### 질문 하나의 처리 흐름
 
-### 주요 지표
+```
+질문
+ └─ 임베딩 검색: 튜닝한 Qwen3-Embedding-0.6B → 법률 조문 상위 10개
+     └─ 리랭커: Qwen3-Reranker-4B (MLX 4비트) → 상위 3개
+         ├─ 하위법령: 시행령·시행규칙 상위 10개 → 같은 리랭커 → 필터 → 최대 2개 첨부
+         ├─ (계산 요청이면) 계산 분류 → 입력 검증 → 규칙 기반 계산
+         └─ 답변 생성: Qwen3.8-27B (MLX 4비트, 튜닝 없음) → 화면에 스트리밍(SSE)
+```
 
-아래 표는 v4 웹앱 구성(튜닝 임베딩 → 리랭커 → Qwen3.8-27B)에서 측정한 기준선입니다. 확장 조문과 계산기를 사용하는 v5.6.0의 구성은 운영 반영 기록에 있습니다. [전체 평가 기록](docs/evals/README.md) · [v5.6.0 반영 기록](docs/evals/2026-11-12-deploy-v5.6.0.md)
+### 폴더 구조
+
+uv workspace 모노레포입니다. 서비스끼리는 서로 import하지 않고 HTTP로만 통신합니다.
+
+| 경로 | 내용 |
+| --- | --- |
+| `services/chatbot/` | 웹앱(패키지 `lawbot`)과 화면(`frontend/`, React + TypeScript). 검색·프롬프트 조립·계산기·관리자 API |
+| `services/model-server/` | 임베딩·리랭크용 OpenAI 호환 모델 서버 (MLX·sentence-transformers) |
+| `services/monitor/` | 법령 변경 수집기 (`law-monitor`) |
+| `services/law-calendar/` | 법령 변경 캘린더 API·정적 사이트 (`frontend/`) |
+| `services/erp-updates/`, `services/source-hub/` | ERP 자료 피드, 수집원 관리 |
+| `packages/lawbot-common/` | 여러 서비스가 함께 쓰는 규칙(`.env` 파서, 포트 검증, 웹앱 ↔ 모델 서버 API 계약) |
+| `packages/lawbot-ui/` | 챗봇 관리자 화면과 캘린더가 함께 쓰는 React 컴포넌트 |
+| `tools/lawbot-tools/` | 평가·조문 데이터 생성·재색인 도구 |
+| `data/` | 조문 CSV, 매니페스트, system 프롬프트, 평가셋 (웹앱이 실행 중에 읽음) |
+| `results/` | 기록된 평가 결과 (일부 테스트가 읽음) |
+| `deploy/` | 상시 운영용 launchd 템플릿 |
+
+---
+
+## 현재 구성과 지표
+
+| 항목 | 값 |
+| --- | --- |
+| 법령 범위 | 17개 법률: 근로기준법 등 노동 7개 법률, 소득세법·국세기본법 등 세법, 국민연금·건강보험·고용보험 등 4대보험 법률 (`LAWBOT_PROFILE=v5`) |
+| 조문 수 | 법률 1,534개 + 시행령·시행규칙 2,261개 = 3,795개 (삭제 조문 제외, 기준일 2026-11-03, `data/v5/`) |
+| 임베딩 | `lawbot-emb-v6` (Qwen3-Embedding-0.6B를 질문-조문 쌍으로 대조학습) |
+| 리랭커 | Qwen3-Reranker-4B, MLX 4비트, 튜닝 없음 (후보 10개 → 3개) |
+| 답변 모델 | Qwen3.8-27B, MLX 4비트, 튜닝 없음, 간결형 system 프롬프트 |
+| 하위법령 첨부 | 최대 2개, 다른 법의 하위법령은 리랭커 점수 0.9 이상일 때만 (검증셋으로 고른 값) |
+
+### 검색 (v6 임베딩, 2026-11-14)
+
+개발 검증셋 3,606문항을 위 3,795조문에서 운영과 같은 리랭커로 검색한 결과입니다.
+
+| 지표 | 문항 | 결과 |
+| --- | ---: | ---: |
+| 노동 법률 리랭킹 Recall@3 | 1,110 | 93.87% |
+| 노동 하위법령 정답 첨부율 (최대 2개) | 444 | 89.19% |
+| 세금·보험 법률 리랭킹 Recall@3 | 867 | 98.73% |
+| 세금·보험 하위법령 정답 첨부율 (최대 2개) | 1,185 | 95.27% |
+
+### 답변 (참고)
 
 | 평가 | 결과 |
 | --- | --- |
-| 웹앱 test 2,075문항 (2026-10-25) | 검색 Recall@3 0.940 · 조문 인용 정확도 0.905 · 범위 밖 거절률 0.96 · 질문당 15.1초 ([기록](docs/evals/2026-10-25-v4-webapp-test.md)) |
-| 시행령·시행규칙 첨부 val (2026-10-31) | 정답 하위법령 첨부 0.91 · 인용 0.885 ([기록](docs/evals/2026-10-31-decree-attach.md)) |
+| 노동 7개 법률 구성의 test 2,075문항 (2026-10-25) | 검색 Recall@3 0.940 · 조문 인용 정확도 0.905 · 범위 밖 거절률 0.96 · 질문당 15.1초 |
+| 현재 답변 모델로 검증셋 답변 1,722건 생성 (2026-11-07, 잠정) | 법률 정답 인용 281/300 · 하위법령 정답 인용 273/300 · 범위 밖 거절 68/74 |
 
-#### v6 검색 평가 (2026-11-14)
-
-개발 검증셋 3,606문항을 같은 3,795조문과 같은 리랭커로 검색한 결과입니다. v6.0.0부터 v6 임베딩을 씁니다. [v6 기록](docs/evals/2026-11-14-v6-stage4a-eval.md)
-
-| 지표 | 문항 | v5b | v6 |
-| --- | ---: | ---: | ---: |
-| 노동 법률 리랭킹 Recall@3 | 1,110 | **95.05%** | 93.87% |
-| 노동 하위법령 정답 첨부율 (최대 2개) | 444 | 89.19% | 89.19% |
-| 세금·보험 법률 리랭킹 Recall@3 | 867 | 98.04% | **98.73%** |
-| 세금·보험 하위법령 정답 첨부율 (최대 2개) | 1,185 | 94.60% | **95.27%** |
-
-#### v5b 답변 생성 평가 (2026-11-07, 잠정)
-
-저장한 검색 근거로 Qwen3.8-27B 4비트에서 답변 1,722건을 생성했습니다. 실행 중 개발 HEAD가 바뀌어 공식 평가 결과에서는 제외했습니다. 커밋 차이는 `AGENTS.md` 한 파일이었고, 조문·근거·프롬프트 해시는 일치했습니다.
-
-| 검증 지표 | 기본형 | 혼합형 |
-| --- | ---: | ---: |
-| 법률 정답 조문 인용 | 280/300 | 281/300 |
-| 하위법령 정답 조문 인용 | 274/300 | 273/300 |
-| 거짓 거절 | 26/600 | 24/600 |
-| 근거 부족 문항의 올바른 거절 | 170/200 | 160/200 |
-
-정답 인용 건수가 같아 거짓 거절이 적은 혼합형을 후속 평가에 사용했습니다. 범위 밖 68/74건을 거절했고, 범위 안으로 재분류한 25/28건에서 해당 법률을, 대조군 17/20건에서 정답 조문을 인용했습니다.
-
-[상세 평가 기록](docs/evals/2026-11-07-v5b-evaluation.md)
-
-### 사용법
-
-**요구 사항**: Apple Silicon 맥(27B 모델은 32GB), [uv](https://docs.astral.sh/uv/), Node.js(화면 빌드), 학습된 모델 파일(용량이 커서 저장소에 없음, [모델 준비](docs/operations.md#모델-준비)).
-
-```zsh
-git clone https://github.com/bhsong/lawbot.git && cd lawbot
-uv sync
-(cd services/chatbot/frontend && npm ci && npm run build)   # 화면 파일
-cp .env.example .env && chmod 600 .env   # 로그인 정보, 모델 서버 포트·주소·토큰(openssl rand -hex 32)을 채움
-
-uv run lawbot-model-server               # 터미널 1: 모델을 올린 뒤 'ready'
-uv run lawbot-app                        # 터미널 2: http://127.0.0.1:<LAWBOT_PORT> 에서 로그인
-```
-
-법령 변경 수집기는 `services/monitor/.env`에 법제처 인증키를 넣고 `uv run law-monitor bootstrap`으로 기준점을 잡은 뒤 `uv run law-monitor daily`로 실행합니다 ([사용법](services/monitor/README.md)).
-
-```zsh
-uv run pytest        # 기본 테스트 (모델·네트워크 불필요)
-```
-
-설정 변수 전체, 상시 운영(launchd·Tailscale), 피드백, 요청 로그는 [docs/operations.md](docs/operations.md)에 있습니다.
-
-### 문서
-
-| 문서 | 내용 |
-| --- | --- |
-| [docs/operations.md](docs/operations.md) | 설치·설정 변수·실행·상시 운영·테스트 |
-| [docs/architecture.md](docs/architecture.md) | 질문 처리 흐름, 서비스와 모듈 구성 |
-| [docs/evals/](docs/evals/README.md) | 평가 방법, 평가 기록, 실패한 실험 |
-| [docs/data-provenance.md](docs/data-provenance.md) | 법령 데이터 출처·버전·갱신 방법 |
-| [docs/plans/](docs/plans/) · [docs/archives/](docs/archives/) | 진행 중인 계획 · 끝난 계획 |
-
-### 고지
-
-- 베이스 모델(Qwen3-4B, Qwen3-Embedding-0.6B, Qwen3-Reranker-4B, Qwen3.8-27B)은 각 모델의 라이선스를 따릅니다.
-- 법령 원문은 저작권법 제7조에 따라 보호받지 않는 저작물입니다.
-- 이 챗봇의 답변은 법률 자문이 아닙니다. 구체적인 사안은 고용노동부 고객상담센터(국번 없이 1350)나 공인노무사와 상담하시기 바랍니다.
+첫 줄은 지금보다 좁은 범위(노동 7개 법률 415조문)에서 잰 값입니다. 둘째 줄은 실행 중 코드 버전이 바뀌어 공식 결과에서 뺀 잠정 값입니다.
 
 ---
 
-## English
+## 설치
 
-### Overview
+### 요구 사항
 
-Lawbot is a retrieval-augmented generation (RAG) chatbot that answers questions about Korean labor law, citing the articles it relies on. Over 415 articles from seven labor-related laws, a fine-tuned embedding model finds candidates, a reranker narrows them to 3, and the answer model answers using only those articles. Everything runs locally on a single Apple Silicon Mac.
+- Apple Silicon 맥 (27B 답변 모델은 메모리 32GB 권장)
+- [uv](https://docs.astral.sh/uv/) (Python 3.14는 `uv sync`가 자동 설치)
+- Node.js 26 (`services/chatbot/frontend/.nvmrc`, 화면 빌드용)
+- git 2.44 이상 (조문 데이터 생성 도구)
 
-This is a learning and portfolio project. Its answers are informational and do not constitute legal advice.
+### 설치 명령
 
-### Features
-
-- **Article-grounded answers**: Every answer names its articles (`law name + article number`), and the UI separates cited articles from merely retrieved ones.
-- **Refusal when evidence is missing**: If the provided articles cannot support an answer, it says so instead of guessing.
-- **Enforcement decrees and rules**: Related decree/rule articles are retrieved separately and attached after the Act articles (Pro model).
-- **Law change monitoring**: Changes to tracked laws, administrative rules and forms are collected and summarized daily ([services/monitor](services/monitor/README.md), Korean).
-- **Law calendar UI**: A public static Cloudflare Pages site on a separate subdomain, republished by the Mac mini daily at 06:30 and on admin approval ([services/law-calendar](services/law-calendar/README.md), Korean).
-- **Local inference**: Embedding and reranking use the lawbot model server; answers use a standalone generation server. Both run on the same Mac.
-
-### Components
-
-```
-Browser ──▶ Web app (services/chatbot, React UI)
-              ├──▶ Embedding/reranking server (services/model-server)
-              └──▶ Standalone generation server (outside this repo: ~/Services/qwen27b)
-Law change monitor (services/monitor) ──▶ Standalone generation server
-                         OpenAI-compatible HTTP + separate tokens (127.0.0.1)
-```
-
-Details are in [docs/architecture.md](docs/architecture.md) (Korean).
-
-### Key results
-
-The table below records the v4 web app baseline (fine-tuned embedding → reranker → Qwen3.8-27B). The v5.6.0 deployment record describes the expanded corpus and calculators. [Evaluation records](docs/evals/README.md) · [v5.6.0 deployment record](docs/evals/2026-11-12-deploy-v5.6.0.md)
-
-| Evaluation | Result |
-| --- | --- |
-| Web app, 2,075 test questions (2026-10-25) | Recall@3 0.940 · citation accuracy 0.905 · out-of-scope refusal 0.96 · 15.1 s per question ([record](docs/evals/2026-10-25-v4-webapp-test.md)) |
-| Decree attachment, val (2026-10-31) | correct decree attached 0.91 · cited 0.885 ([record](docs/evals/2026-10-31-decree-attach.md)) |
-
-#### v5b retrieval evaluation (2026-11-06)
-
-Retrieval results on 3,606 validation questions in the development environment. The labor baseline uses the original v4 corpus. The tax and insurance baseline uses the v4 embedding model on the same expanded corpus as v5b. [v4 baseline record](docs/evals/2026-11-04-v5-stage4a-retrieval.md)
-
-| Metric | Questions | v4 baseline | v5b |
-| --- | ---: | ---: | ---: |
-| Labor law reranked Recall@3 | 1,110 | 94.32% | **96.04%** |
-| Correct labor decree or rule attached (up to 2) | 444 | 90.99% | **91.89%** |
-| Tax and insurance law reranked Recall@3 | 867 | 94.00% | **99.08%** |
-| Correct tax and insurance decree or rule attached (up to 2) | 1,185 | 91.73% | **95.53%** |
-
-#### v5b answer generation evaluation (2026-11-07, provisional)
-
-Qwen3.8-27B 4-bit generated 1,722 responses using saved retrieval evidence. The development HEAD changed during the run, so these scores were excluded from the official evaluation results. The commit changed only `AGENTS.md`, and the corpus, evidence and prompt hashes matched.
-
-| Validation metric | Base | Mixed |
-| --- | ---: | ---: |
-| Correct law citation | 280/300 | 281/300 |
-| Correct decree or rule citation | 274/300 | 273/300 |
-| False refusals | 26/600 | 24/600 |
-| Correct refusals when evidence was insufficient | 170/200 | 160/200 |
-
-Correct citation totals tied, so the mixed prompt advanced to the follow-up evaluation because it had fewer false refusals. It refused 68/74 out-of-scope questions, cited the relevant law for 25/28 questions reclassified as in scope, and cited the correct article for 17/20 control questions.
-
-[Detailed evaluation record](docs/evals/2026-11-07-v5b-evaluation.md)
-
-### Usage
-
-**Requirements**: Apple Silicon Mac (32 GB for the 27B model), [uv](https://docs.astral.sh/uv/), Node.js (to build the UI), trained model files (not in the repository because of their size; see [model preparation](docs/operations.md#모델-준비)).
+저장소 최상위에서 실행합니다.
 
 ```zsh
-git clone https://github.com/bhsong/lawbot.git && cd lawbot
-uv sync
-(cd services/chatbot/frontend && npm ci && npm run build)   # UI files
-cp .env.example .env && chmod 600 .env   # fill in login, model server port/address/token (openssl rand -hex 32)
-
-uv run lawbot-model-server               # terminal 1: loads models, then 'ready'
-uv run lawbot-app                        # terminal 2: log in at http://127.0.0.1:<LAWBOT_PORT>
+uv sync                                                      # 모든 서비스·도구 설치
+(cd services/chatbot/frontend && npm ci && npm run build)    # 챗봇 화면 빌드 (dist/)
 ```
 
-For the law change monitor, put the law.go.kr API key in `services/monitor/.env`, run `uv run law-monitor bootstrap` once, then `uv run law-monitor daily` ([usage](services/monitor/README.md)).
+압축 파일로 받았다면 먼저 `git init`을 한 번 실행하세요. 웹앱은 피드백·DB 경로가 `.gitignore`에 걸리는지 git으로 확인하고, 걸리지 않으면 질문 원문이 커밋될 수 있다며 실행을 거부합니다.
+
+화면 코드를 고친 뒤에는 다시 빌드해야 합니다. 빌드 결과가 지금 소스와 다르면 웹앱이 시작을 거부합니다.
+
+### 모델 준비
+
+모델 파일은 용량이 커서 저장소에 없습니다. `models/` 아래(Git 제외)에 두고 `.env`의 `LAWBOT_SERVE_*`로 지정합니다.
+
+| 모델 | 위치 (기본 설정) | 준비 방법 |
+| --- | --- | --- |
+| 임베딩 | `models/v6/emb_v6_fp16` | 학습한 sentence-transformers 폴더. 없으면 원본 [Qwen3-Embedding-0.6B](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B) 폴더로 대신할 수 있습니다(검색 성능은 위 지표보다 낮음). |
+| 리랭커 | `models/v4/reranker_4b_mlx_4bit` | 아래 명령으로 원본을 MLX 4비트로 변환 |
+| 답변 모델 | 생성 서버가 관리 | `/v1/models`와 `/v1/chat/completions`를 제공하는 OpenAI 호환 생성 서버를 따로 띄웁니다. 모델 id는 `LAWBOT_PRO_MODEL`(기본 `qwen3.8-27b-4bit`)과 같아야 합니다. |
 
 ```zsh
-uv run pytest        # default tests (no models or network needed)
+uv run mlx_lm.convert --hf-path Qwen/Qwen3-Reranker-4B --mlx-path models/v4/reranker_4b_mlx_4bit \
+  -q --q-bits 4 --q-group-size 64 --dtype float16
+uv run python -m lawbot_model_server.check    # 모델을 올리지 않고 폴더·설정만 점검 (문제가 있으면 FAIL)
 ```
 
-All settings, always-on operation (launchd, Tailscale), feedback and request logs are described in [docs/operations.md](docs/operations.md) (Korean).
+### 설정 (`.env`)
 
-### Documents
+```zsh
+cp .env.example .env && chmod 600 .env
+openssl rand -hex 32    # 모델 서버 토큰과 생성 서버 키를 각각 따로 만듭니다
+```
 
-| Document | Contents |
+`.env.example`에는 현재 구성(v5 조문, v6 임베딩, 리랭커, 하위법령 첨부)이 이미 들어 있습니다. 아래 값만 채우면 됩니다.
+
+| 변수 | 내용 |
 | --- | --- |
-| [docs/operations.md](docs/operations.md) | install, settings, running, always-on operation, tests |
-| [docs/architecture.md](docs/architecture.md) | request flow, services and modules |
-| [docs/evals/](docs/evals/README.md) | evaluation method, records, failed experiments |
-| [docs/data-provenance.md](docs/data-provenance.md) | statute data sources, versions, updates |
-| [docs/plans/](docs/plans/) · [docs/archives/](docs/archives/) | active plans · finished plans |
+| `LAWBOT_USER`, `LAWBOT_PW` | 웹앱 로그인 계정 (필수, 비어 있으면 실행 거부) |
+| `LAWBOT_MODEL_SERVER_PORT` | 모델 서버 포트 (1024–65535 중 직접 지정) |
+| `LAWBOT_MODEL_SERVER` | `http://127.0.0.1:<모델 서버 포트>` |
+| `LAWBOT_MODEL_TOKEN` | 모델 서버 토큰 (웹앱과 모델 서버가 같은 값, 16자 이상) |
+| `LAWBOT_LLM_BASE_URL` | 생성 서버 주소 `http://127.0.0.1:<생성 서버 포트>/v1` |
+| `LAWBOT_LLM_API_KEY` | 생성 서버 전용 키 (모델 서버 토큰과 다른 값, 16자 이상) |
+| `LAWBOT_PORT` | 웹앱 포트 (생략하면 기본값) |
 
-All documents under `docs/` are in Korean.
+- `.env`는 Git에 올라가지 않습니다. `.env.example`에는 비밀값을 적지 마세요.
+- 셸에서 `export`한 값이 `.env`보다 우선합니다. 예: `LAWBOT_RERANKER_ENABLED=0 uv run lawbot-app`
+- 외부 생성 API를 쓰려면 https 주소와 `LAWBOT_LLM_ALLOW_EXTERNAL=1`이 필요합니다. 이때는 질문이 맥 밖으로 나갑니다.
+- 웹앱은 시작할 때 설정을 한꺼번에 검사하고, 틀린 값이 있으면 모두 알려 준 뒤 종료합니다(값은 출력하지 않음).
 
-### Notices
+---
 
-- The base models (Qwen3-4B, Qwen3-Embedding-0.6B, Qwen3-Reranker-4B, Qwen3.8-27B) are subject to their own licenses.
-- Korean statutes are not protected by copyright (Article 7 of the Korean Copyright Act).
-- Answers from this chatbot are not legal advice. For a specific case, consult the Ministry of Employment and Labor helpline (1350 in Korea) or a certified labor attorney.
+## 실행
+
+생성 서버를 먼저 띄운 뒤, 터미널 두 개에서 실행합니다.
+
+```zsh
+uv run lawbot-model-server      # 터미널 1: 임베딩·리랭커를 올린 뒤 'ready'
+uv run lawbot-app               # 터미널 2: 모델 서버 준비를 기다린 뒤 조문 인덱스를 만들고 시작
+```
+
+브라우저에서 `http://127.0.0.1:<LAWBOT_PORT>`로 접속해 로그인합니다. 웹앱은 이 맥에서만 접속할 수 있습니다(주소 `127.0.0.1` 고정).
+
+### 사용 방법
+
+1. 입력창에 질문을 적고 보냅니다. 예: "수습 기간에도 해고 예고를 해야 하나요?", "3년 일한 직원의 퇴직금을 계산해 주세요. 월급은 300만 원입니다."
+2. 답변이 스트리밍으로 표시되고, 끝에 근거 조문이 붙습니다.
+3. 오른쪽 조문 패널(휴대폰은 하단 시트)에서 인용한 조문과 검색된 조문 원문을 확인합니다.
+4. 화면 아래 측정 줄에서 검색·리랭킹·첫 토큰·완료 시간을 볼 수 있습니다.
+
+### 점검 명령
+
+```zsh
+uv run python -m lawbot.check_deploy --wake    # 조문 데이터·설정·모델 서버·생성 서버 준비 확인
+uv run python -m lawbot_tools.versions         # 설치된 패키지 버전·맥 사양
+```
+
+### 선택 기능
+
+| 기능 | 켜는 방법 |
+| --- | --- |
+| 답변 피드백 (👍·문제 신고) | `LAWBOT_FEEDBACK=1`. 기본은 `feedback/`(Git 제외)에 JSONL로 저장 |
+| SQLite DB·관리자 화면 | `uv run lawbot-db init`으로 DB를 만들고 `LAWBOT_DB`를 지정. `LAWBOT_ADMIN_USER`와 `uv run python -m lawbot.auth hash`로 만든 `LAWBOT_ADMIN_PW_HASH`를 설정 |
+| 관리자 캘린더 검토 | `LAWBOT_CALENDAR_API_URL`, `LAWBOT_CALENDAR_ADMIN_TOKEN` (캘린더 서비스 `.env`와 같은 토큰) |
+
+### 다른 서비스
+
+각 서비스 폴더의 `README.md`에 자세한 명령이 있습니다.
+
+```zsh
+# 법령 변경 수집기: services/monitor/.env에 법제처 Open API 인증키(LAW_OC)를 넣은 뒤
+uv run law-monitor bootstrap     # 처음 한 번, 기준점 저장
+uv run law-monitor daily         # 매일: 수집 → 점검(캘린더 sync·조문 갱신) → 요약
+
+# 법령 캘린더 화면 (개발 서버)
+(cd services/law-calendar/frontend && npm ci && npm run dev)
+```
+
+---
+
+## 테스트
+
+기본 테스트는 모델 파일, 네트워크, 실제 비밀번호 없이 돌아갑니다. 실제 모델 대신 가짜 모델과 가짜 생성 서버를 넣고, 외부 접속은 막습니다.
+
+```zsh
+uv run playwright install chromium   # 브라우저 E2E용, 처음 한 번
+uv run pytest                        # 단위·계약·통합·브라우저 E2E(가짜 모델)
+uv run ruff check && uv run ruff format --check && uv run pyright
+(cd services/chatbot/frontend && npm run typecheck && npm test)
+(cd services/law-calendar/frontend && npm ci && npm run typecheck && npm test && npm run build)
+```
+
+- 일부 테스트는 `data/`와 `results/`의 기록 파일을 읽어 채점 규칙이 과거 결과를 그대로 재현하는지 확인합니다.
+- 실제 모델을 부르는 테스트(`-m models`, `-m e2e_live`)는 기본 실행에서 빠져 있습니다.
+- GitHub Actions가 모든 pull request에서 위 검사를 실행합니다(`.github/workflows/ci.yml`).
+
+---
+
+## 고지
+
+- 베이스 모델(Qwen3-Embedding-0.6B, Qwen3-Reranker-4B, Qwen3.8-27B)은 각 모델의 라이선스를 따릅니다.
+- 법령 원문은 저작권법 제7조에 따라 보호받지 않는 저작물입니다. 법령 정보 출처: 법제처 국가법령정보센터(www.law.go.kr). 법령 git 사본은 [legalize-kr](https://github.com/legalize-kr)(원문 공공저작물, 메타데이터 MIT)을 사용합니다.
+- 이 챗봇의 답변은 법률 자문이 아닙니다. 구체적인 사안은 고용노동부 고객상담센터(국번 없이 1350), 국세청 상담센터(국번 없이 126)나 공인노무사·세무사와 상담하시기 바랍니다.
+- 설계 문서와 평가 기록 전체는 GitHub 저장소의 `docs/` 폴더에 있습니다.
