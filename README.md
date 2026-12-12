@@ -153,7 +153,7 @@ uv sync                                                      # 모든 서비스�
 | --- | --- | --- |
 | 임베딩 | `models/v6/emb_v6_fp16` | 학습한 sentence-transformers 폴더. 없으면 원본 [Qwen3-Embedding-0.6B](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B) 폴더로 대신할 수 있습니다(검색 성능은 위 지표보다 낮음). |
 | 리랭커 | `models/v4/reranker_4b_mlx_4bit` | 아래 명령으로 원본을 MLX 4비트로 변환 |
-| 답변 모델 | 생성 서버가 관리 | `/v1/models`와 `/v1/chat/completions`를 제공하는 OpenAI 호환 생성 서버를 따로 띄웁니다. 모델 id는 `LAWBOT_PRO_MODEL`(기본 `qwen3.8-27b-4bit`)과 같아야 합니다. |
+| 답변 모델 | 생성 서버가 관리 | 저장소에 없습니다. OpenAI 호환 API를 제공하는 로컬 서버나 외부 API에 연결합니다. 아래 [답변 모델 연결](#답변-모델-연결-openai-호환-api)을 보세요. |
 
 ```zsh
 uv run mlx_lm.convert --hf-path Qwen/Qwen3-Reranker-4B --mlx-path models/v4/reranker_4b_mlx_4bit \
@@ -182,8 +182,25 @@ openssl rand -hex 32    # 모델 서버 토큰과 생성 서버 키를 각각 �
 
 - `.env`는 Git에 올라가지 않습니다. `.env.example`에는 비밀값을 적지 마세요.
 - 셸에서 `export`한 값이 `.env`보다 우선합니다. 예: `LAWBOT_RERANKER_ENABLED=0 uv run lawbot-app`
-- 외부 생성 API를 쓰려면 https 주소와 `LAWBOT_LLM_ALLOW_EXTERNAL=1`이 필요합니다. 이때는 질문이 맥 밖으로 나갑니다.
 - 웹앱은 시작할 때 설정을 한꺼번에 검사하고, 틀린 값이 있으면 모두 알려 준 뒤 종료합니다(값은 출력하지 않음).
+
+#### 답변 모델 연결 (OpenAI 호환 API)
+
+답변 생성은 OpenAI Chat Completions 형식(`/v1/chat/completions`, 스트리밍)으로 요청합니다. 이 형식을 제공하는 서버라면 이 맥에서 띄운 로컬 서버와 외부 API 모두 연결할 수 있습니다. 법령 변경 수집기의 요약도 같은 연결 설정을 씁니다.
+
+| 변수 | 로컬 서버 | 외부 API |
+| --- | --- | --- |
+| `LAWBOT_LLM_BASE_URL` | `http://127.0.0.1:<포트>/v1` (`localhost`가 아닌 `127.0.0.1`, http, 포트 필수) | `https://<API 주소>/v1` (https만 허용) |
+| `LAWBOT_LLM_API_KEY` | 서버에 설정한 키 (16자 이상). 키를 검사하지 않는 서버라도 16자 이상의 값을 넣어야 합니다 | 제공자의 API 키 |
+| `LAWBOT_LLM_ALLOW_EXTERNAL` | 넣지 않음 | `1` (질문과 검색된 조문이 맥 밖으로 나가는 것에 동의) |
+| `LAWBOT_PRO_MODEL` | 서버의 `/v1/models`에 있는 모델 id | 제공자의 모델 이름 |
+
+- 로컬 서버는 시작할 때 `/v1/models`에 `LAWBOT_PRO_MODEL`이 있는지 확인하고, 없으면 실행을 거부합니다. 외부 API는 이 확인을 하지 않으므로 모델 이름이 틀리면 첫 질문에서 오류가 납니다.
+- 모든 요청에 `Authorization: Bearer <LAWBOT_LLM_API_KEY>`를 보냅니다. 자동 재시도는 하지 않고, 응답 조각 사이가 `LAWBOT_MODEL_READ_TIMEOUT`(기본 300초)을 넘으면 실패로 처리합니다.
+- 계산 질문의 분류 요청에는 Qwen3의 생각 모드를 끄는 `chat_template_kwargs`가 함께 갑니다. 이 값을 거부하는 API에서는 계산 질문에 "계산 판정을 일시적으로 하지 못했습니다" 안내가 나오고, 일반 질문 답변은 영향이 없습니다.
+- 응답에 별도 reasoning 필드가 있으면 화면에 보여 주지 않고 무시합니다.
+- 위 지표와 system 프롬프트는 Qwen3.8-27B(MLX 4비트) 기준입니다. 다른 모델에서는 답변 품질이 달라질 수 있습니다.
+- 확인한 구성은 저장소 밖에서 따로 운영하는 FastAPI 생성 서버(`mlx-lm` 사용) 하나입니다. 다른 서버·외부 API는 형식상 연결할 수 있지만 이 저장소에서 검증하지 않았습니다.
 
 ---
 
@@ -414,7 +431,7 @@ Model files are too large for the repository. Put them under `models/` (ignored 
 | --- | --- | --- |
 | Embedding | `models/v6/emb_v6_fp16` | The trained sentence-transformers folder. Without it, the original [Qwen3-Embedding-0.6B](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B) folder can be used instead (retrieval will be below the results above). |
 | Reranker | `models/v4/reranker_4b_mlx_4bit` | Convert the original to MLX 4-bit with the command below |
-| Answer model | Managed by the generation server | Run a separate OpenAI-compatible generation server that serves `/v1/models` and `/v1/chat/completions`. Its model id must match `LAWBOT_PRO_MODEL` (default `qwen3.8-27b-4bit`). |
+| Answer model | Managed by the generation server | Not in the repository. Connect a local server or an external API that offers an OpenAI-compatible API; see [Connecting the answer model](#connecting-the-answer-model-openai-compatible-api) below. |
 
 ```zsh
 uv run mlx_lm.convert --hf-path Qwen/Qwen3-Reranker-4B --mlx-path models/v4/reranker_4b_mlx_4bit \
@@ -443,8 +460,25 @@ openssl rand -hex 32    # create the model server token and the generation serve
 
 - `.env` is never committed. Do not put secrets in `.env.example`.
 - Values `export`ed in the shell override `.env`, for example `LAWBOT_RERANKER_ENABLED=0 uv run lawbot-app`.
-- An external generation API needs an https address and `LAWBOT_LLM_ALLOW_EXTERNAL=1`; questions then leave the Mac.
 - The web app validates all settings at startup and reports every wrong value at once before exiting (values are not printed).
+
+#### Connecting the answer model (OpenAI-compatible API)
+
+Answers are requested in the OpenAI Chat Completions format (`/v1/chat/completions`, streaming). Any server that offers this format can be connected, whether a local server on this Mac or an external API. The law change collector's summaries use the same connection settings.
+
+| Variable | Local server | External API |
+| --- | --- | --- |
+| `LAWBOT_LLM_BASE_URL` | `http://127.0.0.1:<port>/v1` (`127.0.0.1`, not `localhost`; http; port required) | `https://<API host>/v1` (https only) |
+| `LAWBOT_LLM_API_KEY` | The key set on the server (16+ characters). Even a server that does not check keys needs a value of 16+ characters | The provider's API key |
+| `LAWBOT_LLM_ALLOW_EXTERNAL` | Leave unset | `1` (consent to questions and retrieved articles leaving the Mac) |
+| `LAWBOT_PRO_MODEL` | A model id listed by the server's `/v1/models` | The provider's model name |
+
+- For a local server, the app checks at startup that `/v1/models` lists `LAWBOT_PRO_MODEL` and refuses to start if not. External APIs skip this check, so a wrong model name fails at the first question.
+- Every request sends `Authorization: Bearer <LAWBOT_LLM_API_KEY>`. There are no automatic retries, and a gap between response chunks longer than `LAWBOT_MODEL_READ_TIMEOUT` (default 300 seconds) is a failure.
+- The classification request for calculation questions also sends `chat_template_kwargs`, which turns off Qwen3's thinking mode. With an API that rejects it, calculation questions show a notice that the calculation could not be judged for now; ordinary answers are not affected.
+- A separate reasoning field in the response is ignored and not shown.
+- The results above and the system prompt are for Qwen3.8-27B (MLX 4-bit). Answer quality may differ with other models.
+- The verified setup is a single FastAPI generation server (using `mlx-lm`) run separately outside this repository. Other servers and external APIs can connect by format but have not been verified in this repository.
 
 ---
 
