@@ -240,6 +240,8 @@ uv run law-monitor daily         # 매일: 수집 → 점검(캘린더 sync·조
 기본 테스트는 모델 파일, 네트워크, 실제 비밀번호 없이 돌아갑니다. 실제 모델 대신 가짜 모델과 가짜 생성 서버를 넣고, 외부 접속은 막습니다.
 
 ```zsh
+uv pip install --no-deps -e services/law-calendar -e services/erp-updates -e services/source-hub   # uv sync에 빠진 독립 서비스 3개
+uv sync --locked --project services/law-calendar   # 캘린더 서비스 전용 환경 (일일 점검 테스트용)
 uv run playwright install chromium   # 브라우저 E2E용, 처음 한 번
 uv run pytest                        # 단위·계약·통합·브라우저 E2E(가짜 모델)
 uv run ruff check && uv run ruff format --check && uv run pyright
@@ -499,6 +501,8 @@ uv run law-monitor daily         # daily: collect → checks (calendar sync, art
 The default tests need no model files, network or real passwords. Fake models and a fake generation server replace the real ones, and outside network access is blocked.
 
 ```zsh
+uv pip install --no-deps -e services/law-calendar -e services/erp-updates -e services/source-hub   # the 3 standalone services uv sync skips
+uv sync --locked --project services/law-calendar   # the calendar service's own environment (daily check test)
 uv run playwright install chromium   # for browser E2E, once
 uv run pytest                        # unit, contract, integration, browser E2E (fake models)
 uv run ruff check && uv run ruff format --check && uv run pyright
