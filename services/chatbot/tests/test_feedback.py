@@ -122,7 +122,8 @@ def test_like_saves_full_turn(env, feedback_db):
         {'law': '근로기준법', 'article_id': '제26조', 'verdict': 'ok'}
     ]
     assert (row['mode'], row['profile'], row['dataset_version']) == ('api', 'v4', 'v4')
-    assert row['request_id'] and row['timing']['total'] is not None and row['commit']
+    assert row['request_id'] and row['timing']['total'] is not None
+    assert row['commit'] == feedback.commit()  # None when the checkout has no commit (e.g. an unpacked archive)
     assert row['articles_sha256'] == hashlib.sha256(a.profile.articles.read_bytes()).hexdigest()
     assert row['emb_model'] == a.profile.emb_model and row['rerank_model'] is None
     assert row['chat_model'] == a.profile.model.model and row['corpus_release_id'] is None

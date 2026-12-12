@@ -1,6 +1,6 @@
 # 학습·평가 데이터 테스트 고정 데이터 분리와 `dataset` 마커 (2026-12-12)
 
-[계획](../plans/test-eval-data-fixtures.md) · PR #233
+[계획](../archives/test-eval-data-fixtures.md) · PR #233
 
 ## 요약
 
