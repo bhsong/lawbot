@@ -123,7 +123,9 @@ def test_like_saves_full_turn(env, feedback_db):
     ]
     assert (row['mode'], row['profile'], row['dataset_version']) == ('api', 'v4', 'v4')
     assert row['request_id'] and row['timing']['total'] is not None
-    assert row['commit'] == feedback.commit()  # None when the checkout has no commit (e.g. an unpacked archive)
+    head = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=ROOT, capture_output=True, text=True, timeout=10)
+    # the checked-out commit, or None when the checkout has no commit (e.g. an archive unpacked into a new repo)
+    assert row['commit'] == (head.stdout.strip() if head.returncode == 0 else None)
     assert row['articles_sha256'] == hashlib.sha256(a.profile.articles.read_bytes()).hexdigest()
     assert row['emb_model'] == a.profile.emb_model and row['rerank_model'] is None
     assert row['chat_model'] == a.profile.model.model and row['corpus_release_id'] is None
