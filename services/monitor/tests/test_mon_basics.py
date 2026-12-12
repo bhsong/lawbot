@@ -1,4 +1,4 @@
-"""경로·설정·머리말·조문 나누기·이벤트·상태 저장소 단위 테스트 (git·네트워크 없음)."""
+"""Unit tests for paths, settings, front matter, article splitting, events and the state store (no git or network)."""
 
 import json
 import sqlite3
@@ -13,7 +13,7 @@ from law_monitor.paths import SERVICE_DIR, Paths, default_home
 from law_monitor.state import ItemState, State
 from mon_helpers import admrule_md, attachment, law_md, make_config
 
-# ---- 경로 ----
+# ---- Paths ----
 
 
 def test_service_dir_is_services_monitor():
@@ -32,14 +32,14 @@ def test_home_env_override(monkeypatch, tmp_path):
     assert p.repos == tmp_path / 'data' / 'repos' and p.logs == tmp_path / 'logs'
 
 
-# ---- 설정 ----
+# ---- Settings ----
 
 
 def test_repo_targets_yaml_loads():
     cfg = load()
     names = [law.name for law in cfg.laws]
     assert '근로기준법' in names and '고용보험및산업재해보상보험의보험료징수등에관한법률' in names
-    assert all(' ' not in n for n in names)  # legalize-kr 폴더명은 띄어쓰기 없음
+    assert all(' ' not in n for n in names)  # legalize-kr folder names have no spaces
     assert cfg.repos['legalize-kr'].startswith('https://github.com/legalize-kr/')
     rule = next(r for r in cfg.admrule_names if '최저임금' in r.pattern.pattern)
     assert rule.pattern.search('2027년 적용 최저임금 고시') and rule.pattern.search('2027년 적용 최저임금안 고시')
@@ -75,12 +75,12 @@ def test_config_rejects_bad_values(mutate, message):
         from_dict(data)
 
 
-# ---- 머리말·첨부 ----
+# ---- Front matter and attachments ----
 
 
 def test_frontmatter_split_and_dates_as_text():
     meta, body = frontmatter.split(law_md('최저임금법', {'제1조 (목적)': '목적'}, promulgated='2026-04-07'))
-    assert meta['제목'] == '최저임금법' and meta['공포일자'] == '2026-04-07'  # YAML 날짜도 문자열로
+    assert meta['제목'] == '최저임금법' and meta['공포일자'] == '2026-04-07'  # YAML dates become strings too
     assert body.startswith('# 최저임금법')
     assert frontmatter.split('머리말 없음') == ({}, '머리말 없음')
 
@@ -216,7 +216,7 @@ def test_meta_changes_skip_attachments():
     assert frontmatter.meta_changes(a, b) == {'발령번호': {'old': '2026-1', 'new': '2026-9'}}
 
 
-# ---- 조문 단위 diff ----
+# ---- Per-article diff ----
 
 
 def test_article_chunks():
@@ -241,7 +241,7 @@ def test_article_chunks():
     ]
 
 
-# ---- 이벤트·상태 ----
+# ---- Events and state ----
 
 
 def test_event_id_is_content_based():
@@ -276,7 +276,7 @@ def test_event_store_writes_json_and_diff_once(tmp_path):
     assert path == paths.events / '2026-11-02' / 'e1.json'
     assert sorted(p.name for p in path.parent.iterdir()) == ['e1.diff', 'e1.json']
     saved = json.loads(path.read_text(encoding='utf-8'))
-    assert saved['diff']['path'] == 'data/events/2026-11-02/e1.diff'  # HOME 기준 상대 경로
+    assert saved['diff']['path'] == 'data/events/2026-11-02/e1.diff'  # relative to HOME
     for key in (
         'event_id',
         'detected_at',
@@ -303,7 +303,7 @@ def test_state_tables_and_atomic_apply(tmp_path):
     assert state.cursor('legalize-kr') == 'c1' and state.event_exists('e1')
     assert state.items('legalize_law')['kr/a.md'].version_key == 'blob1'
 
-    bad = _event('e2') | {'event_id': None}  # NOT NULL 위반 → 전체 되돌림
+    bad = _event('e2') | {'event_id': None}  # NOT NULL violation -> everything rolled back
     with pytest.raises(sqlite3.IntegrityError):
         state.apply(
             cursors={'legalize-kr': 'c2'},

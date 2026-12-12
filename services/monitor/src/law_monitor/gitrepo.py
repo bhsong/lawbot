@@ -1,7 +1,7 @@
-"""git 호출 (subprocess). 저장소는 작업 트리 없는 부분 클론(bare, --filter=blob:none)으로 둔다.
+"""git calls (subprocess). Repositories are partial clones without a work tree (bare, --filter=blob:none).
 
-- 작업 트리가 없으니 pull·reset이 필요 없다. fetch는 '+refs/heads/*:refs/heads/*'로 강제 푸시도 그대로 받는다.
-- 파일 내용(blob)은 처음 읽을 때 원격에서 받아 온다 (대상 파일만 받으므로 저장소 전체보다 훨씬 작다).
+- Without a work tree no pull or reset is needed; fetch with '+refs/heads/*:refs/heads/*' accepts force pushes as is.
+- File content (blobs) is fetched from the remote on first read (only target files, far smaller than the whole repository).
 """
 
 import os
@@ -18,10 +18,10 @@ class GitError(RuntimeError):
 
 @dataclass(frozen=True)
 class Change:
-    status: str  # A, M, D, R (T·C는 M·A로 취급)
+    status: str  # A, M, D, R (T and C are treated as M and A)
     old_path: str | None
     new_path: str | None
-    old_blob: str  # 없으면 ZERO
+    old_blob: str  # ZERO when absent
     new_blob: str
 
 
@@ -29,10 +29,12 @@ class Change:
 class CommitInfo:
     sha: str
     subject: str
-    date: str  # author date (legalize-kr은 공포일)
+    date: str  # author date (the promulgation date in legalize-kr)
 
 
 class GitRepo:
+    """Thin wrapper around the git command line for a bare, partial clone."""
+
     def __init__(self, path: Path, *, local_only: bool = False):
         self.path = path
         self.local_only = local_only
@@ -50,7 +52,7 @@ class GitRepo:
         return out.stdout.decode('utf-8', errors='replace')
 
     def ensure(self, url: str) -> None:
-        """없으면 부분 클론, 있으면 fetch."""
+        """Partial clone when missing, fetch otherwise."""
         if not (self.path / 'HEAD').exists():
             self.path.parent.mkdir(parents=True, exist_ok=True)
             self.run('clone', '--bare', '--filter=blob:none', '--quiet', url, str(self.path), cwd=self.path.parent)
@@ -81,7 +83,7 @@ class GitRepo:
             return False
 
     def rev_list(self, since: str, until: str, pathspecs: list[str] | None = None) -> list[str]:
-        """since..until 커밋 (오래된 것부터). 날짜가 아니라 커밋 그래프로 고른다 (커밋 날짜가 공포일이라서)."""
+        """Commits in since..until (oldest first), chosen by the commit graph rather than dates (commit dates are promulgation dates)."""
         args = ['rev-list', '--reverse', '--no-merges', f'{since}..{until}']
         if pathspecs:
             args += ['--', *pathspecs]
@@ -93,6 +95,7 @@ class GitRepo:
         return CommitInfo(full, subject, date)
 
     def changes(self, sha: str, pathspecs: list[str] | None = None) -> list[Change]:
+        """Return the file changes of one commit (with renames), limited to ``pathspecs``."""
         args = ['diff-tree', '-r', '-M', '--root', '--no-commit-id', '-z', sha]
         if pathspecs:
             args += ['--', *pathspecs]
@@ -117,7 +120,7 @@ class GitRepo:
         return out
 
     def ls_tree(self, rev: str) -> list[tuple[str, str]]:
-        """(경로, blob) 전체 목록. 내용은 받지 않는다."""
+        """Full list of (path, blob) without fetching content."""
         out = []
         for entry in self.run('ls-tree', '-r', '-z', '--full-tree', rev).split('\x00'):
             if not entry:

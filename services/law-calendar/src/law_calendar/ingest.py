@@ -142,6 +142,7 @@ def pending_backfill_cutoff(raw: dict) -> tuple[str, set[str]]:
 def dated_articles(
     raw: dict, new_document: str, articles: dict[str, dict[str, str]], labels: list[str]
 ) -> Iterator[tuple[str, DatedChange]]:
+    """Yield (label, dated change) for each changed article of an event."""
     article_order = tuple(articles.get('new', {}))
     evidence = read_schedule(raw, article_order, new_document=new_document)
     cutoff, pending_labels = pending_backfill_cutoff(raw)
@@ -173,6 +174,7 @@ def preview_changes(raw: dict, texts: dict[str, str]) -> list[dict]:
 
 
 def import_event(database: Path, home: Path, path: Path) -> tuple[bool, str]:
+    """Import one law change event into the calendar database; return (changed, detection time)."""
     event, raw, texts, articles, labels, files_json, snapshot_id = load_event(home, path)
     event_id = digest(event.source + ':' + event.event_id)
     law_id = 'law:' + event.target.law_id

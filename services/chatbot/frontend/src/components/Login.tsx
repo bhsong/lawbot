@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { ApiError, NETWORK_ERROR, api } from '../api'
 
+/** Login form. */
 export function Login({ onDone }: { onDone: () => void }) {
   const [user, setUser] = useState('')
   const [password, setPassword] = useState('')

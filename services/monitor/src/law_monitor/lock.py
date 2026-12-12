@@ -1,7 +1,7 @@
-"""실행 잠금: 같은 home(state.db·저장소 클론)을 쓰는 law-monitor가 동시에 돌지 않게 data/.lock에 flock을 건다.
+"""Run lock: flock on data/.lock so law-monitor runs sharing a home (state.db, repository clones) never run at the same time.
 
-launchd의 daily와 수동 collect·summarize가 겹치면 두 프로세스가 같은 bare 저장소를 fetch하고 같은 state.db에 쓴다.
-flock은 프로세스가 죽으면 OS가 풀어 주므로 남은 잠금 파일을 지울 필요가 없다.
+If launchd's daily overlaps a manual collect or summarize, both processes fetch the same bare repository and
+write the same state.db. The OS releases a flock when the process dies, so stale lock files need no cleanup.
 """
 
 import fcntl

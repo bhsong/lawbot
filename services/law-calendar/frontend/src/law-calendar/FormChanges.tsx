@@ -4,6 +4,7 @@ import type { PublicFormChange } from './api-types'
 
 const CHANGE_LABELS = { added: '신설', changed: '변경', removed: '삭제' }
 
+/** List of withholding tax table and form changes for the selected date. */
 export function FormChanges({ items }: { items: PublicFormChange[] }) {
   const titleId = useId()
   if (items.length === 0) return null

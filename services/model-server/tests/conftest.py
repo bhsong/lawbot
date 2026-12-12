@@ -1,4 +1,5 @@
-# services/model-server/tests/conftest.py  →  모델 서버 테스트 공통 설정 (모델 파일·네트워크 불필요)
+"""Shared settings for model server tests (no model files or network needed)."""
+
 import socket
 import sys
 

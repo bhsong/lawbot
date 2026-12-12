@@ -1,3 +1,5 @@
+"""Tests for the calculator router's time limits and failure reasons."""
+
 import httpx
 import openai
 import pytest

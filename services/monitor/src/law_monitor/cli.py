@@ -1,6 +1,7 @@
-"""law-monitor 명령: bootstrap / collect / replay / summarize / check / daily (원 계획서 5.5).
+"""law-monitor command: bootstrap / collect / replay / summarize / check / daily.
 
-종료 코드: 0 성공, 1 수집기 일부 실패(나머지는 저장됨), 2 실행 전 거부(설정 오류, 기준점 없음, 다른 실행 중 등).
+Exit codes: 0 success, 1 some collectors failed (the rest were saved), 2 refused before running (invalid
+settings, no baseline, another run in progress, etc.).
 """
 
 import argparse
@@ -26,6 +27,7 @@ from law_monitor.paths import Paths, default_home
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Build the law-monitor command-line parser."""
     p = argparse.ArgumentParser(prog='law-monitor', description='법령·행정규칙 변경을 이벤트 JSON으로 수집하고 요약')
     p.add_argument('--home', type=Path, help='실행 데이터 폴더 (기본: LAW_MONITOR_HOME 또는 services/monitor)')
     p.add_argument('--config', type=Path, default=CONFIG_FILE, help='추적 대상 설정 (기본: config/targets.yaml)')
@@ -68,7 +70,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _check(monitor: Monitor, *, articles_enabled: bool = True) -> tuple[list, int]:
-    """점검 실행·출력. 종료 코드: 점검 실패가 있으면 1 (확인 필요는 0)"""
+    """Run checks and print them. Exit code 1 when a check failed (needs-review is 0)."""
     results = monitor.check() if articles_enabled else monitor.check(articles_enabled=False)
     for r in results:
         print(f'check {r.name} — {r.status}: {r.line}')
@@ -203,7 +205,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError('--dry-run과 --output-dir은 함께 지정하세요')
             with nullcontext() if args.dry_run else run_lock(paths):
                 return _replay_amendment(args, paths)
-        with run_lock(paths):  # 같은 home의 다른 실행(launchd daily·수동)과 겹치지 않게
+        with run_lock(paths):  # do not overlap other runs on the same home (launchd daily or manual)
             return _run(args, paths)
     except (
         AlreadyRunning,

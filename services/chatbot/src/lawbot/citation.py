@@ -1,17 +1,24 @@
-# src/lawbot/citation.py  →  조문 키·인용 파싱·인용 검증·거절 판정 (웹앱 화면과 eval_v4 채점이 같이 쓴다)
-# 웹 서버(fastapi)를 import하지 않는다 (평가에서도 씀, tests/test_citation.py가 검사)
-# 검색 결과 dict 형식은 그대로 쓴다: 조문 키는 웹앱 쪽에서 law + ' ' + article_id로 만든다 (retriever·서버 API 변경 없음)
-# 평가 도구(lawbot_tools)의 refusal.is_refusal(【결론】에 '확인할 수 없')은 키워드 채점과 v1 기록 재현 테스트가 쓴다
+"""Article keys, citation parsing, citation checks and refusal detection.
+
+Shared by the web app display and eval_v4 scoring. It does not import the web server (fastapi) because
+evaluation uses it too; tests/test_citation.py enforces this. Retrieved hit dicts are used as is: the web app
+builds the article key as law + ' ' + article_id. The evaluation tools' refusal.is_refusal ('확인할 수 없' in
+【결론】) is used by keyword scoring and the v1 record reproduction tests.
+"""
+
 import re
 from dataclasses import dataclass
 
 from lawbot.hits import Hit
 
-SUB_LAWS = ('시행령', '시행규칙')  # 법령명 뒤에 붙으면 법령명의 일부 ('근로기준법 시행령')
+SUB_LAWS = ('시행령', '시행규칙')  # after a law name it is part of the name ('근로기준법 시행령')
 
 
 def norm(s: str) -> str:
-    """비교용 정규화: 가운뎃점 통일, 숫자 사이 천 단위 쉼표·공백 제거 (키워드 채점 score_answers와 같은 규칙)"""
+    """Normalize for comparison: unify middle dots and drop thousands separators and spaces between digits.
+
+    Same rule as score_answers keyword scoring.
+    """
     s = str(s)
     s = s.replace('ㆍ', '·').replace('・', '·')
     s = re.sub(r'(?<=\d),(?=\d{3})', '', s)
@@ -20,13 +27,13 @@ def norm(s: str) -> str:
 
 
 def conclusion_part(answer: str) -> str:
-    """【결론】 부분. 표시가 없으면 답변 앞 150자"""
+    """Return the 【결론】 section, or the first 150 characters when the marker is missing."""
     a = str(answer)
     m = re.search(r'【결론】(.*?)(?=【|$)', a, re.S)
     return m.group(1) if m else a[:150]
 
 
-# 줄임말로 인용해도 인정할 법령 이름 (공백·가운뎃점은 norm으로 맞춤)
+# law names whose abbreviations count as citations (spaces and middle dots are normalized by norm)
 LAW_ALIASES = {
     '근로기준법': ('근로기준법',),
     '근로자퇴직급여 보장법': ('근로자퇴직급여 보장법', '근로자퇴직급여보장법', '퇴직급여법'),
@@ -39,7 +46,7 @@ LAW_ALIASES = {
     '기간제 및 단시간근로자 보호 등에 관한 법률': ('기간제 및 단시간근로자 보호 등에 관한 법률', '기간제법'),
     '파견근로자 보호 등에 관한 법률': ('파견근로자 보호 등에 관한 법률', '파견법'),
     '임금채권보장법': ('임금채권보장법',),
-    # v5 세금·보험 (docs/archives/v5-tax-scope.md): 소득세법 전체 및 나머지 선택 조문
+    # v5 tax and insurance: all of the Income Tax Act plus selected articles of the other laws
     '소득세법': ('소득세법',),
     '조세특례제한법': ('조세특례제한법', '조특법'),
     '지방세법': ('지방세법',),
@@ -56,25 +63,28 @@ LAW_ALIASES = {
     ),
 }
 
-# 거절 판정: v1 규칙(【결론】에 '확인할 수 없')은 4B 학습 문구만 잡는다. 튜닝 전 27B는 같은 뜻을 다른 말로 쓰므로
-# 근거·답변이 없다는 표현을 함께 본다 (in-scope 200문항 결과에서 이 확장으로 새로 잡힌 거절 0건 확인)
+# Refusal detection: the v1 rule ('확인할 수 없' in 【결론】) only catches the 4B training wording. The untuned 27B
+# says the same thing differently, so phrases meaning "no basis or answer" are checked too (no new refusals on the 200 in-scope questions)
 REFUSAL = re.compile(
     r'확인할 수 없|근거를 찾을 수 없|근거를 찾지 못|근거가 (?:없|되지 않|포함되어 있지 않)|포함되어 있지 않'
     r'|답변할 수 없|답변드릴 수 없|답할 수 없|판단할 수 없'
 )
 
-# 단서 문장: 답을 한 뒤 '다만, 제공된 조문에는 … 절차가 포함되어 있지 않아 확인할 수 없습니다'처럼 덧붙인 한계는 거절이 아님
-# (val 200문항에서 거짓 거절로 잡힌 9건 중 1건이 이 경우. test·범위 밖·정답 없는 참고 조문 결과는 바뀌지 않음)
+# Hedge sentences: a limit added after an answer, such as '다만, 제공된 조문에는 … 확인할 수 없습니다', is not a refusal
+# (1 of the 9 false refusals on the 200 val questions; test, out-of-scope and no-gold-context results are unchanged)
 SENTENCE = re.compile(r'(?<=[.!?])\s+|\n+')
 CAVEAT = re.compile(r'\s*(?:다만|단,)')
 
 
 def refused(answer):
-    """【결론】(없으면 앞 150자)에서 단서 문장('다만', '단,'으로 시작)을 뺀 문장에 근거·답변이 없다는 표현이 있으면 거절"""
+    """Return True when the conclusion (or first 150 characters) says there is no basis or answer.
+
+    Hedge sentences starting with '다만' or '단,' are removed first.
+    """
     return any(REFUSAL.search(s) for s in SENTENCE.split(conclusion_part(answer)) if not CAVEAT.match(s))
 
 
-# ---- 조문 키 ----
+# ---- Article keys ----
 def key(law, no):
     return f'{law} {no}'
 
@@ -84,17 +94,20 @@ def hit_law(h: Hit) -> str:
 
 
 def hit_key(h: Hit) -> str:
-    """검색 결과 dict → '근로기준법 제26조' (eval_v4 정답 조문과 같은 형식)"""
+    """Hit dict -> '근로기준법 제26조' (same format as eval_v4 gold articles)."""
     return key(hit_law(h), h['article_id'])
 
 
 def article_keys(retriever):
-    """검색기(로컬 Retriever·RemoteRetriever)의 전체 조문 → {(법령, 제N조)}. 삭제 조문은 검색기에 없다
-    하위법령을 켠 검색기는 하위법령 397개도 포함 (법령 '근로기준법 시행령')"""
+    """Return ``{(law, '제N조')}`` for every article of a retriever (local Retriever or RemoteRetriever).
+
+    Deleted articles are not in the retriever. With decrees enabled, the 397 decree articles are
+    included too (law '근로기준법 시행령').
+    """
     return set(zip(map(str, retriever.laws), map(str, retriever.ids)))
 
 
-# ---- 인용 파싱 ----
+# ---- Citation parsing ----
 _ALIAS = sorted(((norm(a), law) for law, al in LAW_ALIASES.items() for a in al), key=lambda x: -len(x[0]))
 _TOKEN = re.compile(
     '(?P<law>' + '|'.join(re.escape(a) for a, _ in _ALIAS) + ')(?P<sub>' + '|'.join(SUB_LAWS) + ')?'
@@ -103,24 +116,29 @@ _TOKEN = re.compile(
 
 
 def article_no(m: re.Match) -> str:
-    """'제26조', 부칙 특례 '부칙<제20903호>제4조' (데이터 article_no 형식). 공포번호 없는 '부칙 제4조'는 어느 부칙인지
-    몰라 '부칙제4조' (본칙 제4조와 섞이지 않게)"""
+    """Return '제26조', or '부칙<제20903호>제4조' for supplementary special cases (data article_no format).
+
+    A '부칙 제4조' without a promulgation number becomes '부칙제4조' so it does not mix with main-text Article 4.
+    """
     if not m['add']:
         return m['no']
     return f'부칙<{m["num"]}>{m["no"]}' if m['num'] else f'부칙{m["no"]}'
 
 
 def cite_section(answer):
-    """【근거 조문】 부분. 표시가 없으면 답변 전체"""
+    """Return the 【근거 조문】 section, or the whole answer when the marker is missing."""
     m = re.search(r'【근거 조문】(.*?)(?=【|$)', str(answer), re.S)
     return m.group(1) if m else str(answer)
 
 
 def parse(text):
-    """글에서 인용한 (법령, 제N조) 목록 (나온 순서, 중복 없음). 부칙 특례는 (법령, '부칙<제N호>제M조'). 법령명 없이 이어 쓴 번호는 앞의 법령으로 본다
-    ('근로기준법 제26조, 제27조' → 둘 다 근로기준법). 앞에 법령명이 전혀 없으면 (None, 번호)
-    '근로기준법 시행령 제5조'는 ('근로기준법 시행령', '제5조'): 같은 번호의 법률 조문과 구분한다
-    거절 형식('해당 없음 (제공된 조문: …)')은 빈 목록"""
+    """Return cited (law, '제N조') pairs in order of appearance, without duplicates.
+
+    Supplementary special cases are (law, '부칙<제N호>제M조'). Numbers written without a law name inherit the
+    preceding law ('근로기준법 제26조, 제27조' -> both 근로기준법); with no law name before them at all they are
+    (None, number). '근로기준법 시행령 제5조' is ('근로기준법 시행령', '제5조'), distinct from the law article with
+    the same number. The refusal form ('해당 없음 (제공된 조문: …)') gives an empty list.
+    """
     if str(text).strip().startswith('해당 없음'):
         return []
     alias = dict(_ALIAS)
@@ -136,25 +154,28 @@ def parse(text):
 
 
 def citations(answer):
-    """답변의 【근거 조문】(없으면 답변 전체)에서 인용한 (법령, 제N조) 목록"""
+    """Return cited (law, '제N조') pairs from the answer's 【근거 조문】 (or the whole answer if missing)."""
     return parse(cite_section(answer))
 
 
-# ---- 인용 검증 ----
+# ---- Citation checks ----
 OK, OUTSIDE, WRONG_LAW, NONEXISTENT, AMBIGUOUS = 'ok', 'outside', 'wrong_law', 'nonexistent', 'ambiguous'
 
 
 def check(cites, hits: list[Hit], articles=None):
-    """인용마다 (법령, 제N조, 판정, 맞는 검색 결과 dict 또는 None)
-    판정 (위에서부터 먼저 맞는 것):
-      ok         : 검색 결과(답변에 준 조문)에 있음. 법령명이 없으면 그 번호의 검색 결과가 하나뿐일 때
-      ambiguous  : 법령명이 없고, 그 번호가 검색 결과(없으면 전체 조문)에서 여러 법령에 있음
-      wrong_law  : 같은 번호의 다른 법령 조문이 검색 결과에 있음 (법령을 헷갈림)
-      outside    : 전체 조문에는 있지만 검색 결과 밖
-      nonexistent: 전체 조문에 없음 (삭제 조문 포함). 전체 조문은 검색기 기준: 하위법령을 끄면 법률 415개라
-                   하위법령 인용도 nonexistent, 켜면 812개('근로기준법 시행령', '제2조')라 참고 조문 밖이면 outside
-    articles: 전체 조문 {(법령, 제N조)} (article_keys). None이면 존재 여부를 모르므로 검색 결과 밖은 모두 outside
-    hits에 첨부한 하위법령 dict(law '근로기준법 시행령')도 법률 조문과 같은 규칙으로 판정한다"""
+    """Return (law, '제N조', verdict, matching hit dict or None) for each citation.
+
+    Verdicts, first match wins:
+      ok         : in the retrieved hits given to the answer. Without a law name, only when exactly one hit has that number
+      ambiguous  : no law name, and the number appears in several laws among the hits (or all articles if none)
+      wrong_law  : a different law's article with the same number is among the hits (law confused)
+      outside    : exists among all articles but not among the hits
+      nonexistent: not among all articles (deleted articles included). "All articles" follows the retriever:
+                   with decrees off there are 415 law articles, so decree citations are nonexistent; with
+                   decrees on there are 812, so ('근로기준법 시행령', '제2조') outside the context is outside
+    ``articles``: all articles ``{(law, '제N조')}`` (article_keys). With None, existence is unknown, so anything
+    outside the hits is outside. Decree dicts attached to ``hits`` (law '근로기준법 시행령') follow the same rules.
+    """
     by_key = {(hit_law(h), h['article_id']): h for h in hits}
     out = []
     for law, no in cites:

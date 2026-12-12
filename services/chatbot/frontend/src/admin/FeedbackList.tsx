@@ -27,6 +27,7 @@ function OpenFeedback({ item, onClose, onSaved, onUnauthorized }: {
   return <FeedbackCorrectionDialog item={item} detail={data} onClose={onClose} onSaved={onSaved} onUnauthorized={onUnauthorized} />
 }
 
+/** Feedback list for one label (thumbs-up or flag) with filters, search and bulk actions. */
 export function FeedbackList({ label, onUnauthorized }: { label: Label; onUnauthorized: () => void }) {
   const titleId = useId()
   const likes = label === 'like'

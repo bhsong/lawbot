@@ -13,6 +13,7 @@ https://github.com/legalize-kr/legalize-kr#라이선스
 https://github.com/legalize-kr/admrule-kr#라이선스
 `
 
+/** License text for the calendar's runtime dependencies; throws when a runtime dependency has no license entry. */
 export function licenseText(root: string): string {
   const read = (file: string) => readFileSync(resolve(root, file), 'utf8')
   const manifest = JSON.parse(read('package.json'))
@@ -40,6 +41,7 @@ export function licenseText(root: string): string {
   ].join('\n\n')
 }
 
+/** Vite plugin that serves and emits licenses.txt. */
 export function siteLicenses(root: string): Plugin {
   return {
     name: 'calendar-licenses',

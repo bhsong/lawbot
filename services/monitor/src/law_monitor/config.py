@@ -1,4 +1,4 @@
-"""config/targets.yaml 읽기·검증. 잘못된 값은 실행 전에 ConfigError로 거부한다."""
+"""Read and validate config/targets.yaml; invalid values are rejected with ConfigError before running."""
 
 import re
 from dataclasses import dataclass
@@ -10,7 +10,7 @@ from law_monitor.paths import SERVICE_DIR
 from lawbot_common.law_scope import load_law_scope
 
 CONFIG_FILE = SERVICE_DIR / 'config' / 'targets.yaml'
-CATEGORIES = range(1, 8)  # 한눈에 보기 표 번호
+CATEGORIES = range(1, 8)  # table number in the overview
 REPOS = ('legalize-kr', 'admrule-kr')
 
 
@@ -20,7 +20,7 @@ class ConfigError(ValueError):
 
 @dataclass(frozen=True)
 class LawTarget:
-    name: str  # legalize-kr 폴더명 (띄어쓰기 없음)
+    name: str  # legalize-kr folder name (no spaces)
     category: int
 
 
@@ -46,12 +46,14 @@ class KeywordRule:
 
 @dataclass(frozen=True)
 class Config:
+    """Collection targets: repositories, laws, forms, administrative rules and check commands."""
+
     repos: dict[str, str]
     laws: tuple[LawTarget, ...]
     forms: tuple[FormTarget, ...]
     admrule_names: tuple[AdmruleName, ...]
     keyword_rules: tuple[KeywordRule, ...]
-    checks: tuple = ()  # law_monitor.checks.Check: daily에서 부르는 점검 명령
+    checks: tuple = ()  # law_monitor.checks.Check: check commands called by daily
 
     def law_category(self, folder: str) -> int | None:
         return next((law.category for law in self.laws if law.name == folder), None)
@@ -61,7 +63,7 @@ class Config:
         return {r.agency for r in self.admrule_names} | {r.agency for r in self.keyword_rules}
 
     def admrule_categories(self, agency: str, name: str) -> list[int]:
-        """소관부처명이 같고 이름이 정규식이나 키워드에 맞는 규칙들의 category (설정 순서, 중복 제거)."""
+        """Categories of rules whose ministry matches and whose name matches the regex or keywords (config order, deduplicated)."""
         cats = [r.category for r in self.admrule_names if r.agency == agency and r.pattern.search(name)]
         cats += [r.category for r in self.keyword_rules if r.agency == agency and any(k in name for k in r.keywords)]
         return list(dict.fromkeys(cats))
@@ -78,6 +80,7 @@ def load(path: Path = CONFIG_FILE) -> Config:
 
 
 def from_dict(data: dict) -> Config:
+    """Build a Config from the parsed targets.yaml; raise ConfigError on missing or invalid entries."""
     repos = data.get('repos') or {}
     for key in REPOS:
         if not repos.get(key):
@@ -111,7 +114,7 @@ def from_dict(data: dict) -> Config:
             KeywordRule(_name(x.get('agency'), 'keyword_rules agency'), keywords, _category(x, 'keyword_rules'))
         )
 
-    from law_monitor import checks  # checks가 ConfigError를 쓰므로 여기서
+    from law_monitor import checks  # defined here because checks uses ConfigError
 
     return Config(dict(repos), laws, forms, tuple(names), tuple(rules), checks.parse(data.get('checks')))
 

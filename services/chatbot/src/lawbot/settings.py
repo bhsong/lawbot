@@ -1,6 +1,10 @@
-# lawbot/settings.py  →  웹앱 실행 설정: 시작할 때 한 번 읽어 모두 검증하고, 틀린 값은 한꺼번에 알린다
-# 각 값의 규칙(기본값·범위·오류 문구)은 원래 모듈(security·deploy·service·app·feedback)의 함수에 그대로 있고,
-# 여기서는 그 함수들에 같은 환경 변수 묶음(env)을 넘겨 모은다. 실행 경로(app.main·load_app·평가 명령)는 이 객체를 쓴다
+"""Web app runtime settings: read once at startup, validate everything, and report all invalid values together.
+
+The rules for each value (default, range, error message) stay in the functions of their original modules
+(security, deploy, service, app, feedback); this module passes the same environment mapping (env) to them and
+collects the results. The run paths (app.main, load_app, evaluation commands) use this object.
+"""
+
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -12,25 +16,30 @@ from lawbot_common.llm_endpoint import endpoint
 
 
 class SettingsError(ValueError, RuntimeError):
-    """설정 오류 모음. 값은 넣지 않는다 (비밀번호·토큰). 기존 호출부의 except ValueError·RuntimeError와 맞도록 둘 다"""
+    """Collected settings errors. Values (passwords, tokens) are never included.
+
+    Subclasses both ValueError and RuntimeError to match existing ``except`` clauses.
+    """
 
 
 @dataclass(frozen=True)
 class Settings:
+    """Web app settings read from the environment (.env); the fields after ``embed_cache`` are read only for the web UI."""
+
     profile: Profile
     reranker: RerankerConfig | None
     decree: DecreeConfig | None
-    model_server: str  # http://127.0.0.1:<포트>
+    model_server: str  # http://127.0.0.1:<port>
     model_token: str
     llm_url: str  # Dedicated generation API base URL.
     llm_key: str
     llm_external: bool
-    server_wait: float  # 시작할 때 모델 서버 준비 대기 (초)
-    read_timeout: float  # 질문 처리 중 응답 조각 사이 최대 대기 (초)
-    request_log: Path | None  # 요청 로그 파일 (None이면 기록 안 함)
-    embed_cache: Path | None  # 조문 임베딩 캐시 폴더 (None이면 매번 임베딩, LAWBOT_EMBED_CACHE=0)
-    # 웹 화면만 (web=True일 때만 읽음. 평가·점검 명령은 None)
-    auth: tuple | None = None  # (사용자, 비밀번호)
+    server_wait: float  # wait for the model server at startup (seconds)
+    read_timeout: float  # max wait between response chunks while answering (seconds)
+    request_log: Path | None  # request log file (None disables logging)
+    embed_cache: Path | None  # article embedding cache folder (None re-embeds every time, LAWBOT_EMBED_CACHE=0)
+    # web UI only (read only with web=True; None for evaluation and check commands)
+    auth: tuple | None = None  # (user, password)
     port: int | None = None
     instance: str | None = None
     chat_concurrency: int | None = None
@@ -50,7 +59,7 @@ MISSING_SERVER = (
 
 
 def embed_cache_dir(env):
-    """LAWBOT_EMBED_CACHE: '1'(기본)이면 캐시 폴더, '0'이면 None"""
+    """LAWBOT_EMBED_CACHE: the cache folder for '1' (default), None for '0'."""
     from lawbot.embed_cache import CACHE_DIR
 
     value = (env.get('LAWBOT_EMBED_CACHE') or '1').strip()
@@ -78,8 +87,10 @@ def consult_trace_enabled(env):
 
 
 def load(env=None, web=False):
-    """env(기본 os.environ)에서 설정을 읽는다. web=True면 로그인·포트·동시 처리 수·피드백까지 (웹앱 시작)
-    틀린 값이 하나라도 있으면 SettingsError에 모두 적어 올린다 (모델 서버에 접속하기 전에)"""
+    """Read settings from ``env`` (os.environ by default). With ``web=True`` also login, port, concurrency and feedback (web app startup).
+
+    Any invalid value is collected into one SettingsError before connecting to the model server.
+    """
     from lawbot import deploy, feedback, security, service
 
     env = dict(os.environ if env is None else env)

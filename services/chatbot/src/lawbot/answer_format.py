@@ -1,5 +1,8 @@
-# src/lawbot/answer_format.py  →  모델 원문을 화면용 간결형(결론 + 근거)으로 바꾸는 후처리
-# 모델 입력([참고 조문])과 원문 출력은 바꾸지 않는다. 화면 형식만 바꾼다
+"""Post-process raw model output into the concise display form (conclusion + basis).
+
+The model input ([참고 조문]) and the raw output are unchanged; only the display format changes.
+"""
+
 import re
 from dataclasses import dataclass
 
@@ -12,7 +15,7 @@ UNVERIFIED_GROUNDS_HEADER = '\n\n확인되지 않은 근거:\n'
 
 
 def sections(raw):
-    """{'결론': ..., '근거 조문': ...}. 생성 중이면 마지막 섹션은 아직 쓰는 중"""
+    """Return ``{'결론': ..., '근거 조문': ...}``. While generating, the last section may be incomplete."""
     marks = list(SECTION.finditer(raw))
     return {
         m[1]: raw[m.end() : marks[i + 1].start() if i + 1 < len(marks) else len(raw)].strip()
@@ -25,9 +28,12 @@ def hit_label(h: Hit) -> str:
 
 
 def cited_hits(cite_text, hits: list[Hit]):
-    """【근거 조문】 글에서 실제로 인용한 조문: (검색 결과의 조문, 검색 결과에 없거나 법령을 특정할 수 없는 번호)
-    인용 파싱·판정은 eval_v4 채점과 같은 citation 모듈: 줄임말('퇴직급여법')을 인정하고, 법령명 없이 이어 쓴 번호는
-    앞의 법령으로 본다. 법령명이 전혀 없으면 그 번호의 검색 결과가 하나뿐일 때만 인정"""
+    """Return articles actually cited in the 【근거 조문】 text: (retrieved hits, numbers missing from the hits or without an identifiable law).
+
+    Citation parsing and verdicts come from the citation module shared with eval_v4 scoring: abbreviations
+    ('퇴직급여법') are accepted, and numbers written without a law name inherit the preceding law. Numbers with
+    no law name at all are accepted only when exactly one retrieved hit has that number.
+    """
     used, unknown = [], []
     for _, no, verdict, h in check(parse(cite_text), hits):
         if verdict == OK:
@@ -44,11 +50,12 @@ def concise(raw, hits: list[Hit], done=True):
         return review_answer(raw, hits).render()
     sec = sections(raw)
     if '결론' not in sec:
-        if not done and '【결론】'.startswith(raw.strip()):  # 표시 기호를 아직 쓰는 중
+        if not done and '【결론】'.startswith(raw.strip()):  # marker still being written
             return ''
         return raw.strip()
     out = sec['결론']
-    if refused(raw):  # 거절은 근거 줄 없이 결론만 (튜닝 전 27B의 거절 표현 포함)
+    # refusals show only the conclusion, without basis lines (includes the untuned 27B refusal wording)
+    if refused(raw):
         return out
     if '설명' in sec or '참고' in sec:  # Wait for the whole evidence section.
         used, unknown = cited_hits(sec.get('근거 조문', ''), hits)
@@ -85,6 +92,8 @@ def mark_unverified(text, citations):
 
 @dataclass(frozen=True)
 class AnswerReview:
+    """The parsed answer: conclusion and basis sections with their citation checks."""
+
     conclusion: str
     grounds: str
     conclusion_cites: list[CitationSpan]
@@ -109,6 +118,7 @@ class AnswerReview:
         )
 
     def render(self) -> str:
+        """Return the display text: the conclusion plus a basis line of verified citations and a list of unverified ones."""
         text = mark_unverified(self.conclusion, self.conclusion_cites)
         if self.refused or not self.structured:
             return text

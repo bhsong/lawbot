@@ -108,14 +108,17 @@ def test_law_csv_is_the_law_rows_of_the_decree_csv(v5):
 
 
 def test_amended_addendum_keeps_postponed_article_out(v5, scope):
-    """소득세법 제164조의4(가상자산 거래내역 제출)는 제17757호 부칙이 나중에 2027-01-01 시행으로 고쳐져 아직 시행 전 신설 조문"""
+    """Income Tax Act Article 164-4 (submission of virtual asset transactions) was postponed to 2027-01-01 by supplementary provision No. 17757, so it is a new article not yet in effect."""
     assert '소득세법 제164조의4' not in set(v5['article_id'])
     assert not ((scope['law'] == '소득세법') & (scope['article_no'] == '제164조의4')).any()
 
 
 def test_deleted_article_recreated_by_a_pending_amendment_stays_deleted(v5):
-    """소득세법 시행령 제216조의4는 2022.2.15 삭제 뒤 제32516호가 2027-01-01 시행으로 다시 만든다. 정부조직법 타법개정(제35947호)이
-    그 시행 전 내용을 고친 것도 함께 시행 전이라 전체 조문 CSV에는 삭제 행으로 남는다."""
+    """Enforcement Decree of the Income Tax Act Article 216-4 was deleted on 2022-02-15 and is re-created by No. 32516 effective 2027-01-01.
+
+    The Government Organization Act amendment (No. 35947) that changed that pending content is pending too, so the
+    full article CSV keeps it as a deleted row.
+    """
     row = v5.set_index('article_id').loc['소득세법 시행령 제216조의4']
     assert row['deleted'] == '1'
     assert row['effective_date'] == '2022-02-15'
@@ -181,7 +184,7 @@ def test_existing_mixed_articles_are_marked(v5):
     ]
 
 
-# ── v5 세금·보험 질문 평가셋 (qa_split로 만든 것, 계획 3-1) ─────────────
+# ── v5 tax and insurance question set (built with qa_split) ──────────────
 
 
 @pytest.fixture(scope='module')
@@ -210,5 +213,5 @@ def test_tax_split_is_the_v4_rule_and_reproducible(tax_qa):
     sp = pd.read_csv(V5 / 'split_tax_v5.csv', **E)
     pd.testing.assert_frame_equal(qa_split.split(tax_qa), sp)
     test = tax_qa[sp['split_emb'] == 'test']
-    assert (test.groupby(['article_id', 'question_type']).size() == 1).all()  # 조문×유형마다 test 1개
+    assert (test.groupby(['article_id', 'question_type']).size() == 1).all()  # one test question per article × type
     assert (sp['split_emb'] == 'test').equals(sp['split_sllm'] == 'test')

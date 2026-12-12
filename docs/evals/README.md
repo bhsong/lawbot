@@ -6,6 +6,7 @@
 
 - **재정경제부·국세청 게시일 수집 보완 (2026-12-11)** — `mofe-publications` 목록 날짜 파싱(상세 0건) 및 날짜 미제공 3개 게시판(`mofe-tax-reform`, `nts-tax-references`, `nts-withholding`) 신규 글 1회 상세 날짜 추출·HTML 즉시 폐기·캐시 재사용, 임시 DB 40/40 실응답·단위 테스트 124건 통과 → [기록](2026-12-11-source-hub-detail-published-dates.md)
 - **기록 결과 테스트 고정 데이터 분리 (2026-12-12)** — 채점·거절·실패 유형 회귀 테스트 13개가 `results/` 대신 테스트 폴더의 열 축소 사본을 읽음. `results/` 없는 사본에서 13 실패 → 117 통과 → [기록](2026-12-12-test-recorded-results-fixtures.md)
+- **코드 주석 영어 통일과 docstring 보강 (2026-12-12)** — Python·설정 주석 영어화, 모듈 docstring 66개·공개 함수 docstring 206개·프런트 JSDoc 51개 추가, docstring 외 AST 동일(241개 파일). 기본 테스트 3,097 통과, 변경 전후 같은 환경 실패 23건 → [기록](2026-12-12-code-comments-english-docstrings.md)
 - **캘린더 상세·목록 검증 상태 문구 삭제 (2026-12-08)** — 상세 다이얼로그와 목록 항목의 "시행일 자동 확인 · 비교 미확인", 상세의 "시행 전후 효력 미검증" 문구 제거(라이선스 요구 아님), 캘린더·챗봇 프런트엔드와 캘린더 대역 E2E 검증 → [기록](2026-12-08-calendar-detail-hide-verification-labels.md)
 - **모바일 캘린더 날짜 아래 내역 숨김 (2026-12-07)** — 700px 이하에서 인라인 날짜 내역을 숨기고 날짜 시트로만 표시, 로딩·오류 안내 유지, 캘린더 대역 E2E·Vitest 검증 → [기록](2026-12-07-calendar-mobile-hide-inline-results.md)
 - **운영 반영 v6.12.0 (2026-12-03)** — 캘린더 화면 정리·서식 감지일(PR #223, `621b827`), DB v9→v10, 캘린더만 재시작·재게시. 12-04 06:30 sync failed=0·게시 ok·holds-check 0 (daily partial은 조문 점검 실패, 무관) → [기록](2026-12-03-deploy-v6.12.0.md)

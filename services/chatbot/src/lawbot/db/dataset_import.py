@@ -1,3 +1,5 @@
+"""Import the question datasets (questions, splits and answer keys) into the database."""
+
 import json
 import sqlite3
 from dataclasses import dataclass
@@ -90,6 +92,8 @@ DATASETS = {
 
 @dataclass(frozen=True)
 class DatasetImport:
+    """CSV files of one dataset (questions, split, answer keys) ready to import."""
+
     name: str
     qa: CsvFile
     split: CsvFile | None

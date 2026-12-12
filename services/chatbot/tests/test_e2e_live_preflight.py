@@ -1,5 +1,8 @@
-# tests/test_e2e_live_preflight.py  →  e2e_live의 실행 전 확인·구성 비교 (모델 서버·브라우저 없이, 기본 실행)
-# 실제 질문은 test_e2e_live.py (-m e2e_live, 승인 후)
+"""Preflight checks and configuration comparison of e2e_live (no model server or browser; runs by default).
+
+Real questions are in test_e2e_live.py (-m e2e_live, after approval).
+"""
+
 import datetime
 
 import httpx
@@ -147,9 +150,9 @@ def test_config_hides_secrets(live):
 def test_comparable_ignores_loaded_but_not_revision(live):
     before = live().config()
     unloaded = before | {'models': [m | {'loaded': False} for m in before['models']]}
-    assert comparable(unloaded) == comparable(before)  # 운영 사용으로 상주 여부는 바뀔 수 있음
+    assert comparable(unloaded) == comparable(before)  # production use can change residency
     swapped = before | {'models': [m | {'revision': 'sha256:z'} for m in before['models']]}
-    assert comparable(swapped) != comparable(before)  # 같은 id로 폴더가 바뀌면 무효
+    assert comparable(swapped) != comparable(before)  # a different folder under the same id invalidates the run
 
 
 def test_generation_revision_change_invalidates_run(live):

@@ -1,11 +1,12 @@
-"""legalize-kr·admrule-kr 파일의 머리말(YAML)과 본문을 나누고, 머리말·첨부 목록을 비교한다."""
+"""Split front matter (YAML) and body of legalize-kr and admrule-kr files, and compare front matter and attachment lists."""
 
 import datetime as dt
 
 import yaml
 
 ATTACHMENT_KEY = ('별표구분', '별표번호', '별표가지번호')
-SKIP_META = ('첨부파일',)  # 첨부는 attachment_changes로 따로 비교 (링크는 개정마다 전부 바뀜)
+# attachments are compared separately by attachment_changes (every amendment changes all links)
+SKIP_META = ('첨부파일',)
 _MAX_YAML_DEPTH = 32
 _MAX_YAML_NODES = 10_000
 
@@ -50,7 +51,7 @@ def _check_structure(source: str) -> None:
 
 
 def _plain(value):
-    """YAML 날짜를 'YYYY-MM-DD' 문자열로 (JSON에 그대로 쓰기 위해)."""
+    """YAML date -> 'YYYY-MM-DD' string (to write it to JSON as is)."""
     if isinstance(value, dict):
         return {str(k): _plain(v) for k, v in value.items()}
     if isinstance(value, list):
@@ -65,7 +66,7 @@ def _attachment(item: dict) -> dict:
 
 
 def attachment_changes(old: list[dict] | None, new: list[dict] | None) -> dict:
-    """링크(파일링크·PDF링크)를 뺀 첨부 목록 비교: 추가·삭제·제목 변경."""
+    """Compare attachment lists without links (file and PDF links): added, removed and renamed."""
     before = {tuple(a[k] for k in ATTACHMENT_KEY): a for a in map(_attachment, old or [])}
     after = {tuple(a[k] for k in ATTACHMENT_KEY): a for a in map(_attachment, new or [])}
     retitled = [

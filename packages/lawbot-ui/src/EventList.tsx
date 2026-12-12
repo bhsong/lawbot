@@ -11,6 +11,7 @@ function changedScopeNote(change: CalendarChange): string | null {
   return `실제 변경: ${formatChangedLabels(labels, 3)}`
 }
 
+/** List of the articles taking effect on the selected date, eight at a time. */
 export function EventList({ changes, onOpen }: {
   changes: CalendarChange[]; onOpen: (change: CalendarChange) => void
 }) {

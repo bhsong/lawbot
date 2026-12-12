@@ -1,27 +1,26 @@
-"""
-근로기준법 챗봇 키워드 채점기
+"""Keyword scorer for the Labor Standards Act chatbot.
 
-사용법:
+Usage:
     python score_answers.py labor_eval_keywords.csv answers.csv -o scored.csv
 
-answers.csv: id, answer 두 열 (id는 평가 CSV의 id와 동일)
-튜닝 전/후 답변 파일을 각각 채점해 결과를 비교하세요.
+answers.csv has two columns, id and answer (ids match the evaluation CSV). Score answer files before and after
+tuning separately and compare the results.
 
-채점 규칙
-- 비교 전 답변·키워드 모두 공백 제거(가운뎃점 ㆍ→·, 숫자 사이 쉼표 제거)
-- cite_ok: 정답 조문 번호 인용 여부 (제43조가 제43조의2에 잘못 매칭되지 않도록 처리)
-  거절 답변은 0 ('해당 없음 (제공된 조문: 제43조…)'의 제공 조문 목록은 인용이 아님)
-- cite_strict: 【근거 조문】에 정답 조문이 있고, 헷갈리는 조문(confusable_with)이나
-  번호가 비슷한 조문(제43조 ↔ 제43조의2)은 없음. 여러 조문을 함께 인용해 정답을 맞히는 경우를 따로 보는 지표
-  (total에는 반영하지 않음)
-- must_include: JSON [[그룹1 동의어...], [그룹2 동의어...]] → 그룹 간 AND, 그룹 내 OR
-  group_score = 충족 그룹 수 / 전체 그룹 수, missing_groups에 빠진 그룹 기록
-- must_not_include: JSON [표현...] → 답변 전체에서 하나라도 나오면 hit (부정문 오답 표현)
-- must_not_in_conclusion: JSON [숫자...] → 헷갈리는 조문의 숫자. 【결론】 부분에서만 검사
-  (결론 표시가 없으면 답변 앞 150자). 설명·참고에서 관련 조문을 언급하는 것은 감점하지 않음
-- 숫자로 시작하는 키워드는 앞에 숫자가 붙은 경우를 제외(예: '3년'이 '13년'에 매칭되지 않음)
-- answer_len: 공백 포함 글자 수 (튜닝 후 점수 상승이 길이 증가 때문인지 확인용)
-- total = group_score × cite_ok × (must_not hit 없으면 1, 있으면 0.5)
+Scoring rules
+- Before comparing, spaces are removed from answers and keywords (middle dot ㆍ -> ·, commas between digits removed)
+- cite_ok: whether the gold article number is cited (제43조 never matches 제43조의2). Refusals score 0 (the
+  provided-article list in '해당 없음 (제공된 조문: 제43조…)' is not a citation)
+- cite_strict: the gold article is in 【근거 조문】 and neither confusable articles (confusable_with) nor articles
+  with similar numbers (제43조 <-> 제43조의2) are. A separate metric for getting the answer right by citing
+  several articles (not part of total)
+- must_include: JSON [[group 1 synonyms...], [group 2 synonyms...]] -> AND across groups, OR within a group.
+  group_score = groups satisfied / all groups; missing groups go to missing_groups
+- must_not_include: JSON [phrases...] -> a hit if any appears anywhere in the answer (wrong negations)
+- must_not_in_conclusion: JSON [numbers...] -> numbers of confusable articles, checked only in 【결론】 (the
+  first 150 characters when there is no marker). Mentioning related articles in explanations is not penalized
+- Keywords starting with a digit do not match when preceded by another digit (e.g. '3년' does not match '13년')
+- answer_len: character count including spaces (to check whether a score gain after tuning comes from length)
+- total = group_score × cite_ok × (1 without must_not hits, else 0.5)
 """
 
 import argparse
@@ -45,13 +44,14 @@ def term_in(term: str, text_n: str) -> bool:
 
 def cite_ok(article_id: str, text_n: str) -> bool:
     a = norm(article_id)
-    if '조의' in a:  # 제43조의2 → 정확히 일치, 뒤에 숫자 이어지면 제외(제43조의2가 제43조의20에 매칭 방지)
+    # 제43조의2 -> exact match; excluded when more digits follow (keeps 제43조의2 from matching 제43조의20)
+    if '조의' in a:
         return re.search(re.escape(a) + r'(?!\d)', text_n) is not None
     return re.search(r'(?<!\d)' + re.escape(a) + r'(?!의\d)', text_n) is not None
 
 
 def article_family(article_id: str) -> str:
-    """제43조의2 → 제43조 (번호가 비슷한 조문 묶음)"""
+    """제43조의2 -> 제43조 (groups articles with similar numbers)."""
     return re.sub(r'의\d+$', '', article_id)
 
 
@@ -63,6 +63,7 @@ def cite_strict(article_id: str, confusable, answer: str) -> bool:
 
 
 def score_one(row, answer: str) -> dict:
+    """Score an answer against its keyword groups, banned terms and the gold article citation."""
     t = norm(answer)
     tc = norm(conclusion_part(answer))
     groups = json.loads(row['must_include'])

@@ -58,6 +58,7 @@ class FormEvent(BaseModel):
 
 
 def import_form(database: Path, home: Path, path: Path) -> bool:
+    """Import one attachment (appended table or form) change event; return True when a change was added."""
     raw = inside(home, path).read_text(encoding='utf-8')
     event = FormEvent.model_validate_json(raw)
     detected = datetime.fromisoformat(timestamp(event.detected_at))

@@ -1,4 +1,5 @@
-# tests/test_embed_cache.py  →  조문 임베딩 캐시 (lawbot.embed_cache): 재시작 때 조문 전체를 다시 임베딩하지 않음
+"""Article embedding cache (lawbot.embed_cache): a restart does not re-embed every article."""
+
 import hashlib
 import json
 
@@ -10,7 +11,7 @@ from lawbot import retriever as retriever_mod
 
 
 class Enc:
-    """api_client.Embedder 대역: 호출을 기록, offset으로 '모델 폴더가 바뀐' 상황을 흉내"""
+    """Stand-in for api_client.Embedder: records calls; ``offset`` mimics a changed model folder."""
 
     def __init__(self, model='emb', offset=0.0):
         self.model, self.offset, self.calls = model, offset, []
@@ -31,10 +32,10 @@ def test_second_start_reuses_vectors_bit_identical(tmp_path):
     c = embed_cache.EmbedCache(tmp_path)
     e1 = Enc()
     first = c.encode(e1, DOCS, 2304)
-    assert e1.calls == [(3, 'document', 2304), (1, 'document', 2304)]  # 전체 + 확인용 1개
+    assert e1.calls == [(3, 'document', 2304), (1, 'document', 2304)]  # all documents + one check vector
     e2 = Enc()
     second = c.encode(e2, DOCS, 2304)
-    assert e2.calls == [(1, 'document', 2304)]  # 확인용 1개만
+    assert e2.calls == [(1, 'document', 2304)]  # only the one check vector
     assert second.dtype == np.float32 and np.array_equal(first, second) and np.array_equal(second, Enc().encode(DOCS))
 
 
@@ -61,7 +62,7 @@ def test_new_cache_metadata_records_revision_without_invalidating_probe(tmp_path
 def test_key_changes_with_text_model_or_max_seq(tmp_path):
     c = embed_cache.EmbedCache(tmp_path)
     c.encode(Enc(), DOCS, 2304)
-    c.encode(Enc(), [DOCS[0] + '.'] + DOCS[1:], 2304)  # 한 글자
+    c.encode(Enc(), [DOCS[0] + '.'] + DOCS[1:], 2304)  # one character
     c.encode(Enc(model='emb-2'), DOCS, 2304)
     c.encode(Enc(), DOCS, 3072)
     assert len(list(tmp_path.glob('*.npz'))) == 4
@@ -70,19 +71,19 @@ def test_key_changes_with_text_model_or_max_seq(tmp_path):
 def test_probe_mismatch_rebuilds(tmp_path, capsys):
     c = embed_cache.EmbedCache(tmp_path)
     c.encode(Enc(), DOCS, 2304)
-    changed = Enc(offset=0.5)  # 같은 id로 모델 폴더가 바뀜
+    changed = Enc(offset=0.5)  # model folder changed under the same id
     got = c.encode(changed, DOCS, 2304)
     assert changed.calls[0] == (1, 'document', 2304) and changed.calls[1] == (3, 'document', 2304)
     assert np.array_equal(got, Enc(offset=0.5).encode(DOCS)) and '다시 임베딩' in capsys.readouterr().out
     again = Enc(offset=0.5)
     c.encode(again, DOCS, 2304)
-    assert again.calls == [(1, 'document', 2304)]  # 새 캐시로 바뀜
+    assert again.calls == [(1, 'document', 2304)]  # replaced by a new cache
 
 
 def test_unwritable_or_broken_cache_only_warns(tmp_path, capsys):
     blocker = tmp_path / 'file'
     blocker.write_text('x')
-    got = embed_cache.EmbedCache(blocker / 'sub').encode(Enc(), DOCS, 2304)  # 폴더를 만들 수 없음
+    got = embed_cache.EmbedCache(blocker / 'sub').encode(Enc(), DOCS, 2304)  # the folder cannot be created
     assert np.array_equal(got, Enc().encode(DOCS)) and '경고' in capsys.readouterr().out
     c = embed_cache.EmbedCache(tmp_path / 'c')
     c.encode(Enc(), DOCS, 2304)
@@ -101,7 +102,7 @@ def test_retriever_uses_cache_for_both_indexes(tmp_path):
     assert np.array_equal(on.D, off.D) and np.array_equal(on.D_dec, off.D_dec)
     e2 = Enc()
     again = retriever_mod.Retriever(e2, V4_DECREE_ARTICLES, 2304, decree_max_seq=3072, cache=c)
-    assert e2.calls == [(1, 'document', 2304), (1, 'document', 3072)]  # 법률·하위법령 확인용 1개씩만
+    assert e2.calls == [(1, 'document', 2304), (1, 'document', 3072)]  # one check vector each for laws and decrees
     assert np.array_equal(again.D, off.D) and np.array_equal(again.D_dec, off.D_dec)
 
 

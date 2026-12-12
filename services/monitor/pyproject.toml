@@ -1,12 +1,12 @@
 [project]
 name = "law-monitor"
 version = "0.1.0"
-description = "법령 변경 수집기 (1단계): 법령·행정규칙 변경을 이벤트 JSON으로 저장. 설계는 docs/plans/monitor-collector.md"
+description = "Law change collector: stores law and administrative rule changes as event JSON"
 authors = [
     { name = "bhsong", email = "sbh3003@gmail.com" }
 ]
 requires-python = ">=3.14"
-dependencies = [   # git은 subprocess. 법제처 API는 JSON + 서식 텍스트가 응답에 있어 PDF·XML 라이브러리는 쓰지 않음
+dependencies = [   # git via subprocess. Law API responses are JSON with form text included, so no PDF or XML libraries
     "httpx>=0.28.1",
     "lawbot-common",
     "pyyaml>=6.0.3",
@@ -14,7 +14,7 @@ dependencies = [   # git은 subprocess. 법제처 API는 JSON + 서식 텍스트
 ]
 
 [project.scripts]
-# 레포 최상위에서 uv run law-monitor bootstrap / collect / replay
+# Run from the repo root with uv run law-monitor bootstrap / collect / replay
 law-monitor = "law_monitor.cli:main"
 
 [tool.uv.sources]

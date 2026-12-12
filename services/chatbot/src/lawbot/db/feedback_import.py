@@ -1,3 +1,5 @@
+"""Import answer feedback from the JSONL files into the database."""
+
 import json
 import sqlite3
 from dataclasses import dataclass

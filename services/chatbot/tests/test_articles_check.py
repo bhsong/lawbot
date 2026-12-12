@@ -1,5 +1,9 @@
-# tests/test_articles_check.py  →  조문 데이터 점검 (lawbot_tools.articles_check, 계획 docs/archives/monitor-article-check.md)
-# 오늘 시행 중인 법으로 만든 조문과 지금 데이터를 비교한다. 생성기(build)는 가짜로 바꿔 끼우고, 실제 원문은 -m network
+"""Article data check (lawbot_tools.articles_check).
+
+Compares articles built from the law in effect today with the current data. The generator (build) is swapped
+for a fake; the real source is used only with -m network.
+"""
+
 import json
 import os
 from pathlib import Path
@@ -15,7 +19,7 @@ COLS = ba.DECREE_COLS
 
 
 def rows(*items):
-    """(article_id, text, deleted, effective_date[, title]) → 생성기 출력과 같은 열의 DataFrame"""
+    """(article_id, text, deleted, effective_date[, title]) -> DataFrame with the generator's output columns."""
     out = []
     for aid, text, deleted, eff, *title in items:
         law, no = aid.rsplit(' ', 1)
@@ -49,8 +53,9 @@ OLD = rows(
 NEW = rows(
     ('시험법 제1조', '바뀐 목적', 0, '2026-11-27'),
     ('시험법 제2조', '처음 정의', 0, '2020-01-01', '새 제목'),
-    ('시험법 제3조', '삭제 <2019.1.1>', 1, '2019-01-02'),  # 삭제 조문의 메타만 바뀜: 답변과 무관
-    ('시험법 제5조', '그대로', 0, '2020-01-05'),  # 시행일만 바뀜
+    # only metadata of a deleted article changed: irrelevant to answers
+    ('시험법 제3조', '삭제 <2019.1.1>', 1, '2019-01-02'),
+    ('시험법 제5조', '그대로', 0, '2020-01-05'),  # only the effective date changed
     ('시험법 제6조', '새 조문', 0, '2026-11-27'),
 )
 
@@ -64,7 +69,8 @@ def test_compare_separates_answer_changes_from_other_columns():
         ('시험법 제6조', '추가'),
     ]
     assert d.answer[0]['effective_date'] == '2026-11-27'
-    assert d.meta == {'effective_date': 3}  # 양쪽에 있는 조문의 그 밖 열: 제1조·제3조(삭제 조문)·제5조
+    # other columns of articles present on both sides: Articles 1, 3 (deleted) and 5
+    assert d.meta == {'effective_date': 3}
     assert ac.compare(OLD, OLD).answer == [] and ac.compare(OLD, OLD).meta == {}
 
 
@@ -98,7 +104,7 @@ def test_pending_groups_by_document_amendment_and_date():
 
 @pytest.fixture
 def data_dir(tmp_path):
-    (tmp_path / 'HEAD').write_text('ref: refs/heads/main\n')  # 가짜 클론 (bare 저장소처럼 HEAD 파일만)
+    (tmp_path / 'HEAD').write_text('ref: refs/heads/main\n')  # fake clone (only a HEAD file, like a bare repository)
     d = tmp_path / 'v4'
     d.mkdir()
     (d / ba.DECREE_CSV).write_bytes(ba.to_csv_bytes(OLD))
@@ -146,8 +152,9 @@ def test_check_same_data_exit_0_and_summary_line(data_dir, tmp_path, monkeypatch
     assert last == f'articles same=yes changed=0 pending=2 next=2026-12-08 new=1 → {reports / "2026-11-02.md"}'
     md = (reports / '2026-11-02.md').read_text(encoding='utf-8')
     assert '시행 중인 법과 같음' in md and 'v4-decree' in md and '2026-10-20' in md
-    assert '| 2026-12-08 | 시험법 | 제300호 | 제8조 |' in md  # 시행 예정
-    assert '| 2026-10-30 | 시험법 | 제300호 | 2027-01-01 | eeeeeeee 법률: 시험법 (일부개정) |' in md  # 들어온 개정
+    assert '| 2026-12-08 | 시험법 | 제300호 | 제8조 |' in md  # upcoming enforcement
+    # incoming amendment
+    assert '| 2026-10-30 | 시험법 | 제300호 | 2027-01-01 | eeeeeeee 법률: 시험법 (일부개정) |' in md
     assert '다음 할 일' not in md
 
 
@@ -181,7 +188,7 @@ def test_check_different_data_exit_1_with_diff_and_next_steps(data_dir, tmp_path
     md = ac.render(ac.Result(**ac.check(str(tmp_path), '2026-11-27', data_dir)))
     assert '답변 근거가 다른 조문 4개' in md
     assert '| 시험법 제1조 | 본문 | 2026-11-27 |' in md
-    assert '-처음 목적' in md and '+바뀐 목적' in md  # 짧은 diff
+    assert '-처음 목적' in md and '+바뀐 목적' in md  # short diff
     assert 'effective_date 3' in md
     assert f'lawbot-build-articles --repo {tmp_path} --asof 2026-11-27 --out-dir data/<새 버전>' in md
     assert '--source-ref ' + 'd' * 40 in md
@@ -218,18 +225,18 @@ def test_default_asof_is_today_in_korea():
     assert ac.today() == pd.Timestamp.now(tz='Asia/Seoul').date().isoformat()
 
 
-# ── 합격: 실제 legalize-kr ──────────────────────────────────────────
+# ── Acceptance: real legalize-kr ──────────────────────────────────────────
 
 
 @pytest.mark.network
 def test_real_source_same_on_reference_date_and_different_after_amendment():
-    """LEGALIZE_KR=<legalize-kr 클론> uv run pytest -m network -k real_source"""
+    """LEGALIZE_KR=<legalize-kr clone> uv run pytest -m network -k real_source"""
     src = os.environ.get('LEGALIZE_KR')
     if not src or (not Path(src, 'HEAD').exists() and not Path(src, '.git').exists()):
         pytest.skip('LEGALIZE_KR에 legalize-kr 클론 경로를 넣으세요')
     data = V4_DECREE_ARTICLES.parent
     same = ac.Result(**ac.check(src, '2026-10-20', data))
     assert same.diff.answer == [] and same.diff.meta == {}
-    later = ac.Result(**ac.check(src, '2026-11-27', data))  # 남녀고용평등법 제21700호 시행
+    later = ac.Result(**ac.check(src, '2026-11-27', data))  # Equal Employment Opportunity Act No. 21700 takes effect
     docs = {c['article_id'].rsplit(' ', 1)[0] for c in later.diff.answer}
     assert docs == {'남녀고용평등과 일ㆍ가정 양립 지원에 관한 법률'} and len(later.diff.answer) == 6

@@ -209,6 +209,10 @@ def route_calculation(
     *,
     reference_year: int | None = None,
 ) -> Routing:
+    """Route a question to a calculator, extract its inputs and run it.
+
+    Returns a Routing with status none, guidance or calculated, the reason and the classifier latency.
+    """
     elapsed_ms = None
     calculator = None
 
@@ -457,6 +461,7 @@ def _display_values(row: dict[str, Any]) -> set[tuple[str, Decimal]]:
 
 
 def check_conclusion(raw: str, payload: dict[str, Any]) -> Literal['match', 'mismatch', 'missing']:
+    """Check that the conclusion states the calculated results and no amounts other than inputs, steps and results."""
     marked = sections(raw)
     conclusion = marked.get('결론', '' if marked else raw)
     conclusion = re.sub(r'(?m)^[ \t]*-[ \t]+', '', conclusion)

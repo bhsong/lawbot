@@ -1,8 +1,11 @@
-"""legalize_git 이벤트 보강 (계획 docs/archives/monitor-lawgo.md 2.1·2.2·2.3).
+"""Enrich legalize_git events.
 
-법령: 신판 법령MST 본문 → 개정문·제개정이유. forms 대상이면 구판 본문과 별표내용 텍스트를 비교해 lawgo_forms 이벤트.
-행정규칙: 신판 행정규칙일련번호 상세 → 개정문·제개정이유·부칙·첨부파일 목록. 구판과 별표를 비교해 lawgo_admrul 이벤트.
-법제처 호출이 실패하면 예외가 그대로 올라가 수집기가 실패한다 (원문 없는 이벤트를 저장하지 않음, 커서 그대로).
+Laws: new-edition law MST body -> amendment text and reasons. For forms targets, the appended-table text is
+compared with the old edition to produce lawgo_forms events.
+Administrative rules: new-edition rule serial detail -> amendment text, reasons, supplementary provisions and
+attachment list; appended tables are compared with the old edition to produce lawgo_admrul events.
+If a Ministry of Government Legislation call fails, the exception propagates and the collector fails (events
+without source text are not stored; the cursor stays).
 """
 
 import difflib
@@ -22,7 +25,7 @@ class _Version(Protocol):
 
 
 class FileStore:
-    """data/files/<sha256>.<ext>: 같은 내용은 한 번만 저장."""
+    """data/files/<sha256>.<ext>: identical content is stored once."""
 
     def __init__(self, paths: Paths):
         self.paths = paths
@@ -40,16 +43,18 @@ class FileStore:
 
 
 class LawGoEnricher:
+    """Fills events with source data from the law.go.kr API and builds appended table and form events."""
+
     def __init__(self, client: LawGoClient, config: Config):
         self.client, self.config = client, config
 
     def enrich(self, kind: str, event: dict, old: _Version | None, new: _Version | None, paths: Paths) -> list:
-        """event의 context를 채우고, 별표서식 이벤트 [(event, diff_text)]를 돌려준다."""
+        """Fill the event's context and return appended table/form events [(event, diff_text)]."""
         if kind == 'law':
             return self._law(event, old, new, FileStore(paths))
         return self._admrule(event, old, new, FileStore(paths))
 
-    # ---- 법령 ----
+    # ---- Laws ----
 
     def _law(self, event, old, new, files) -> list:
         mst_old = _meta(old, '법령MST')
@@ -58,7 +63,7 @@ class LawGoEnricher:
             return []
         body_new = self.client.law_body(mst_new) if mst_new else None
         if body_new is None:
-            assert mst_old  # 둘 다 없으면 위에서 끝남
+            assert mst_old  # when both are missing it ended above
         ref = root(body_new or self.client.law_body(mst_old or ''))
         info = ref.get('기본정보') or {}
         ctx = event['context']
@@ -72,7 +77,8 @@ class LawGoEnricher:
         }
         title = str((new or old).meta.get('제목') or '')
         form = next((f for f in self.config.forms if f.law == title), None)
-        if form is None or not (mst_old and mst_new):  # 새 파일·삭제는 첨부 비교 안 함 (목록은 event.attachments)
+        # new files and deletions skip attachment comparison (the list is in event.attachments)
+        if form is None or not (mst_old and mst_new):
             return []
         body_old = self.client.law_body(mst_old)
         effective = attachments.parse_effective(info.get('별표시행일자문자열'))
@@ -80,7 +86,7 @@ class LawGoEnricher:
         law_id = str(new.meta.get('법령ID') or title)
         return [self._attachment_event('lawgo_forms', event, c, law_id, title, [2], effective, files) for c in changes]
 
-    # ---- 행정규칙 ----
+    # ---- Administrative rules ----
 
     def _admrule(self, event, old, new, files) -> list:
         serial_old = _meta(old, '행정규칙일련번호')
@@ -89,7 +95,7 @@ class LawGoEnricher:
             return []
         detail_new = self.client.admrule_detail(serial_new) if serial_new else None
         if detail_new is None:
-            assert serial_old  # 둘 다 없으면 위에서 끝남
+            assert serial_old  # when both are missing it ended above
         ref = root(detail_new or self.client.admrule_detail(serial_old or ''))
         ctx = event['context']
         ctx['amendment_text'] = joined((ref.get('개정문') or {}).get('개정문내용'))
@@ -105,7 +111,7 @@ class LawGoEnricher:
         cats = event.get('categories') or [event.get('category')]
         return [self._attachment_event('lawgo_admrul', event, c, rule_id, name, cats, {}, files) for c in changes]
 
-    # ---- 별표서식 이벤트 ----
+    # ---- Appended table/form events ----
 
     def _attachment_event(self, source, parent, change, owner_id, law_name, cats, effective, files):
         unit = change.new or change.old
@@ -115,7 +121,7 @@ class LawGoEnricher:
         new_side = self._side(new_text, change.new, files)
         item = attachments.item_id(unit)
         side = new_side or old_side
-        assert side is not None  # 신·구판 중 하나는 있음 (attachments.compare)
+        assert side is not None  # at least one of the new and old editions exists (attachments.compare)
         version = side['version_key'] if new_side else f'removed:{side["version_key"]}'
         dates = effective.get(attachments.label(unit)) or []
         diff = '\n'.join(
@@ -164,7 +170,7 @@ class LawGoEnricher:
         return event, diff
 
     def _side(self, value: str | None, unit: dict | None, files: FileStore) -> dict | None:
-        """텍스트 사본 + (신판만) PDF·HWP 원본."""
+        """Text copy plus (new edition only) the original PDF and HWP."""
         if value is None:
             return None
         sha, rel = files.text(value)
@@ -189,7 +195,7 @@ def _abs(link) -> str | None:
 
 
 def _files(value) -> list[dict]:
-    """첨부파일: {'첨부파일링크': [...] 또는 문자열, '첨부파일명': [...]} → [{name, link}]."""
+    """Attachments: {'첨부파일링크': [...] or a string, '첨부파일명': [...]} -> [{name, link}]."""
     if not isinstance(value, dict):
         return []
     links, names = value.get('첨부파일링크') or [], value.get('첨부파일명') or []

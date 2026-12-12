@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import type { KeyboardEvent, ReactNode, RefObject } from 'react'
 
+/** Modal dialog that returns focus to the previously focused element when it closes. */
 export function Modal({ header, closeLabel, labelledBy, describedBy, initialFocus, onClose, children }: {
   header: string; closeLabel: string; labelledBy: string; describedBy: string; onClose: () => void; children: ReactNode
   initialFocus?: RefObject<HTMLElement | null>

@@ -1,3 +1,5 @@
+"""Tests for moving the CSV corpus, datasets and feedback into SQLite and back."""
+
 import csv
 import hashlib
 import io

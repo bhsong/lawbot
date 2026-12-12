@@ -1,17 +1,21 @@
-# lawbot/security.py  →  로컬 전용 실행 설정 (web.py가 모델 서버에 접속하기 전에 settings로 읽음)
-# Embedding and reranking use the local model server; generation uses its dedicated endpoint.
+"""Local-only runtime settings (read through settings before web.py connects to the model server).
+
+Embedding and reranking use the local model server; generation uses its dedicated endpoint.
+"""
+
 import os
 from urllib.parse import urlsplit
 
 from lawbot_common.ports import parse_port
 
-SERVER_NAME = '127.0.0.1'  # 고정값: 환경변수나 설정으로 바꾸지 않음
-SERVER_PORT = 7860  # LAWBOT_PORT가 없을 때의 기존 기본값 (하위 호환). 운영에서는 .env에 LAWBOT_PORT를 따로 정함
+SERVER_NAME = '127.0.0.1'  # fixed: never changed by environment variables or settings
+# former default when LAWBOT_PORT is unset (backward compatibility); production sets LAWBOT_PORT in .env
+SERVER_PORT = 7860
 INSTANCE_MAX = 40
 
 
 def server_port(env=None):
-    """웹앱 포트: LAWBOT_PORT, 없거나 비어 있으면 SERVER_PORT. 모델 서버 포트와 같으면 거부"""
+    """Web app port: LAWBOT_PORT, else SERVER_PORT when unset or empty. Rejected if equal to the model server port."""
     env = os.environ if env is None else env
     value = (env.get('LAWBOT_PORT') or '').strip()
     port = parse_port('LAWBOT_PORT', value) if value else SERVER_PORT
@@ -22,8 +26,10 @@ def server_port(env=None):
 
 
 def model_server_url(env=None):
-    """모델 서버 주소 (LAWBOT_MODEL_SERVER). 비어 있으면 None (웹앱은 시작을 거부)
-    질문이 맥 밖으로 나가지 않도록 http://127.0.0.1:<포트>만 허용한다"""
+    """Model server address (LAWBOT_MODEL_SERVER), or None when empty (the web app then refuses to start).
+
+    Only http://127.0.0.1:<port> is allowed so questions never leave the machine.
+    """
     return _loopback_url('LAWBOT_MODEL_SERVER', env, reveal_value=True)
 
 
@@ -68,7 +74,7 @@ def _loopback_url(key, env, *, reveal_value):
 
 
 def model_token(min_len=0, env=None):
-    """모델 서버 토큰 (LAWBOT_MODEL_TOKEN). 없거나 min_len자 미만이면 RuntimeError (값은 출력하지 않음)"""
+    """Model server token (LAWBOT_MODEL_TOKEN). Raises RuntimeError when missing or shorter than ``min_len`` (the value is never printed)."""
     env = os.environ if env is None else env
     token = (env.get('LAWBOT_MODEL_TOKEN') or '').strip()
     if not token:
@@ -81,7 +87,7 @@ def model_token(min_len=0, env=None):
 
 
 def instance_name(env=None):
-    """LAWBOT_INSTANCE (운영/개발 구분용 화면 표시). 없으면 None"""
+    """LAWBOT_INSTANCE (shown on screen to tell production from development), or None."""
     env = os.environ if env is None else env
     name = (env.get('LAWBOT_INSTANCE') or '').strip()
     if len(name) > INSTANCE_MAX:
@@ -90,7 +96,7 @@ def instance_name(env=None):
 
 
 def auth(env=None):
-    """(사용자, 비밀번호). 없거나 비어 있으면 RuntimeError (값은 출력하지 않고 변수 이름만)"""
+    """Return (user, password). Raises RuntimeError naming only the variables when missing or empty."""
     env = os.environ if env is None else env
     user = (env.get('LAWBOT_USER') or '').strip()
     pw = env.get('LAWBOT_PW') or ''

@@ -1,7 +1,10 @@
-# lawbot/service.py  →  UI와 무관한 질의응답 흐름 (웹앱 web.py와 평가가 씀)
-# Embedding and reranking use the model server; chat uses a dedicated generation API.
-# 조문 인덱스·검색·하위법령 필터·프롬프트 조립은 여기(웹앱)에서 한다
-# 이 모듈은 웹 서버(fastapi)를 import하지 않는다 (tests/test_pipeline.py가 검사)
+"""Question answering flow, independent of the UI (used by the web app's web.py and by evaluation).
+
+Embedding and reranking use the model server; chat uses a dedicated generation API. The article index,
+retrieval, decree filter and prompt assembly happen here in the web app. This module does not import the web
+server (fastapi); tests/test_pipeline.py checks this.
+"""
+
 import asyncio
 import json
 import os
@@ -52,11 +55,11 @@ log = logger('lawbot', 'lawbot')
 
 TOP_K = 3  # Number of statutory articles passed to the answer model, excluding decree attachments.
 REVISION_CHECK_INTERVAL = 60.0
-# 테스트는 Retriever·Reranker·LLM·ModelServerClient·OpenAI를 이 모듈의 속성으로 바꿔 끼운다 (load_app이 호출 때 읽음)
+# tests swap Retriever, Reranker, LLM, ModelServerClient and OpenAI as attributes of this module (load_app reads them at call time)
 
 
 class AskError(Exception):
-    """ask 중 오류: kind(요청 로그 error_type·화면 안내 기준), stage(실패한 단계). 원래 예외는 __cause__"""
+    """Error during ask: ``kind`` (request-log error_type and user message), ``stage`` (the failing stage). The original exception is ``__cause__``."""
 
     def __init__(self, kind, stage, cause):
         super().__init__(f'{stage}: {type(cause).__name__}')
@@ -65,13 +68,16 @@ class AskError(Exception):
 
 @dataclass
 class LawbotApp:
+    """Runtime state of the web app: profile, retriever, reranker, decree settings and the answer client."""
+
     profile: deploy.Profile
     retriever: object
     make_llm: Callable[[], LLM]
-    reranker: object = None  # None: 임베딩 상위 TOP_K개 그대로 (LAWBOT_RERANKER_ENABLED=0, 기본)
-    decree: object = None  # deploy.DecreeConfig: 시행령·시행규칙 첨부 (None: 법률 3개만, LAWBOT_DECREE_ENABLED=0 기본)
+    reranker: object = None  # None: embedding top TOP_K as is (LAWBOT_RERANKER_ENABLED=0, the default)
+    # deploy.DecreeConfig: attach decrees (None: three law articles only, LAWBOT_DECREE_ENABLED=0 by default)
+    decree: object = None
     llm_mode: str = 'api'  # 'api': dedicated local generation server; 'external': external generation API.
-    settings: object = None  # lawbot.settings.Settings (load_app이 넣음. 테스트·평가의 가짜 앱은 None)
+    settings: object = None  # lawbot.settings.Settings (set by load_app; None for fake apps in tests and evaluation)
     dataset_version: str | None = None
     corpus_release_id: str | None = None
     corpus_manifest: dict | None = None
@@ -90,8 +96,11 @@ def system_text(profile):
 
 
 def check_profile_files(p, corpus=None):
-    """프로필의 조문 CSV·기본 system 파일이 있는지 모델 서버에 접속하기 전에 확인
-    조문 CSV가 매니페스트(조문 수·sha256)와 다르면 거부, 매니페스트가 없으면 경고만 (manifest.check)"""
+    """Check that the profile's article CSV and default system file exist before connecting to the model server.
+
+    Rejects an article CSV that differs from its manifest (count and sha256); only warns when there is no
+    manifest (manifest.check).
+    """
     files = (p.system_file,) if corpus else (p.articles, p.system_file)
     missing = [str(f) for f in files if not f.is_file()]
     if missing:
@@ -109,8 +118,11 @@ READ_TIMEOUT = 300.0  # Maximum wait between response chunks during a question.
 
 
 def read_timeout(env=None):
-    """LAWBOT_MODEL_READ_TIMEOUT (초, 기본 300): 질문 임베딩·리랭크·생성에서 응답 조각 사이가 이 시간을 넘으면 오류
-    (동시 처리 수 1이라 멈춘 요청 하나가 뒤 질문을 모두 막지 않게). 시작할 때 조문 인덱스 인코딩에는 걸지 않음"""
+    """LAWBOT_MODEL_READ_TIMEOUT (seconds, default 300): fail when a gap between response chunks exceeds it.
+
+    Applies to query embedding, rerank and generation, so with concurrency 1 a stuck request does not block
+    every later question. It does not apply to encoding the article index at startup.
+    """
     env = os.environ if env is None else env
     raw = (env.get('LAWBOT_MODEL_READ_TIMEOUT') or str(READ_TIMEOUT)).strip()
     try:
@@ -212,9 +224,13 @@ def _record_embeddings(db, release_id, retriever, profile, decree, revision):
 
 
 def load_app(settings=None, *, cached_index_only=False):
-    """웹앱·평가용 LawbotApp: 조문 인덱스(임베딩은 모델 서버) + 켜져 있으면 리랭커 + 답변 모델
-    settings: lawbot.settings.Settings (없으면 지금 환경 변수로 settings.load()). 설정이 틀리면 모델 서버에 접속하기 전에
-    SettingsError로 모두 알린다. 서버가 준비될 때까지 기다린 뒤, 필요한 모델 id가 서버 /v1/models에 없으면 시작을 거부한다"""
+    """Build the LawbotApp for the web app and evaluation: article index (embedded by the model server), reranker
+    when enabled, and answer model.
+
+    ``settings``: lawbot.settings.Settings (settings.load() from the current environment when omitted). Invalid
+    settings are all reported as SettingsError before connecting to the model server. After waiting for the
+    server to become ready, startup is refused when a required model id is missing from /v1/models.
+    """
     from lawbot import settings as settings_mod
 
     cfg = settings or settings_mod.load()
@@ -366,7 +382,7 @@ def retrieve(app, question, k, st: Timing) -> tuple[list[Hit], list[Hit]]:
 
 
 def retrieve_decrees(app, question, top1_law, st: Timing) -> list[Hit]:
-    """하위법령 후보 검색 → 리랭킹(후보 전부 점수) → 필터. 첨부 목록 (평가는 st['decree_candidates']도 씀)"""
+    """Decree candidate search -> reranking (scores all candidates) -> filter. Returns the attached list (evaluation also reads st['decree_candidates'])."""
     dc = app.decree
     st['_stage'] = 'search'
     t0 = time.perf_counter()
@@ -426,7 +442,7 @@ def _model_hits(retriever, law_hits: list[Hit], decree_hits: list[Hit], st: Timi
 
 
 def log_timing(st):
-    """질문마다 단계별 시간 한 줄 (질문 내용은 남기지 않음)"""
+    """One line of per-stage timings per question (question text is not logged)."""
     parts = [
         f'{name} {st[key]:.2f}s'
         for name, key in (
@@ -443,10 +459,10 @@ def log_timing(st):
     log.info(f'{st["model"]} · ' + ' · '.join(parts))
 
 
-# ---- 요청 로그 (JSONL) ----
-# 질문마다 한 줄: 단계별 시간·토큰·상태·오류 유형. 질문 원문과 답변은 남기지 않는다 (콘솔 로그·모델 서버 로그와 같은 정책)
-# 기본 logs/requests-YYYY-MM.jsonl (월별, gitignore). LAWBOT_REQUEST_LOG로 파일 하나를 정하고, 빈 값이면 기록하지 않음
-REQUEST_LOG_DIR = ROOT / 'logs'  # 기본: 이 폴더의 requests-YYYY-MM.jsonl (월별)
+# ---- Request log (JSONL) ----
+# one line per question: per-stage time, tokens, status and error type. Question and answer text are never stored (same policy as console and model server logs)
+# default logs/requests-YYYY-MM.jsonl (monthly, gitignored). LAWBOT_REQUEST_LOG names a single file; an empty value disables logging
+REQUEST_LOG_DIR = ROOT / 'logs'  # default: requests-YYYY-MM.jsonl in this folder (monthly)
 
 
 def month():
@@ -454,7 +470,7 @@ def month():
 
 
 def log_file(path):
-    """설정 경로 → 이번에 쓸 파일 (기본 폴더면 이번 달 파일)"""
+    """Configured path -> file to use now (this month's file for the default folder)."""
     return path / f'requests-{month()}.jsonl' if path == REQUEST_LOG_DIR else path
 
 
@@ -470,12 +486,14 @@ def request_log_path(env=None):
 
 
 def error_type(e, stage):
-    """오류 유형 (로그·화면 안내 공통). stage: 오류가 난 단계 'search'·'rerank'·'load'·'generation'
+    """Classify an error (shared by logs and user messages). ``stage``: the failing stage, 'search', 'rerank', 'load' or 'generation'.
+
     model_server: embedding/rerank or generation connection failure, authentication failure (401), or unavailable (503).
     model_server_busy: generation queue full (503 with error.type server_busy).
-    model_load: 답변 모델 불러오기 실패 (서버의 모델 폴더 없음·형식 오류 = ModelLoadError, 웹앱의 system 파일 없음)
-    config: 서버에 없는 모델 id(404)
-    model_server_timeout: 질문 처리 중 응답 조각 사이가 LAWBOT_MODEL_READ_TIMEOUT을 넘음"""
+    model_load: answer model failed to load (missing or malformed model folder on the server = ModelLoadError, or a missing system file in the web app).
+    config: model id unknown to the server (404).
+    model_server_timeout: a gap between response chunks exceeded LAWBOT_MODEL_READ_TIMEOUT while answering.
+    """
     if isinstance(e, ModelServerTimeout):
         return 'model_server_timeout'
     if isinstance(e, ModelServerError) and e.status == 503 and e.kind == 'server_busy':
@@ -490,6 +508,7 @@ def error_type(e, stage):
 
 
 def request_record(app, st, status, error):
+    """Build the request log record of one answer: timings, token counts, citation checks and errors."""
     rec = {
         'ts': time.strftime('%Y-%m-%dT%H:%M:%S%z'),
         'request_id': st['request_id'],
@@ -527,8 +546,10 @@ CITE_FIELDS = tuple(f'cite_{v}' for v in CITE_VERDICTS)
 
 
 def answer_check(app, raw, hits, *, verified=frozenset(), trace_result=None):
-    """요청 로그용 답변 요약 (내용 없이 수만): 거절 여부, 인용 수, citation.check 판정별 인용 수
-    전체 조문은 검색기 기준. 판정에 실패해도 답변은 막지 않는다 (값 없음)"""
+    """Answer summary for the request log (counts only, no content): refusal flag, citation count and counts per citation.check verdict.
+
+    All articles follow the retriever. A failed check never blocks the answer (values are left empty).
+    """
     try:
         from lawbot import citation
 
@@ -555,11 +576,15 @@ def answer_check(app, raw, hits, *, verified=frozenset(), trace_result=None):
         return {}
 
 
-LOG_LOCK = threading.Lock()  # 동시 질문(LAWBOT_CHAT_CONCURRENCY·평가 --concurrency)의 줄이 섞이지 않게
+# keep lines from concurrent questions (LAWBOT_CHAT_CONCURRENCY, evaluation --concurrency) from interleaving
+LOG_LOCK = threading.Lock()
 
 
 def log_request(app, st, status, error=None):
-    """JSONL 한 줄. 기록 실패는 답변을 막지 않고 콘솔에 경고만. 경로는 앱의 설정 (가짜 앱이면 지금 환경 변수)"""
+    """Write one JSONL line. A failed write never blocks the answer and only warns on the console.
+
+    The path comes from the app's settings (the current environment for fake apps).
+    """
     cfg = getattr(app, 'settings', None)
     path = cfg.request_log if cfg is not None else request_log_path()
     if path is None:
@@ -641,7 +666,7 @@ def _answer(app, question, k, request_id, report, calculation_candidate, clarify
 
     stage, logged = 'search', False
     try:
-        # 요청 id를 모델 서버 요청 헤더로 (단계마다 다시 넣음: 웹앱은 생성기의 next()를 매번 다른 스레드 문맥에서 부름)
+        # pass the request id to the model server as a header (set again per stage: the web app calls the generator's next() from a different thread context each time)
         REQUEST_ID.set(request_id)
         if calculation_candidate:
             stage = 'router'
@@ -777,7 +802,7 @@ def _answer(app, question, k, request_id, report, calculation_candidate, clarify
         raise
     except Exception as e:
         if stage == 'search':
-            stage = st.get('_stage', 'search')  # 법률·하위법령 검색('search') 또는 리랭킹('rerank')에서 실패
+            stage = st.get('_stage', 'search')  # failed in law/decree retrieval ('search') or reranking ('rerank')
         kind = error_type(e, stage)
         st['failure'] = failure_fields(stage, e, request_id)
         if not logged:

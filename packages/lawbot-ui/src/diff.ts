@@ -356,6 +356,7 @@ export function extractChangedSections(before: string | null, after: string | nu
   }
 }
 
+/** Join changed labels, summarizing the rest as '외 N건' beyond `max`. */
 export function formatChangedLabels(labels: string[], max = 4): string {
   if (labels.length === 0) return ''
   if (labels.length <= max) return labels.join(', ')

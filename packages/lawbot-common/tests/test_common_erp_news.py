@@ -1,3 +1,5 @@
+"""Tests for the public ERP news snapshot: per-board limits, ordering and duplicate links."""
+
 from datetime import date, datetime, timedelta, timezone
 
 import pytest

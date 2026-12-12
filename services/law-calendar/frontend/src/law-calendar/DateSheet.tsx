@@ -5,6 +5,7 @@ import type { CalendarChange } from '@lawbot/ui'
 import type { PublicFormChange, PublicTaxSchedule } from './api-types'
 import { FormChanges } from './FormChanges'
 
+/** Bottom sheet for one date: law changes, tax deadlines and form changes. */
 export function DateSheet({ date, changes, taxItems, formItems, demo, calendar, status, limit, scrollTop, lastChangeId,
   detailStep, onLimitChange, onOpen, onClose }: {
   date: string; changes: CalendarChange[]; taxItems: PublicTaxSchedule['items']; formItems: PublicFormChange[]; demo: boolean

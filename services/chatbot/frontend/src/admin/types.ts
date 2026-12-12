@@ -1,3 +1,4 @@
+/** Shapes of the admin API (services/chatbot/src/lawbot/admin.py). */
 export type Label = 'like' | 'flag'
 export type Status = 'pending' | 'reviewed' | 'hold' | 'rejected' | 'quarantined' | 'promoted'
 export type Verdict = 'correct' | 'incorrect' | 'uncertain'

@@ -13,6 +13,7 @@ from source_hub.daily import daily_lock
 
 
 def run(args, http: httpx.Client, now: datetime) -> dict:
+    """Run the ERP email digest: read the private settings, render and send (or preview) the email."""
     if args.settings.is_symlink() or args.settings.stat().st_mode & 0o077:
         raise ValueError('ERP email settings file must be private (0600)')
     try:

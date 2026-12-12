@@ -1,3 +1,5 @@
+"""Tests that consultation traces are stored at every terminal state of a request."""
+
 import asyncio
 import base64
 import json

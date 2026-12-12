@@ -39,6 +39,7 @@ def law_keys(entries):
 
 
 def score_item(item, row):
+    """Score one evaluation item according to its set (general, reasoning, fact missing or out of scope)."""
     initial = row['initial']
     final = primary(row)
     answered = final['stage'] == 'done' and final['verdict'] in ('shown', 'refused') and not failed(row)
@@ -85,6 +86,7 @@ def score_item(item, row):
 
 
 def measurements(rows):
+    """Return clarification, citation, token and timing measurements for a group of records."""
     verdicts = {name: Counter(dict.fromkeys(CITE_VERDICTS, 0)) for name in ('conclusion', 'ground')}
     statuses = Counter()
     calls, tokens = Counter(), Counter()
@@ -135,6 +137,7 @@ def measurements(rows):
 
 
 def score(items, rows):
+    """Score every item and return the summary per set and the per-item scores."""
     by_key = {key(row): row for row in rows}
     expected = Counter(item['set'] for item in items)
     per_item = {key(item): score_item(item, by_key[key(item)]) for item in items if key(item) in by_key}
@@ -195,6 +198,7 @@ def pair_counts(base, new, group, metric):
 
 
 def compare(items, base_rows, new_rows):
+    """Compare a new run with the baseline: paired score changes and the acceptance gates."""
     base, base_items = score(items, base_rows)
     new, new_items = score(items, new_rows)
     pairs = {

@@ -31,6 +31,8 @@ PUBLICATION_DETAIL = '/pl/policydta/pblictn/detailPblictnbbsView.do'
 
 @dataclass(frozen=True)
 class Channel:
+    """One Ministry of Economy and Finance board: IDs and paths for its list and detail pages."""
+
     board: int
     menu: int
     detail: str
@@ -65,6 +67,8 @@ CHANNELS = {
 
 
 class BoardParser(HTMLParser):
+    """Parse a Ministry of Economy and Finance board list page into articles."""
+
     def __init__(self, channel: Channel):
         super().__init__()
         self.channel = channel
@@ -142,6 +146,8 @@ def _parse_dot_date(text: str) -> str | None:
 
 
 class PublicationParser(HTMLParser):
+    """Parse a Ministry of Economy and Finance publication list page into articles."""
+
     def __init__(self, channel: Channel):
         super().__init__()
         self.channel = channel
@@ -296,6 +302,7 @@ def collect(
     reconcile: bool = False,
     plan: dict | None = None,
 ) -> dict:
+    """Collect one Ministry of Economy and Finance board or publication list, checking robots.txt first."""
     channel = CHANNELS[source_id]
     source, version, outcome = collector.source_plan(
         registry, source_id, 'mofe', 'html', HOST + channel.board_path, plan=plan

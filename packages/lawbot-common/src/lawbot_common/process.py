@@ -24,6 +24,7 @@ def signal_group(pid: int, sig: signal.Signals) -> None:
 def run_group(
     args: list[str], *, env: dict[str, str], timeout: float, cwd: Path | None = None
 ) -> subprocess.CompletedProcess[str]:
+    """Run a command in its own process group and kill the whole group on timeout or interruption."""
     with subprocess.Popen(
         args,
         cwd=cwd,

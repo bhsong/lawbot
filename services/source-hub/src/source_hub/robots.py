@@ -22,6 +22,7 @@ def normalize(pattern: str) -> str:
 
 
 def matches(pattern: str, path: str) -> bool:
+    """Return True when a robots.txt pattern (with * and a trailing $) matches the path."""
     anchored = pattern.endswith('$')
     if anchored:
         pattern = pattern[:-1]
@@ -44,6 +45,7 @@ def matches(pattern: str, path: str) -> bool:
 
 
 def access_failure(lines: list[str], path: str) -> str | None:
+    """Return a failure code when robots.txt disallows the path for this client or sets a crawl delay, else None."""
     groups: list[Group] = []
     group = Group()
     for raw in lines:

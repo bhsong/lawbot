@@ -31,6 +31,7 @@ PERSONAL_METADATA = re.compile(
 
 
 def safe_metadata(agency: Agency, metadata: str) -> bool:
+    """Return True when a document's metadata can be published without review: official link, valid date, no personal data."""
     row = json.loads(metadata)
     title, url, published = row['title'], row['canonical_url'], row['published_on']
     if (
@@ -50,6 +51,7 @@ def safe_metadata(agency: Agency, metadata: str) -> bool:
 
 
 def current_revisions(conn: sqlite3.Connection, sources: dict[str, dict], has_reviews: bool) -> str:
+    """Return the SQL that selects each document's current revision with its latest review decision."""
     auto = {key: source for key, source in sources.items() if source.get('review_policy') == 'auto_metadata'}
 
     def can_publish(source_id: str, metadata: str) -> bool:
@@ -108,6 +110,7 @@ def review(
     expected_review_id: int | None = None,
     source: dict | None = None,
 ) -> None:
+    """Record an approve or withdraw decision for one document revision."""
     reason = reason.strip()
     if decision not in {'approve', 'withdraw'} or not actor.strip():
         raise ValueError('검토 결정과 담당자를 확인하세요')
@@ -183,6 +186,7 @@ def review_queue(
     page: int,
     size: int = 20,
 ) -> dict:
+    """Return one page of the news review queue for the selected source and status."""
     selected = [source_id] if source_id is not None else list(sources)
     result: dict = {
         'items': [],
@@ -249,6 +253,7 @@ def read_snapshot(out: Path) -> dict:
 
 
 def publication(registry: Registry, database: Path, out: Path) -> dict:
+    """Return the public news snapshot's state (current, pending, missing or invalid) and item count."""
     try:
         public = read_snapshot(out)
     except FileNotFoundError:
@@ -308,6 +313,7 @@ def build(
     records: dict[str, list[tuple[str, dict]]] | None = None,
     now: datetime | None = None,
 ) -> dict:
+    """Build the public news snapshot: board status and approved items per agency."""
     plan = registry.snapshot() if plan is None else plan
     sources = plan['sources']
     records = approved(database, review_sources_from_plan(plan)) if records is None else records
@@ -357,6 +363,7 @@ def build(
 
 
 def export(registry: Registry, database: Path, out: Path) -> dict:
+    """Write the public news snapshot atomically, away from the private databases."""
     for private in (registry.database, database):
         if out.resolve() == private.resolve() or (out.exists() and private.exists() and out.samefile(private)):
             raise ValueError('공개 소식 파일은 비공개 DB와 다른 경로를 지정하세요')

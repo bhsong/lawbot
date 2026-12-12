@@ -1,3 +1,5 @@
+"""SQLite connections, transactions and private file checks for the chatbot database."""
+
 import os
 import sqlite3
 import stat

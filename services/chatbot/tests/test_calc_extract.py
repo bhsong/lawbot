@@ -1,3 +1,5 @@
+"""Tests for extracting calculator inputs from model output and the question."""
+
 import json
 
 import httpx

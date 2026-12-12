@@ -1,12 +1,19 @@
-# src/lawbot_tools/feedback_export.py  →  uv run python -m lawbot_tools.feedback_export <검수 CSV> --out data/feedback/
-# 사람이 채운 검수 CSV(lawbot_tools.feedback_review) + 같은 이름의 .jsonl(전체 기록) → 학습·개발용 CSV (B6 세 번째 단계)
-#   fb_questions.csv : 검수한 모든 질문 (h_ok 또는 h_gold가 있는 행). 새 dev 세트의 질문
-#   fb_emb_pairs.csv : h_gold가 있는 행의 (질문, 정답 조문) positive. reason=retrieval이면 그때 검색 1위 조문을 hard negative로
-#   fb_sft.csv       : h_ok=맞음 + label=like (system, 프롬프트, 답변 원문)
-#   fb_kto.csv       : h_ok가 맞음/틀림인 행, 좋음(True)/나쁨(False) 라벨 (TRL KTOTrainer처럼 짝 없는 라벨)
-# 프롬프트는 저장한 hits로 llm.build_prompt를 다시 불러 만든다 (모델 불필요)
-# 분할: 피드백 안에서 random_state=42로 val을 뗀다 (split 열). 평가는 계속 기존 test로만 하고, 피드백을 test에 섞지 않는다
-# 출력에는 질문 원문이 있다: 레포 안이면 .gitignore에 걸리는 폴더만 허용 (data/feedback/는 gitignore). 파일 권한 600
+"""Export reviewed feedback: ``uv run python -m lawbot_tools.feedback_export <review CSV> --out data/feedback/``.
+
+A review CSV filled in by people (lawbot_tools.feedback_review) plus the .jsonl of the same name (full records)
+-> training and development CSVs:
+- fb_questions.csv: every reviewed question (rows with h_ok or h_gold); questions for a new dev set
+- fb_emb_pairs.csv: (question, gold article) positives from rows with h_gold; with reason=retrieval, the top
+  retrieved article at the time becomes a hard negative
+- fb_sft.csv: h_ok=맞음 and label=like (system, prompt, raw answer)
+- fb_kto.csv: rows where h_ok is 맞음 or 틀림, labeled good (True) or bad (False) (unpaired labels as in TRL's
+  KTOTrainer)
+Prompts are rebuilt from the saved hits with llm.build_prompt (no model needed). Split: val is held out from
+the feedback with random_state=42 (split column). Evaluation still uses only the existing test set; feedback
+never goes into test. The output contains question text: inside the repo only .gitignore'd folders are allowed
+(data/feedback/ is gitignored). File permission 600.
+"""
+
 import argparse
 import json
 from pathlib import Path
@@ -27,7 +34,7 @@ SCOPE_VALUES = ('범위 안', '범위 밖')
 
 
 def read_review(path):
-    """(검수 표, feedback_id → 전체 기록). 값이 틀린 칸은 행 번호와 함께 ValueError"""
+    """Return (review table, feedback_id -> full record). Invalid cells raise ValueError with the row number."""
     d = pd.read_csv(path, dtype=str, keep_default_na=False, **E)
     for c in ('feedback_id', 'h_ok', 'h_gold', 'h_scope', 'h_note'):
         if c not in d:
@@ -50,7 +57,7 @@ def read_review(path):
 
 
 def parse_gold(value, keys):
-    """'근로기준법 제26조; 최저임금법 제6조' → [('근로기준법', '제26조'), …]. 법령명이 없거나 없는 조문이면 ValueError"""
+    """'근로기준법 제26조; 최저임금법 제6조' -> [('근로기준법', '제26조'), …]. Missing law names or unknown articles raise ValueError."""
     out = []
     for item in filter(None, (s.strip() for s in value.split(';'))):
         cites = citation.parse(item)
@@ -63,8 +70,11 @@ def parse_gold(value, keys):
 
 
 def article_docs(articles):
-    """{(법령, 제N조): 검색 문서 문자열} (retriever.doc_text와 같은 문자열, 삭제 조문 제외)
-    articles: 조문 CSV 하나 또는 여러 개 (앞 파일부터 합친다. 하위법령 법령명은 '근로기준법 시행령'이라 키가 겹치지 않음)"""
+    """{(law, '제N조'): search document string} (same string as retriever.doc_text, deleted articles excluded).
+
+    ``articles``: one or more article CSVs, merged from the first (decree law names such as '근로기준법 시행령'
+    never collide with law keys).
+    """
     if isinstance(articles, (list, tuple)):
         return {k: v for a in articles for k, v in article_docs(a).items()}
     from lawbot.retriever import doc_text
@@ -105,7 +115,7 @@ def export(review_csv, out, articles=None, frac=VAL_FRAC):
     docs_by_profile = {p: override if override is not None else article_docs(deploy.article_paths(p)) for p in profiles}
     golds = {
         f: parse_gold(g, docs_by_profile[records[f]['profile']]) for f, g in zip(d['feedback_id'], d['h_gold'])
-    }  # 틀린 칸이 있으면 쓰기 전에 멈춤
+    }  # stop before writing when any cell is invalid
     split = assign_split(d['feedback_id'], frac)
     stale = 0
     qs, pairs, sft, kto = [], [], [], []
@@ -160,7 +170,7 @@ def export(review_csv, out, articles=None, frac=VAL_FRAC):
     if incomplete:
         lines.append(f'학습 필수 필드가 없어 뺌 {len(incomplete)}: {incomplete[:5]}')
     no_gold = [f for f, g in golds.items() if not g and records[f].get('reason') == 'retrieval']
-    if no_gold:  # 검색 오류는 정답 조문이 있어야 임베딩 쌍이 된다
+    if no_gold:  # a retrieval error becomes an embedding pair only with a gold article
         lines.append(f'⚠ 검색 오류인데 h_gold가 빈 행 {len(no_gold)}: {no_gold[:5]}')
     if stale:
         lines.append(

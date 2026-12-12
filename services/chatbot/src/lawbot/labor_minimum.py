@@ -105,6 +105,7 @@ def _shown(value: Fraction | int) -> int | str:
 def calculate(
     base: Calculation, inputs: Mapping[str, str], rules: dict, facts: Mapping[str, bool] | None = None
 ) -> Calculation:
+    """Convert the applicable minimum hourly wage to a monthly amount from the scheduled weekly hours and workdays or the monthly reference hours."""
     rows: list[InputRow] = []
     hours: dict[str, Fraction] = {}
     workdays = None

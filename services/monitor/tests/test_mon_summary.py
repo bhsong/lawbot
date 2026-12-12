@@ -1,4 +1,4 @@
-"""2단계: 대기 이벤트 → 모델 서버(가짜) 요약 → data/summaries/YYYY-MM-DD.md (계획 docs/archives/monitor-summary.md)."""
+"""Summary stage: pending events -> model server (fake) summary -> data/summaries/YYYY-MM-DD.md."""
 
 import hashlib
 import json
@@ -35,7 +35,7 @@ def readiness_without_network(monkeypatch):
 
 
 class FakeLLM:
-    """OpenAI 호환 /v1/chat/completions. 사용자 메시지의 '이름:' 줄을 요약에 되돌려 준다."""
+    """OpenAI-compatible /v1/chat/completions that echoes the '이름:' lines of the user message back in the summary."""
 
     def __init__(self, *, fail: int = 0, status: int = 500, finish: str = 'stop'):
         self.fail, self.status, self.finish = fail, status, finish
@@ -88,7 +88,7 @@ def legalize(tmp_path):
 
 
 def monitor_with_events(tmp_path, legalize, llm=None):
-    """법령 이벤트 1 + 별표서식 이벤트 2 (같은 개정)를 수집해 둔 Monitor."""
+    """Monitor that has collected one law event and two appended table/form events (same amendment)."""
     lawgo = FakeLawGo({OLD_MST: fixture('law_284987'), NEW_MST: fixture('law_286379')}).client()
     config = make_config(legalize, laws=[{'name': '소득세법', 'category': 1}], forms=FORMS)
     mon = make_monitor(tmp_path, config, lawgo=lawgo, llm=llm)
@@ -104,14 +104,14 @@ def test_one_call_per_amendment_and_md(tmp_path, legalize):
     result = mon.summarize(run_line='collectors=1 ok=1 failed=0 events=3')
 
     assert result.events == 3 and result.calls == 1 and result.failed is None
-    assert len(llm.bodies) == 1  # 별표서식 2건은 부모 법령 호출에 함께
+    assert len(llm.bodies) == 1  # the 2 appended table/form events go with the parent law call
     prompt = llm.bodies[0]['messages'][-1]['content']
-    assert '이름: 소득세법 시행규칙' in prompt and '퇴직소득' in prompt  # 제·개정 이유
+    assert '이름: 소득세법 시행규칙' in prompt and '퇴직소득' in prompt  # reasons for enactment and amendment
     assert (
         '서식21 ' in prompt and '서식100의2 ' in prompt
-    )  # 법제처 원문과 같은 표기 (0024-02 같은 묶음 번호는 모델이 헷갈림)
+    )  # the source notation (grouped numbers like 0024-02 confuse the model)
     assert '0021-00' not in prompt
-    assert '+[별지 제21호서식] <개정 2026. 5. 22.>' in prompt  # 서식 텍스트 diff
+    assert '+[별지 제21호서식] <개정 2026. 5. 22.>' in prompt  # form text diff
 
     assert result.path == mon.paths.home / 'data' / 'summaries' / '2026-11-02.md'
     md = result.path.read_text(encoding='utf-8')
@@ -120,14 +120,14 @@ def test_one_call_per_amendment_and_md(tmp_path, legalize):
     assert '## 1. 법률·시행령·시행규칙' in md and '### 소득세법 시행규칙' in md
     assert '가짜 요약 (이름: 소득세법 시행규칙' in md
     assert '바뀐 별표·서식 2개' in md and '`서식21`' in md
-    assert 'data/events/2026-11-02/' in md  # 원문 이벤트 경로
+    assert 'data/events/2026-11-02/' in md  # source event path
     assert all(row is not None for row in mon.state.conn.execute('select processed_at from events').fetchall()[0])
 
     again = mon.summarize()
     assert again.events == 0 and again.calls == 0
-    assert again.path.name == '2026-11-02-063000.md'  # 같은 날 두 번째 실행은 시각을 붙임
+    assert again.path.name == '2026-11-02-063000.md'  # a second run on the same day appends the time
     assert '새 변경 없음' in again.path.read_text(encoding='utf-8')
-    assert result.path.read_text(encoding='utf-8') == md  # 앞 파일은 그대로
+    assert result.path.read_text(encoding='utf-8') == md  # the earlier file is unchanged
 
 
 def test_summary_files_at_the_same_time_are_preserved(tmp_path):
@@ -422,10 +422,10 @@ def test_missing_event_files_remain_pending_and_can_be_recovered(tmp_path, legal
 
 
 def test_header_states_detection_window(tmp_path, legalize):
-    """파일 날짜는 실행일. 대상은 '지난 요약(없으면 bootstrap) ~ 이번 실행' 사이에 저장소에서 새로 감지된 변경."""
+    """The file date is the run date. Targets are changes newly detected in the repository between the last summary (or bootstrap) and this run."""
     from datetime import datetime
 
-    mon = monitor_with_events(tmp_path, legalize, FakeLLM().client())  # bootstrap·collect 모두 11-02 06:30
+    mon = monitor_with_events(tmp_path, legalize, FakeLLM().client())  # bootstrap and collect both at 11-02 06:30
     first = mon.summarize().path.read_text(encoding='utf-8')
     assert '- 대상: 2026-11-02 06:30 ~ 2026-11-02 06:30 사이 새로 감지된 변경' in first
     assert '공포일과 다를 수 있음' in first
@@ -444,13 +444,13 @@ def test_request_shape_and_token_not_saved(tmp_path, legalize):
     body = llm.bodies[0]
     assert (
         body['model'] == 'qwen3.8-27b-4bit' and body['temperature'] == 0 and body['max_tokens'] == 1200
-    )  # 별표서식이 붙은 묶음
+    )  # group with appended tables/forms
     assert body['chat_template_kwargs'] == {'enable_thinking': False} and body['stream'] is False
     assert body['messages'][0]['role'] == 'system' and '지어내지' in body['messages'][0]['content']
     assert llm.headers[0]['authorization'] == f'Bearer {TOKEN}'
     for path in [result.path, *mon.paths.logs.glob('*.log')]:
         assert TOKEN not in path.read_text(encoding='utf-8')
-    assert '19.9' in next(mon.paths.logs.glob('*.log')).read_text(encoding='utf-8')  # MLX peak를 로그에
+    assert '19.9' in next(mon.paths.logs.glob('*.log')).read_text(encoding='utf-8')  # MLX peak in the log
 
 
 def test_truncated_summary_is_marked(tmp_path, legalize):
@@ -479,7 +479,7 @@ def test_failure_keeps_events_pending(tmp_path, legalize):
     md = result.path.read_text(encoding='utf-8')
     assert '요약 실패' in md and '대기 이벤트 3건' in md and TOKEN not in md
     assert mon.state.pending_count() == 3
-    assert len(down.bodies) == 3  # 시도 3번 (재시도 2회) 뒤 멈춤, 다음 묶음은 부르지 않음
+    assert len(down.bodies) == 3  # stops after 3 attempts (2 retries); the next group is not called
 
     mon.llm = FakeLLM().client()
     later = mon.summarize()
@@ -543,7 +543,7 @@ def test_replay_folder_summary_does_not_touch_state(tmp_path, legalize):
     assert mon.state.pending_count() == 0 and mon.state.conn.execute('select count(*) from events').fetchone()[0] == 0
 
 
-# ---- 프롬프트 길이 ----
+# ---- Prompt length ----
 
 
 def _event(tmp_path, eid, *, source='legalize_law', parent=None, diff='', title='서식', chunk=''):
@@ -616,7 +616,7 @@ def test_prompt_is_capped_and_lists_extra_forms(tmp_path):
     prompt = summarize.build_prompt(summarize.Group(parent, kids), tmp_path)
     assert len(prompt) <= summarize.MAX_INPUT + 200
     assert '(이하 생략)' in prompt
-    assert '서식제목0' in prompt and '서식제목45' in prompt  # 넘치는 서식도 제목은 나열
+    assert '서식제목0' in prompt and '서식제목45' in prompt  # titles are listed even for overflowing forms
     assert '제목만' in prompt
 
 
@@ -630,7 +630,7 @@ def test_group_attaches_children_and_orphans():
     assert [x['event_id'] for x in warnings] == ['w']
 
 
-# ---- 설정·CLI ----
+# ---- Settings and CLI ----
 
 
 def test_llm_settings_order(tmp_path, monkeypatch):
@@ -652,7 +652,7 @@ def test_llm_settings_order(tmp_path, monkeypatch):
     monkeypatch.delenv('LAWBOT_LLM_BASE_URL')
     mon_env.write_text('', encoding='utf-8')
     assert load_config() is None
-    assert secrets.law_oc() is None  # LAW_OC는 레포 최상위 .env에서 읽지 않음
+    assert secrets.law_oc() is None  # LAW_OC is not read from the repo's top-level .env
 
 
 def test_summary_does_not_use_embedding_server_credentials(monkeypatch):
@@ -696,7 +696,7 @@ def test_cli_daily(tmp_path, legalize, monkeypatch, capsys):
     )
     base = ['--home', str(tmp_path / 'h'), '--config', str(cfg)]
     assert cli.main([*base, 'bootstrap', '--only', 'legalize_law']) == 0
-    assert cli.main([*base, 'daily', '--only', 'legalize_law']) == 0  # 새 이벤트 없음 → 모델 호출 없음
+    assert cli.main([*base, 'daily', '--only', 'legalize_law']) == 0  # no new events -> no model calls
     out = capsys.readouterr().out
     assert 'collectors=1 ok=1 failed=0 events=0' in out and 'summaries/' in out
     md = next((tmp_path / 'h' / 'data' / 'summaries').glob('*.md')).read_text(encoding='utf-8')
@@ -705,7 +705,7 @@ def test_cli_daily(tmp_path, legalize, monkeypatch, capsys):
     monkeypatch.delenv('LAWBOT_LLM_BASE_URL')
     monkeypatch.setattr(secrets, 'ENV_FILE', tmp_path / 'none.env')
     monkeypatch.setattr(secrets, 'ROOT_ENV_FILE', tmp_path / 'none.env')
-    assert cli.main([*base, 'daily', '--only', 'legalize_law']) == 2  # 수집은 하고 요약은 거부
+    assert cli.main([*base, 'daily', '--only', 'legalize_law']) == 2  # collects but refuses to summarize
     assert 'LAWBOT_LLM_BASE_URL' in capsys.readouterr().err
     runs = (
         __import__('sqlite3')
@@ -717,7 +717,7 @@ def test_cli_daily(tmp_path, legalize, monkeypatch, capsys):
 
 
 def test_cli_daily_runs_checks_before_summary(tmp_path, legalize, monkeypatch, capsys):
-    """daily: collect → 점검(checks) → summarize. 점검 결과 줄이 요약 md '점검' 절에. 1(확인 필요)은 정상, 그 밖은 실패"""
+    """daily: collect -> checks -> summarize. Check result lines go to the '점검' section of the summary md; 1 (needs review) is normal, anything else fails."""
     import sys
 
     monkeypatch.setenv('LAW_OC', 'TESTOC77')
@@ -742,8 +742,8 @@ def test_cli_daily_runs_checks_before_summary(tmp_path, legalize, monkeypatch, c
 
     broken = repr([sys.executable, '-c', 'import sys; sys.exit(3)'])
     cfg.write_text(cfg.read_text(encoding='utf-8').replace(differ, broken), encoding='utf-8')
-    assert cli.main([*base, 'daily', '--only', 'legalize_law']) == 1  # 점검 실패는 daily 실패
-    # 같은 날 두 번째 실행은 <날짜>-HHMMSS.md. 실제 시계를 쓰므로 날짜를 적지 않고 새로 생긴 파일을 고른다
+    assert cli.main([*base, 'daily', '--only', 'legalize_law']) == 1  # a failed check fails daily
+    # a second run on the same day writes <date>-HHMMSS.md; the real clock is used, so pick the newly created file instead of naming the date
     second = set(summaries.glob('*.md')) - first
     assert len(second) == 1, second
     md = second.pop().read_text(encoding='utf-8')

@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- Lawbot 운영 웹앱 (FastAPI + 빌드한 React 화면, 모델 없음: 모델 서버에 접속) 상시 실행 템플릿
-     자리표시를 채워 ~/Library/LaunchAgents/com.lawbot.web.plist로 복사 (docs/operations.md "상시 운영과 개발 동시 실행"):
-       __UV__       which uv로 찾은 절대 경로 (lawbot-uv 래퍼에 LAWBOT_UV로 전달)
-       __PROD_DIR__ 운영 worktree 절대 경로 (.env는 이 폴더에서 envfile이 읽음)
-       __LOG_DIR__  로그 폴더 절대 경로 (launchd는 ~를 풀지 않음, 예: /Users/<이름>/Library/Logs/lawbot)
-     비밀 값(비밀번호·토큰)과 포트는 여기에 넣지 않는다: 모두 운영 worktree의 .env
-     KeepAlive: 종료되면 다시 띄움 (모델 로딩 실패로 종료 코드 1이면 ThrottleInterval 30초 간격으로 재시도) -->
+<!-- Lawbot production web app (FastAPI + built React UI; no models, connects to the model server): always-on template
+     Fill in the placeholders and copy to ~/Library/LaunchAgents/com.lawbot.web.plist (see "상시 운영과 개발 동시 실행" in docs/operations.md):
+       __UV__       absolute path from which uv (passed to the lawbot-uv wrapper as LAWBOT_UV)
+       __PROD_DIR__ absolute path of the production worktree (envfile reads .env from this folder)
+       __LOG_DIR__  absolute path of the log folder (launchd does not expand ~; e.g. /Users/<name>/Library/Logs/lawbot)
+     Secrets (passwords, tokens) and ports never go here: they all live in the production worktree's .env
+     KeepAlive: restart on exit (if model loading fails with exit code 1, retry every ThrottleInterval of 30 seconds) -->
 <plist version="1.0">
 <dict>
   <key>Label</key>

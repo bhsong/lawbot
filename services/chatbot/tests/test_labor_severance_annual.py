@@ -1,3 +1,5 @@
+"""Tests for the severance pay and annual leave calculators."""
+
 import json
 from pathlib import Path
 

@@ -1,3 +1,5 @@
+"""Tests for reviewing and publishing news in the admin app."""
+
 import json
 from datetime import timedelta
 

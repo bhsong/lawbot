@@ -1,3 +1,5 @@
+"""Tests for the source registry, its settings and the admin app."""
+
 import asyncio
 import json
 import os

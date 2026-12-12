@@ -25,6 +25,8 @@ class ErpNews(BaseModel):
 
 
 class PublicChange(BaseModel):
+    """A published article change as the public API returns it."""
+
     id: str
     eventId: str
     date: str
@@ -135,6 +137,8 @@ class ErpAttachment(BaseModel):
 
 
 class ErpItem(BaseModel):
+    """An approved ERP item as the public API returns it."""
+
     id: str
     sourceKey: str
     sourceTitle: str

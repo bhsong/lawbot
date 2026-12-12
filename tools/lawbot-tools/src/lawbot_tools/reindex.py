@@ -1,10 +1,18 @@
-# src/lawbot_tools/reindex.py  →  uv run lawbot-reindex <새 조문 CSV> --dataset-version v4.1 --reference-date 2026-12-08
-# 법 개정이 반영된 조문 CSV를 웹앱에 넣는 입구 (CSV는 lawbot-build-articles가 만든다)
-#   1. CSV 검사 (열·중복·조문 번호 형식·빈 본문·종류). 실패하면 아무것도 쓰지 않고 종료 코드 2
-#   2. 매니페스트 새로 쓰기 (데이터 버전·기준일·조문 수(법령별·종류별)·sha256·출처 커밋 --source-ref). 그 CSV의 이전 매니페스트는 <이름>.json.prev로 보관 (manifest_*.json 찾기에 걸리지 않게)
-#   3. 모델 서버로 조문 임베딩 캐시를 미리 만든다 (웹앱 재시작 때 확인용 1개만 임베딩, lawbot.embed_cache)
-#   4. 웹앱 재시작 안내 (직접 재시작하지 않음)
-# 캐시는 이 명령을 실행한 레포 폴더의 cache/에 생긴다: 운영에 넣을 때는 운영 worktree에서 실행
+"""Reindex: ``uv run lawbot-reindex <new article CSV> --dataset-version v4.1 --reference-date 2026-12-08``.
+
+Entry point for putting an article CSV with new amendments into the web app (lawbot-build-articles makes the CSV):
+1. Check the CSV (columns, duplicates, article number format, empty text, kind). On failure write nothing and
+   exit with status 2.
+2. Write a new manifest (data version, reference date, article counts per law and kind, sha256, source commit
+   --source-ref). The CSV's previous manifest is kept as <name>.json.prev (so the manifest_*.json lookup
+   ignores it).
+3. Prebuild the article embedding cache through the model server (a web app restart then embeds only the check
+   vector; lawbot.embed_cache).
+4. Tell the user to restart the web app (it does not restart it).
+The cache is created under cache/ of the repo folder where the command runs: for production, run it in the
+production worktree.
+"""
+
 import argparse
 import datetime
 import json
@@ -25,7 +33,7 @@ DEFAULT_SOURCE = {'name': 'Legalize KR', 'url': 'https://github.com/legalize-kr/
 
 
 def validate(csv):
-    """(오류 목록, 비삭제 조문 DataFrame)"""
+    """Return (error list, DataFrame of non-deleted articles)."""
     if not csv.is_file():
         return [f'조문 CSV 없음: {csv}'], None
     d = pd.read_csv(csv, **E)
@@ -52,7 +60,7 @@ def validate(csv):
 
 
 def source(old, ref):
-    """이전 매니페스트의 출처. ref를 주면 그 값으로 (lawbot-build-articles가 출력한 legalize-kr HEAD)"""
+    """Source of the previous manifest; ``ref`` overrides it (the legalize-kr HEAD printed by lawbot-build-articles)."""
     src = dict((old or {}).get('source') or DEFAULT_SOURCE)
     if ref is not None:
         src['ref'] = ref
@@ -60,6 +68,7 @@ def source(old, ref):
 
 
 def new_manifest(csv, live, old, args):
+    """Return a new manifest for an article CSV: version, dates, source, hash and counts."""
     by_kind = live['kind'].value_counts().to_dict() if 'kind' in live else {manifest.DEFAULT_KIND: len(live)}
     m = {
         'dataset_version': args.dataset_version,
@@ -70,14 +79,15 @@ def new_manifest(csv, live, old, args):
         'articles_sha256': manifest.sha256(csv),
         'articles_total': len(live),
     }
-    m['articles_by_law'] = live['law'].value_counts().to_dict()  # 하위법령 CSV도 문서(법령·시행령·시행규칙)별로
+    # the decree CSV is also counted per document (law, enforcement decree, enforcement rule)
+    m['articles_by_law'] = live['law'].value_counts().to_dict()
     m['articles_by_kind'] = by_kind
     m['trained_on'] = (old or {}).get('trained_on') or {}
     return m
 
 
 def changes(old, new):
-    """'근로기준법 +1 · 최저임금법 -2' (법령별, 없으면 종류별)"""
+    """'근로기준법 +1 · 최저임금법 -2' (per law, or per kind when absent)."""
     field = 'articles_by_law' if 'articles_by_law' in new else 'articles_by_kind'
     a, b = (old or {}).get(field) or {}, new[field]
     diff = {k: b.get(k, 0) - a.get(k, 0) for k in sorted(set(a) | set(b))}
@@ -85,7 +95,7 @@ def changes(old, new):
 
 
 def manifest_path(csv):
-    """그 CSV를 설명하는 매니페스트가 있으면 그 파일, 없으면 manifest.json(없을 때) 또는 manifest_<이름>.json"""
+    """The manifest that describes that CSV if any, else manifest.json (when missing) or manifest_<name>.json."""
     found = manifest.load(csv)
     if found is not None:
         return manifest.path_for(csv), found
@@ -94,6 +104,7 @@ def manifest_path(csv):
 
 
 def build_cache(csv, live):
+    """Embed the article CSV through the model server so the web app starts from a warm embedding cache."""
     envfile.load()
     cfg = settings.load()
     if cfg.embed_cache is None:
@@ -101,7 +112,8 @@ def build_cache(csv, live):
         return
     client = ModelServerClient(cfg.model_server, cfg.model_token)
     wait_ready(client, cfg.server_wait)
-    decree = deploy.decree_max_seq() if 'kind' in live else None  # 웹앱과 같은 값이어야 캐시가 맞음
+    # must equal the web app's value for the cache to match
+    decree = deploy.decree_max_seq() if 'kind' in live else None
     Retriever(
         Embedder(client, cfg.profile.emb_model),
         csv,

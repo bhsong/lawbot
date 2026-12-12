@@ -36,6 +36,7 @@ function navigationIndex() {
   return index === -1 ? undefined : index
 }
 
+/** Law calendar page: month grid, date sheet and change details, with history navigation. */
 export default function LawCalendarPage({ loader = loadCalendarWithTax, initialDate }: { loader?: CalendarLoader; initialDate?: string }) {
   const [chosen, setChosen] = useState(initialDate ?? todayKst)
   const [result, setResult] = useState<MonthResult | null>(null)

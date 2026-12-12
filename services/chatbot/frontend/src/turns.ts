@@ -2,6 +2,7 @@ import type { Calculation, CalculationCheck, Sources, Turn } from './types'
 
 let seq = 0
 
+/** New empty turn for a question. */
 export function newTurn(question: string): Turn {
   seq += 1
   return { id: `t${seq}`, question, text: '', done: false }

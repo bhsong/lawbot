@@ -1,4 +1,4 @@
-"""SQLite 상태 저장소 (원 계획서 5.3). 한 실행의 커서·항목·이벤트·실행 기록은 apply() 한 트랜잭션으로 저장한다."""
+"""SQLite state store. One run's cursors, items, events and run record are saved in a single apply() transaction."""
 
 import json
 import sqlite3
@@ -54,12 +54,14 @@ create table if not exists runs (
 class ItemState:
     source: str
     item_id: str
-    version_key: str  # git: 파일 blob 해시
+    version_key: str  # git: file blob hash
     content_hash: str
-    file_path: str  # 저장소 안 경로
+    file_path: str  # path inside the repository
 
 
 class State:
+    """SQLite state of the collector: git cursors, tracked items, baselines, events and runs."""
+
     def __init__(self, path: Path):
         path.parent.mkdir(parents=True, exist_ok=True)
         self.conn = sqlite3.connect(path)
@@ -101,7 +103,7 @@ class State:
             )
 
     def last_summary_started(self) -> str | None:
-        """끝난 요약 실행 중 마지막 것의 시작 시각 (다음 요약의 감지 구간 시작)."""
+        """Start time of the last finished summary run (start of the next summary's detection window)."""
         row = self.conn.execute(
             "select started_at from runs where mode = 'summarize' and finished_at is not null "
             'order by started_at desc, rowid desc limit 1'
@@ -109,7 +111,7 @@ class State:
         return row[0] if row else None
 
     def first_run_started(self) -> str | None:
-        """첫 수집 실행(보통 bootstrap) 시각."""
+        """Time of the first collection run (usually bootstrap)."""
         row = self.conn.execute("select min(started_at) from runs where mode != 'summarize'").fetchone()
         return row[0] if row else None
 
@@ -132,7 +134,7 @@ class State:
         return dict(row) if row else None
 
     def consecutive_failures(self, collector: str) -> int:
-        """끝난 실행 중 이 수집기를 실행한 것만 최근부터 세어, 연속으로 실패한 횟수."""
+        """Number of consecutive failures, counting back from the latest finished runs that ran this collector."""
         rows = self.conn.execute(
             'select summary_json from runs where finished_at is not null order by started_at desc, rowid desc'
         )
@@ -159,7 +161,7 @@ class State:
         baselines: dict[str, str] | None = None,
         run: tuple[str, str, str, str] | None = None,
     ) -> None:
-        """run = (run_id, finished_at, status, summary_json). 하나라도 실패하면 모두 되돌린다."""
+        """``run`` = (run_id, finished_at, status, summary_json). Any failure rolls everything back."""
         paths = event_paths or {}
         with self.conn:
             for source, scope in (baselines or {}).items():
@@ -187,7 +189,8 @@ class State:
             for ev in events:
                 self.conn.execute(
                     'insert into events (event_id, source, change_type, category, json_path, created_at) '
-                    'values (?, ?, ?, ?, ?, ?) on conflict(event_id) do nothing',  # 중복만 건너뜀 (NOT NULL은 오류)
+                    # skip duplicates only (NOT NULL violations are errors)
+                    'values (?, ?, ?, ?, ?, ?) on conflict(event_id) do nothing',
                     (
                         ev['event_id'],
                         ev.get('source'),

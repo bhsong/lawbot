@@ -1,4 +1,5 @@
-# tests/test_webapp.py  →  Fast/Pro 모델 선택·전환, 간결형 답변, v4 검색 형식, 배포 검사 (가짜 모델, 모델 파일 불필요)
+"""Fast/Pro model selection and switching, concise answers, the v4 search format and the deploy check (fake models, no model files)."""
+
 import types
 
 import pandas as pd
@@ -15,7 +16,7 @@ from lawbot.llm import build_prompt
 
 
 class PathLLM(FakeLLM):
-    """API 모델 id를 답으로 내는 가짜 답변 모델: 어떤 모델이 답했는지 확인용"""
+    """Fake answer model that answers with the API model id, to check which model answered."""
 
     def stream(self, question, hits, system=None):
         self.args, self.system = (question, hits), system
@@ -43,13 +44,13 @@ def test_default_profile_is_v4(env):
 
 @pytest.mark.parametrize('value', ['', 'v4', ' v4 '])
 def test_profile_env_v4_or_empty_passes(env, value):
-    env.setenv('LAWBOT_PROFILE', value)  # 예전 .env의 LAWBOT_PROFILE=v4가 남아 있어도 그대로 시작
+    env.setenv('LAWBOT_PROFILE', value)  # starts as is even if an old .env still has LAWBOT_PROFILE=v4
     assert deploy.get_profile().name == 'v4'
 
 
 @pytest.mark.parametrize('value', ['v1', 'v9'])
 def test_profile_env_other_refused(env, value):
-    env.setenv('LAWBOT_PROFILE', value)  # v1은 삭제됨: 조용히 v4로 바꾸지 않고 거부
+    env.setenv('LAWBOT_PROFILE', value)  # v1 was removed: rejected instead of silently switching to v4
     with pytest.raises(ValueError, match='LAWBOT_PROFILE은 v4 또는 v5'):
         deploy.get_profile()
 
@@ -59,16 +60,16 @@ def test_v4_without_assets_refuses_before_loading(env, tmp_path):
     FakeRetriever.created = 0
     with pytest.raises(RuntimeError, match='필요한 파일이 없습니다'):
         make_app(env)
-    assert FakeRetriever.created == 0  # 모델 서버에 접속하기 전에 거부
+    assert FakeRetriever.created == 0  # rejected before connecting to the model server
 
 
 def test_profile_env_override(env):
-    env.setenv('LAWBOT_PRO_MODEL', 'gpt-x')  # 클라우드 모델 이름도 그대로
+    env.setenv('LAWBOT_PRO_MODEL', 'gpt-x')  # cloud model names are kept as is
     env.setenv('LAWBOT_EMB_MODEL', 'emb-x')
     env.setenv('LAWBOT_PRO_SYSTEM', 'data/x.txt')
     p = deploy.get_profile()
     assert p.model.model == 'gpt-x' and p.emb_model == 'emb-x'
-    assert p.system_file == paths.ROOT / 'data/x.txt'  # 파일 경로는 레포 최상위 기준 절대 경로
+    assert p.system_file == paths.ROOT / 'data/x.txt'  # file paths become absolute, relative to the repo root
 
 
 def test_pro_client_is_created_lazily_and_reused(env):
@@ -83,7 +84,7 @@ def test_pro_client_is_created_lazily_and_reused(env):
 def test_load_app_builds_clients(env):
     a = make_app(env)
     assert a.retriever.args[1] == {'max_seq_length': 2304}
-    assert a.retriever.args[0][0].model == 'lawbot-emb-v4'  # 모델 서버의 임베딩 모델 (api_client.Embedder)
+    assert a.retriever.args[0][0].model == 'lawbot-emb-v4'  # the model server's embedding model (api_client.Embedder)
     concise_system = paths.V4_SYSTEM_CONCISE.read_text(encoding='utf-8').strip()
     assert a.llm.kw == {'system': concise_system}
     assert '【결론】' in concise_system and '【설명】' not in concise_system
@@ -132,7 +133,7 @@ def test_server_model_load_failure_is_reported(env):
 
 
 def test_chat_concurrency_setting(env):
-    """웹앱 동시 질문 수: 기본 1, LAWBOT_CHAT_CONCURRENCY로 바꿈. 범위 밖은 시작 거부 (대기 동작은 test_web_integration)"""
+    """Concurrent web app questions: 1 by default, set with LAWBOT_CHAT_CONCURRENCY; out-of-range values refuse to start (waiting behavior is in test_web_integration)."""
     assert view.chat_concurrency() == 1
     env.setenv('LAWBOT_CHAT_CONCURRENCY', '4')
     assert view.chat_concurrency() == 4
@@ -143,7 +144,7 @@ def test_chat_concurrency_setting(env):
 
 
 def test_instance_name_in_title(env):
-    # LAWBOT_INSTANCE: 운영/개발 화면을 탭 제목과 맨 위 제목으로 구분
+    # LAWBOT_INSTANCE: tells production and development pages apart in the tab title and top heading
     a = make_app(env)
     assert web.config_data(a, None)['title'] == 'Lawbot'
     env.setenv('LAWBOT_INSTANCE', '개발')
@@ -179,7 +180,7 @@ def test_invalid_inputs(env):
         with pytest.raises(HTTPException) as ei:
             web.valid_chat(body)
         assert (ei.value.status_code, ei.value.detail) == (400, shown)
-    assert not hasattr(a.retriever, 'query')  # 검사에 걸린 질문은 검색하지 않음
+    assert not hasattr(a.retriever, 'query')  # questions caught by the check are not retrieved
 
 
 def test_empty_and_truncated_answer(env):
@@ -196,7 +197,7 @@ def test_empty_and_truncated_answer(env):
     assert truncated.text == '' and '길이' in truncated.done['notice']
 
 
-# ---- 간결형 ----
+# ---- Concise form ----
 FULL = (
     '【결론】\n연장근로수당은 통상임금의 50% 이상을 가산해 지급하는 것이 원칙입니다.\n\n'
     '【근거 조문】\n근로기준법 제56조(연장·야간 및 휴일 근로) 제1항\n\n'
@@ -218,9 +219,9 @@ def test_concise_shows_only_cited_articles():
 
 
 def test_concise_streaming_steps():
-    assert concise('【결', H56, done=False) == ''  # 표시 기호를 쓰는 중
+    assert concise('【결', H56, done=False) == ''  # writing a marker
     partial = FULL[: FULL.index('제1항')]
-    assert '근거:' not in concise(partial, H56, done=False)  # 근거 조문을 쓰는 중이면 붙이지 않음
+    assert '근거:' not in concise(partial, H56, done=False)  # not appended while the basis section is being written
     assert concise(FULL[: FULL.index('【설명】') + 5], H56, done=False).endswith('휴일 근로)')
 
 
@@ -229,7 +230,7 @@ def test_concise_refusal_and_fallbacks():
         '【결론】\n제공된 조문으로는 확인할 수 없습니다.\n\n【근거 조문】\n해당 없음 (제공된 조문: 제56조, 제55조)'
     )
     assert concise(refusal, H56) == '제공된 조문으로는 확인할 수 없습니다.'
-    assert concise('형식 없는 답변', H56) == '형식 없는 답변'  # 형식을 벗어난 답은 숨기지 않음
+    assert concise('형식 없는 답변', H56) == '형식 없는 답변'  # answers that break the format are not hidden
     outside = FULL.replace('제56조(연장·야간 및 휴일 근로) 제1항', '제56조, 제109조(벌칙)')
     assert concise(outside, H56).endswith('제109조⚠확인되지 않은 인용')
     no_cite = '【결론】\n가산해야 합니다.\n\n【설명】\n- 설명'
@@ -244,14 +245,15 @@ def test_cited_hits_v4_law_names():
     ]
     used, unknown = cited_hits('최저임금법 제2조(정의), 제6조(최저임금의 효력)', hits)
     assert used == hits[1:] and unknown == []
-    used, unknown = cited_hits('제2조(정의)', hits)  # 법령을 특정할 수 없음
+    used, unknown = cited_hits('제2조(정의)', hits)  # law cannot be identified
     assert used == [] and unknown == ['제2조']
-    assert cited_hits('근로기준법 제2조의2', hits) == ([], ['제2조의2'])  # 번호가 비슷한 조문과 구분
+    # distinct from an article with a similar number
+    assert cited_hits('근로기준법 제2조의2', hits) == ([], ['제2조의2'])
 
 
-# ---- v4 검색 문서 형식 ----
+# ---- v4 search document format ----
 class FakeEncoder:
-    """api_client.Embedder 대역: 문서는 단위 벡터, 질문은 모두 1"""
+    """Stand-in for api_client.Embedder: documents are unit vectors, every question is all ones."""
 
     def encode(self, texts, input_type='document', max_seq_length=None):
         import numpy as np
@@ -283,7 +285,7 @@ def test_retriever_v4_format(env, tmp_path):
 
 
 def test_retriever_v4_article_no(env, tmp_path):
-    """실제 v4 CSV: article_id에 법령명이 들어 있고 번호는 article_no. 법령명이 두 번 들어가면 안 됨"""
+    """Real v4 CSV: article_id contains the law name and the number is article_no; the law name must not appear twice."""
     csv = tmp_path / 'v4.csv'
     pd.DataFrame(
         {
@@ -305,7 +307,7 @@ def test_retriever_v4_article_no(env, tmp_path):
     assert cited_hits('근로기준법 제26조(해고의 예고)', hits) == ([h for h in hits if h['law'] == '근로기준법'], [])
 
 
-# ---- 배포 검사 ----
+# ---- Deploy check ----
 def test_check_deploy_reports_models_and_server(env, model_server):
     out = check_deploy.run()
     text = '\n'.join(f'{lv} {m}' for lv, m in out)
@@ -323,7 +325,7 @@ def test_check_deploy_reports_models_and_server(env, model_server):
     )
     env.delenv('LAWBOT_MODEL_SERVER')
     assert any(lv == 'FAIL' and '모델 서버 주소 없음' in m for lv, m in check_deploy.run())
-    assert all('test-only-model-token' not in m for _, m in out)  # 토큰 값은 출력하지 않음
+    assert all('test-only-model-token' not in m for _, m in out)  # token values are never printed
 
 
 def test_check_deploy_v4_placeholders_fail(env, tmp_path):
@@ -366,12 +368,12 @@ def test_check_deploy_article_number_format(env, tmp_path):
     assert not any('형식이 아님' in m for lv, m in out)
 
 
-# ---- 실행 설정 파일 (.env) ----
+# ---- Runtime settings file (.env) ----
 from lawbot import envfile
 
 
 def test_env_example_is_complete_without_secrets(env):
-    """레포의 .env.example: 형식이 맞고, 비밀번호·사용자명은 비어 있고, 모든 값이 앱 설정으로 읽힌다"""
+    """The repo's .env.example is well formed, has empty passwords and user names, and every value is read as an app setting."""
     values = envfile.parse((paths.ROOT / '.env.example').read_text(encoding='utf-8'))
     assert values['LAWBOT_USER'] == '' and values['LAWBOT_PW'] == ''
     assert values['LAWBOT_RERANKER_ENABLED'] == '1' and values['LAWBOT_DECREE_ENABLED'] == '1'
@@ -388,7 +390,7 @@ def test_env_example_is_complete_without_secrets(env):
     assert all(manifest.check(csv)['dataset_version'] == 'v5' for csv in (law, combined))
     assert deploy.reranker(p) == deploy.RerankerConfig('qwen3-reranker-4b', 10)
     assert deploy.decree(p) == deploy.DecreeConfig(0.9, 2, max_seq=5120)
-    assert paths.V5_SYSTEM_CONCISE.is_file()  # Pro 간결형 system은 저장소에 있음
+    assert paths.V5_SYSTEM_CONCISE.is_file()  # the Pro concise system prompt is in the repository
     from lawbot_model_server.config import parse_models
 
     served = [
@@ -413,11 +415,11 @@ def test_env_example_is_complete_without_secrets(env):
     assert cfg.llm_key == TEST_LLM_TOKEN and not cfg.llm_external
     assert values['LAWBOT_MODEL_TOKEN'] == values['LAWBOT_LLM_API_KEY'] == ''
     assert values['LAWBOT_MODEL_SERVER_PORT'] == ''
-    assert not [v for v in values.values() if v.isdigit() and len(v) >= 4]  # 포트 번호를 적지 않음
+    assert not [v for v in values.values() if v.isdigit() and len(v) >= 4]  # no port numbers written
 
 
 def test_env_dev_example_is_valid(env):
-    """개발 웹앱 .env 예시: 모델 서버 설정 없이 웹앱 설정만, 검색·하위법령 설정이 유효"""
+    """Development web app .env example: web app settings only (no model server settings), with valid retrieval and decree settings."""
     values = envfile.parse((paths.ROOT / '.env.dev.example').read_text(encoding='utf-8'))
     assert not any(k.startswith('LAWBOT_SERVE_') or k == 'LAWBOT_MODEL_SERVER_PORT' for k in values)
     assert values['LAWBOT_USER'] == values['LAWBOT_PW'] == values['LAWBOT_MODEL_TOKEN'] == ''
@@ -439,29 +441,29 @@ def test_env_file_loading(env, tmp_path, capsys):
     )
     f.chmod(0o600)
     env.setenv('LAWBOT_ENV_FILE', str(f))
-    env.setenv('LAWBOT_INSTANCE', '셸')  # 셸 값이 우선
+    env.setenv('LAWBOT_INSTANCE', '셸')  # the shell value wins
     assert envfile.load() == f
     import os
 
     assert (os.environ['LAWBOT_PROFILE'], os.environ['LAWBOT_USER'], os.environ['LAWBOT_PW']) == ('v4', 'me', 'p w#1')
     assert os.environ['LAWBOT_RERANKER_ENABLED'] == '1' and os.environ['LAWBOT_INSTANCE'] == '셸'
     out = capsys.readouterr().out
-    assert 'p w#1' not in out and '경고' not in out  # 값은 출력하지 않음
+    assert 'p w#1' not in out and '경고' not in out  # values are never printed
     f.chmod(0o644)
     env.delenv('LAWBOT_PW')
     envfile.load()
-    assert 'chmod 600' in capsys.readouterr().out  # 비밀번호가 든 파일을 남이 읽을 수 있으면 경고
+    assert 'chmod 600' in capsys.readouterr().out  # warn when a file containing a password is readable by others
 
 
 def test_env_file_errors_and_defaults(env, tmp_path):
     env.setenv('LAWBOT_ENV_FILE', str(tmp_path / '없음.env'))
-    with pytest.raises(FileNotFoundError):  # 직접 지정한 파일이 없으면 오류
+    with pytest.raises(FileNotFoundError):  # an explicitly named file that does not exist is an error
         envfile.load()
     env.setenv('LAWBOT_ENV_FILE', '')
-    assert envfile.load() is None  # 빈 값이면 읽지 않음
+    assert envfile.load() is None  # an empty value disables reading
     env.delenv('LAWBOT_ENV_FILE')
     env.setattr(envfile, 'DEFAULT', tmp_path / '.env')
-    assert envfile.load() is None  # 기본 .env가 없으면 아무것도 안 함
+    assert envfile.load() is None  # nothing happens when the default .env is missing
     for bad in ('LAWBOT_PW', 'GRADIO_SERVER_NAME=0.0.0.0', 'PATH=/tmp', 'LAWBOT_ENV_FILE=x'):
         with pytest.raises(ValueError, match='1번째 줄'):
             envfile.parse(bad)
@@ -473,7 +475,7 @@ def test_generation_does_not_override_the_pro_system_per_request(env):
     assert a.llm.system is None
 
 
-# ---- 근거 조문 표시 (B5) ----
+# ---- Basis article display ----
 H3 = [
     {
         'law': '근로기준법',
@@ -489,7 +491,7 @@ H3 = [
 
 
 def v4_chat(env, text):
-    """검색 결과 H3과 고정 답변을 내는 v4 앱 (가짜 모델)"""
+    """v4 app (fake models) returning hits H3 and a fixed answer."""
 
     class Ret(FakeRetriever):
         def search(self, query, k=3):
@@ -502,13 +504,13 @@ def v4_chat(env, text):
 
     env.setattr(service, 'Retriever', Ret)
     env.setattr(service, 'LLM', Bot)
-    env.setattr(service.manifest, 'check', lambda articles: None)  # tmp 조문 CSV
+    env.setattr(service.manifest, 'check', lambda articles: None)  # tmp article CSV
     env.setenv('LAWBOT_PROFILE', 'v4')
     return service.load_app()
 
 
 def groups(sources):
-    """[(묶음 제목, 펼침, [조문 번호])]"""
+    """[(group title, expanded, [article numbers])]."""
     return [(g['label'], g['open'], [i['title'].split()[1] for i in g['items']]) for g in sources['groups']]
 
 
@@ -527,20 +529,20 @@ def test_sources_split_cited_and_retrieved(v4_files):
         '【결론】\n30일 전에 예고해야 합니다.\n\n【근거 조문】\n근로기준법 제27조(해고사유 등의 서면통지), 제26조',
     )
     first, final = [d for e, d in run(a, '해고 예고?').events if e == 'sources']
-    assert groups(first) == [(None, True, ['제26조', '제27조', '제28조'])]  # 생성 중에는 세 개 모두 펼침
+    assert groups(first) == [(None, True, ['제26조', '제27조', '제28조'])]  # all three expanded while generating
     assert groups(final) == [
-        (view.CITED_LABEL, True, ['제26조', '제27조']),  # 인용한 조문은 펼쳐서 먼저 (검색 순서대로)
-        ('검색만 된 조문', False, ['제28조']),  # 접힌 카드
+        (view.CITED_LABEL, True, ['제26조', '제27조']),  # cited articles first and expanded (in retrieval order)
+        ('검색만 된 조문', False, ['제28조']),  # collapsed card
     ]
     cited, rest = final['groups']
-    assert cited['items'][0]['body'] == '해고의 예고 본문 <개정 2021.1.5>'  # 제목 줄은 빼고 본문만
-    assert rest['items'][0]['body'] == '부당해고등의 구제신청 본문 <개정 2021.1.5>'  # 펼치면 본문
+    assert cited['items'][0]['body'] == '해고의 예고 본문 <개정 2021.1.5>'  # body only, without the title line
+    assert rest['items'][0]['body'] == '부당해고등의 구제신청 본문 <개정 2021.1.5>'  # expanding shows the body
 
 
 def test_sources_for_refusal(v4_files):
     a = v4_chat(v4_files, '【결론】\n제공된 조문에서 근거를 찾을 수 없습니다.\n\n【근거 조문】\n근로기준법 제26조')
     r = run(a, '제주도 여행 코스?')
-    assert r.text == '제공된 조문에서 근거를 찾을 수 없습니다.'  # 거절: 결론만
+    assert r.text == '제공된 조문에서 근거를 찾을 수 없습니다.'  # refusal: conclusion only
     assert groups({'groups': r.sources}) == [
         ('검색됐지만 답변에 쓰지 않은 조문', False, ['제26조', '제27조', '제28조'])
     ]
@@ -570,26 +572,27 @@ def test_answer_with_mixed_citations_keeps_verified_sources_and_feedback(v4_file
 
 def test_status_steps(env):
     events = run(make_app(env), '질문').events
-    assert events[0] == ('status', {'text': '⏳ 조문 검색 중…'})  # 검색 결과가 오기 전
-    assert all(d['text'].strip() for e, d in events if e in ('answer', 'status', 'done'))  # 빈 화면 단계 없음
+    assert events[0] == ('status', {'text': '⏳ 조문 검색 중…'})  # before the hits arrive
+    assert all(d['text'].strip() for e, d in events if e in ('answer', 'status', 'done'))  # no blank-screen stage
     statuses = [d['text'] for e, d in events if e == 'status']
-    assert all(t.startswith('⏳') for t in statuses)  # 처리 중 문구는 '⏳'로 시작 (첫 글자 측정에서 제외)
+    # the progress message starts with '⏳' (excluded from first-character timing)
+    assert all(t.startswith('⏳') for t in statuses)
     stats = [d['text'] for e, d in events if e == 'stats']
-    assert '✍️ 답변 생성 중…' in stats[0] and '✍️' not in stats[-1]  # 생성 중 / 완료
+    assert '✍️ 답변 생성 중…' in stats[0] and '✍️' not in stats[-1]  # generating / done
     a = make_app(env)
     a.reranker = types.SimpleNamespace(candidates=3)
     assert view.searching_stats(a) == '⏳ 조문 검색 → 리랭킹 중…'
 
 
 def test_writing_placeholder_while_marker():
-    """간결형은 표시 기호를 쓰는 동안 빈 화면 대신 처리 중 문구 ('⏳': 첫 글자 측정에서 제외)"""
+    """While the concise form writes a marker, show a progress message instead of a blank screen ('⏳': excluded from first-character timing)."""
     assert view.WRITING.startswith('⏳')
 
 
 def test_data_notice(env):
     a = make_app(env)  # data/v4/manifest.json
     assert view.data_notice(a) == '법령 기준일 2026-10-20 (데이터 v4)'
-    assert web.config_data(a, None)['notice'] == view.data_notice(a)  # 화면 맨 위 줄
+    assert web.config_data(a, None)['notice'] == view.data_notice(a)  # top line of the page
 
 
 def test_v5_profile_uses_v6_and_v5_systems(env):

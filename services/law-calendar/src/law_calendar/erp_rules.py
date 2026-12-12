@@ -19,6 +19,7 @@ KST = timezone(timedelta(hours=9))
 
 
 def resolve(scope: RuleSnapshotScope, as_of: date, target: date) -> ErpRuleScope:
+    """Return the rule edition in force on the target date and the scheduled ones, as known on ``as_of``."""
     target = target_date(target, scope.applicability)
     current = None
     scheduled = []

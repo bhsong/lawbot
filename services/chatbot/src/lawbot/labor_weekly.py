@@ -116,6 +116,7 @@ def _shown(value: Fraction | int) -> int | str:
 def calculate(
     base: Calculation, inputs: Mapping[str, str], rules: dict, facts: Mapping[str, bool] | None = None
 ) -> Calculation:
+    """Calculate statutory pay for one eligible weekly holiday from weekly hours, workdays, attendance and the hourly wage."""
     rows: list[InputRow] = []
     hours, days, judged = {}, {}, {}
     hourly_wage = None

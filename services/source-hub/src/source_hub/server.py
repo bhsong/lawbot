@@ -53,6 +53,7 @@ def create_app(
     materials_db: Path | None = None,
     news_feed: Path | None = None,
 ) -> FastAPI:
+    """Create the source-hub admin app (HTTP Basic auth): source settings, collection runs and news review."""
     if not username or not password:
         raise ValueError('관리자 사용자와 암호를 설정하세요')
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)

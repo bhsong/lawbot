@@ -1,6 +1,7 @@
-"""별표·서식 비교 (계획 docs/archives/monitor-lawgo.md 2.3).
+"""Compare appended tables and forms.
 
-파일 바이트는 판마다 달라 쓸 수 없고(링크·PDF 모두 다시 만들어짐), 본문 API의 별표내용 텍스트로 비교한다.
+File bytes differ in every edition (links and PDFs are all regenerated), so the appended-table text from the
+body API is compared instead.
 """
 
 import re
@@ -30,7 +31,7 @@ def item_id(unit: dict) -> str:
 
 
 def label(unit: dict) -> str:
-    """별표시행일자문자열에 쓰는 이름: 서식21, 서식24의5, 별표2."""
+    """Names used in the appended-table effective-date string: 서식21, 서식24의5, 별표2."""
     kind, number, branch = key(unit)
     out = f'{kind}{int(number) if number.isdigit() else number}'
     if branch.isdigit() and int(branch):
@@ -50,7 +51,7 @@ def units(body: dict | None) -> list[dict]:
 
 
 def parse_effective(value: str | None) -> dict[str, list[str]]:
-    """'20260522:서식21,서식2320260701:서식24' → {'서식21': ['2026-05-22'], …}. 날짜 사이에 구분자가 없다."""
+    """'20260522:서식21,서식2320260701:서식24' -> {'서식21': ['2026-05-22'], …}. Dates have no separator between them."""
     out: dict[str, list[str]] = {}
     for day, names in EFFECTIVE.findall(value or ''):
         iso = f'{day[:4]}-{day[4:6]}-{day[6:]}'

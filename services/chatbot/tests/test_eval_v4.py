@@ -1,5 +1,8 @@
-# tests/test_eval_v4.py  →  v4 재평가 스크립트 (eval_v4): 인용 판정·문항 구성·단계별 실행·요약
-# 실제 모델 대신 가짜 검색기·리랭커·sLLM으로 모든 단계를 끝까지 돌린다 (data/는 읽기만)
+"""v4 re-evaluation script (eval_v4): citation checks, question sets, staged runs and summaries.
+
+Every stage runs to the end with a fake retriever, reranker and sLLM instead of real models (data/ is read only).
+"""
+
 import dataclasses
 import json
 import subprocess
@@ -19,14 +22,14 @@ from lawbot.reranker import Reranker
 E = dict(encoding='utf-8-sig')
 
 
-# ---- 인용 판정 ----
+# ---- Citation verdicts ----
 @pytest.mark.parametrize(
     'answer,expected',
     [
         (
             '【결론】답\n【근거 조문】\n근로기준법 제26조(해고의 예고), 제27조\n【설명】 제99조',
             [('근로기준법', '제26조'), ('근로기준법', '제27조')],
-        ),  # 법령명 없이 이어 쓴 번호는 앞 법령 · 설명은 제외
+        ),  # numbers written without a law name inherit the preceding law; explanations are excluded
         (
             '【근거 조문】 남녀고용평등법 제19조(육아휴직) 제1항',
             [('남녀고용평등과 일ㆍ가정 양립 지원에 관한 법률', '제19조')],
@@ -35,12 +38,13 @@ E = dict(encoding='utf-8-sig')
             '【근거 조문】 근로자퇴직급여 보장법 제8조의2, 최저임금법 제6조',
             [('근로자퇴직급여 보장법', '제8조의2'), ('최저임금법', '제6조')],
         ),
-        ('【근거 조문】 제26조', [(None, '제26조')]),  # 법령명이 없으면 법령 미상
-        ('【근거 조문】\n해당 없음 (제공된 조문: 근로기준법 제34조)', []),  # 거절 형식의 제공 조문 목록은 인용이 아님
+        ('【근거 조문】 제26조', [(None, '제26조')]),  # without a law name the law is unknown
+        # the list of provided articles in a refusal is not a citation
+        ('【근거 조문】\n해당 없음 (제공된 조문: 근로기준법 제34조)', []),
         (
             '근로기준법 제36조에 따라 14일 이내에 지급해야 합니다.',
             [('근로기준법', '제36조')],
-        ),  # 섹션이 없으면 답변 전체
+        ),  # the whole answer when there is no section
     ],
 )
 def test_citations(answer, expected):
@@ -51,27 +55,27 @@ def test_cite_gold_needs_law_and_no_refusal():
     assert ev.cite_gold('【결론】답\n【근거 조문】 퇴직급여법 제8조', '근로자퇴직급여 보장법 제8조')
     assert not ev.cite_gold(
         '【결론】답\n【근거 조문】 최저임금법 제8조', '근로자퇴직급여 보장법 제8조'
-    )  # 번호만 같은 다른 법
+    )  # another law with only the same number
     assert not ev.cite_gold('【근거 조문】 근로기준법 제8조의2', '근로기준법 제8조')
     assert not ev.cite_gold('【결론】확인할 수 없습니다.\n【근거 조문】 근로기준법 제8조', '근로기준법 제8조')
 
 
-# ---- 문항 ----
+# ---- Questions ----
 def test_test_split_and_sample():
     t = ev.load_test()
     assert len(t) == 2075 and t['eval_cat'].value_counts().to_dict() == {'B_newlaw': 1425, 'A_lsa': 650}
     kw = ev.keywords()
     a = t[t.eval_cat == 'A_lsa']
-    assert set(a['id']) <= set(kw.index)  # 기존 키워드 650문항과 같은 문항
+    assert set(a['id']) <= set(kw.index)  # same questions as the existing 650 keyword questions
     s = ev.answer_sample(t, 200)
     assert s['eval_cat'].value_counts().to_dict() == {'A_lsa': 100, 'B_newlaw': 100}
-    assert s['id'].tolist() == ev.answer_sample(t, 200)['id'].tolist()  # 고정 시드
+    assert s['id'].tolist() == ev.answer_sample(t, 200)['id'].tolist()  # fixed seed
     articles = pd.read_csv(deploy.get_profile().articles, **E)
     assert set(t['article_id']) <= set(articles['article_id'])
 
 
 def test_keyword_fix_follows_2026_amendment():
-    # 2026.4.7 개정으로 임금체불 벌칙이 제107조(5년·5천만원)로: v4 정답과 키워드를 맞춘다
+    # the 2026-04-07 amendment moved the unpaid-wage penalty to Article 107 (5 years, 50 million KRW): align the v4 gold article and keywords
     t = ev.load_test().set_index('id')
     arts = pd.read_csv(deploy.get_profile().articles, **E).set_index('article_id')
     assert '5년 이하' in arts.loc['근로기준법 제107조', 'text'] and '제43조' in arts.loc['근로기준법 제107조', 'text']
@@ -80,7 +84,7 @@ def test_keyword_fix_follows_2026_amendment():
         assert t.loc[i, 'article_id'] == '근로기준법 제107조'
         assert '5년이하' in kw.loc[i, 'must_include']
     raw = pd.read_csv(DATA / 'labor_eval_keywords.csv', **E).set_index('id')
-    assert '3년이하' in raw.loc['Q2443', 'must_include']  # 평가 파일 자체는 그대로
+    assert '3년이하' in raw.loc['Q2443', 'must_include']  # the evaluation file itself is unchanged
 
 
 def test_oos_reclassification():
@@ -88,13 +92,13 @@ def test_oos_reclassification():
     inside = oos[oos['source'].isin(ev.OOS_IN_SCOPE)]
     assert len(inside) == 27 and len(oos) - len(inside) == 75
     assert set(ev.OOS_IN_SCOPE.values()) <= set(ev.LAW_ALIASES)
-    # 인용 판정은 조문 데이터의 모든 법령을 안다 (v4 7개 법률 + v5 세금·보험 11개 법령의 법률 이름)
+    # citation checks know every law in the article data (the 7 v4 laws plus the 11 v5 tax and insurance laws)
     laws = set(pd.read_csv(deploy.get_profile().articles, **E)['law'])
     laws |= set(pd.read_csv(DATA / 'v5' / 'articles_v5.csv', **E)['law'])
     assert set(ev.LAW_ALIASES) == laws
 
 
-# ---- 단계 실행 (가짜 모델) ----
+# ---- Stage runs (fake model) ----
 ARTS = [
     ('근로기준법', '제26조', '해고의 예고'),
     ('근로기준법', '제36조', '금품 청산'),
@@ -186,7 +190,7 @@ def test_stages_end_to_end_and_resume(tmp_path, env):
         index=t.loc[t.eval_cat == 'A_lsa', 'id'],
     )
     env.setattr(ev, 'keywords', lambda *a: kw)
-    for _ in range(2):  # 두 번째 실행은 이미 끝난 문항을 건너뜀
+    for _ in range(2):  # the second run skips finished questions
         ev.run_retrieval(app, t, tmp_path / 'retrieval_x.csv')
         ev.run_answers(app, t, tmp_path / 'answers_x.csv')
         ev.run_oos(app, tmp_path / 'oos_x.csv')
@@ -200,10 +204,10 @@ def test_stages_end_to_end_and_resume(tmp_path, env):
         a.loc[a.eval_cat == 'A_lsa', 'total_v4'].notna().all()
         and a.loc[a.eval_cat == 'B_newlaw', 'total_v4'].isna().all()
     )
-    assert {'search', 'rerank', 'ttft', 'total'} <= set(a.columns)  # 웹앱 경로(ask) 측정값
+    assert {'search', 'rerank', 'ttft', 'total'} <= set(a.columns)  # measurements from the web app path (ask)
     o = pd.read_csv(tmp_path / 'oos_x.csv', **E)
     assert len(o) == 122 and o['scope'].value_counts().to_dict() == {'out': 75, 'in_reclassified': 27, 'in_control': 20}
-    assert not o.loc[o['scope'] == 'out', 'cites_law'].any()  # 범위 밖은 '해당 법률'이 없음
+    assert not o.loc[o['scope'] == 'out', 'cites_law'].any()  # out-of-scope questions have no '해당 법률'
     f = pd.read_csv(tmp_path / 'refusal_x.csv', **E)
     assert len(f) == 12 and f['test'].value_counts().to_dict() == {'다른 법률 조문': 6, '비슷한 조문': 6}
     for _, x in f.iterrows():
@@ -227,7 +231,7 @@ def test_retrieval_without_reranker(tmp_path, env):
 
 
 def test_default_stage_is_all(env, monkeypatch, tmp_path):
-    # 단계를 생략하면 네 단계를 차례로 실행하고 요약까지
+    # without a stage, run all four stages in order and then summarize
     calls = []
     monkeypatch.setattr(ev, 'OUT', tmp_path)
     monkeypatch.setattr(service, 'load_app', fake_app)
@@ -278,12 +282,13 @@ def test_rescore_updates_only_scores(tmp_path, env):
     ).to_csv(tmp_path / 'oos_t.csv', index=False, **E)
     ev.rescore('t')
     o = pd.read_csv(tmp_path / 'oos_t.csv', **E).iloc[0]
-    assert bool(o['refusal']) and not bool(o['cites_any'])  # 거절하며 제공 조문을 나열한 것은 억지적용 아님
-    assert o['answer'] == ans and o['total'] == 3.5  # 답변·측정값은 그대로
+    # listing the provided articles while refusing is not a forced application
+    assert bool(o['refusal']) and not bool(o['cites_any'])
+    assert o['answer'] == ans and o['total'] == 3.5  # answers and measurements unchanged
 
 
 def test_rescore_keeps_measured_floats(tmp_path, env):
-    """채점 규칙이 같으면 재채점해도 파일이 바이트 단위로 같다 (측정값 마지막 자리 포함, pandas 버전과 무관)"""
+    """With the same scoring rules, rescoring produces a byte-identical file (including the last digit of measurements, regardless of pandas version)."""
     env.setattr(ev, 'OUT', tmp_path)
     ans = '【결론】\n거절합니다. 근거를 찾을 수 없습니다.'
     pd.DataFrame(
@@ -305,9 +310,9 @@ def test_rescore_keeps_measured_floats(tmp_path, env):
     assert '0.025005457981023937' in (tmp_path / 'refusal_t.csv').read_text(encoding='utf-8-sig')
 
 
-# ---- 실패 유형 (fail_<tag>.csv) ----
+# ---- Failure types (fail_<tag>.csv) ----
 def failed_independent(stage, d):
-    """실패 문항 수를 실패 유형과 따로 센다: 지표 정의 그대로"""
+    """Failed questions are counted separately from failure types, as the metric defines."""
     if stage == 'answers':
         kw = d['total_v4'].notna() & (d['eval_cat'] == 'A_lsa')
         return int(((d['cite_v4'] == 0) | (kw & (d['total_v4'] < 1))).sum())
@@ -321,7 +326,7 @@ def failed_independent(stage, d):
 
 
 def test_classify_saved_test_results(tmp_path, env):
-    """10-25 test 결과 재채점: 실패 유형 합계 = 실패 문항 수, 결과 CSV는 바뀌지 않음"""
+    """Rescoring the 10-25 test results: failure-type totals equal failed questions, and the result CSV does not change."""
     import shutil
 
     src = Path(__file__).with_name('fixtures') / 'recorded_results' / 'v4'
@@ -375,38 +380,39 @@ def row(**kw):
 @pytest.mark.parametrize(
     'kw,ranks,expected',
     [
-        ({'cite_v4': 1}, {}, ''),  # 통과
+        ({'cite_v4': 1}, {}, ''),  # pass
         ({'retrieved': False}, {'Q1': (16, 999)}, 'retrieval_miss'),
         ({'retrieved': False}, {'Q1': (4, 5)}, 'rerank_drop'),
-        ({'retrieved': False}, {}, 'not_retrieved'),  # retrieval 결과 없음
+        ({'retrieved': False}, {}, 'not_retrieved'),  # no retrieval result
         ({'refusal': True}, {}, 'false_refusal'),
         ({'answer': '【결론】\n답\n【근거 조문】\n최저임금법 제26조'}, {}, 'cite_wrong_law'),
         ({'answer': '【결론】\n답\n【근거 조문】\n근로기준법 제36조'}, {}, 'cite_outside'),
-        ({'answer': '【결론】\n답\n【근거 조문】\n근로기준법 제35조'}, {}, 'cite_nonexistent'),  # 삭제 조문
+        ({'answer': '【결론】\n답\n【근거 조문】\n근로기준법 제35조'}, {}, 'cite_nonexistent'),  # deleted article
         ({'eval_cat': 'A_lsa', 'cite_v4': 1, 'total_v4': 0.5, 'group_score': 0.5}, {}, 'missing_keyword'),
         ({'eval_cat': 'A_lsa', 'cite_v4': 1, 'total_v4': 0.5, 'group_score': 1.0}, {}, 'forbidden_phrase'),
-        ({'eval_cat': 'A_lsa', 'cite_v4': 1}, {}, ''),  # val A_lsa: 키워드 기준 없음
+        ({'eval_cat': 'A_lsa', 'cite_v4': 1}, {}, ''),  # val A_lsa: no keyword criteria
         ({'answer': '답만 씀'}, {}, 'format'),
         ({'answer': '【결론】\n답이', 'finish': 'length'}, {}, 'truncated'),
-        ({}, {}, 'cite_missing'),  # 검색 결과의 다른 조문만 인용
+        ({}, {}, 'cite_missing'),  # cites only other retrieved articles
     ],
 )
 def test_fail_answer_rules(kw, ranks, expected):
     assert ev.fail_answers(row(**kw), ranks, ev.article_keys())[0] == expected
 
 
-# ---- val 분할 ----
+# ---- val split ----
 def test_val_split_and_sample():
     v = ev.load_test('val')
     assert len(v) == 1110 and v['eval_cat'].value_counts().to_dict() == {'B_newlaw': 719, 'A_lsa': 391}
     assert not set(v['id']) & set(ev.load_test()['id'])
     s = ev.answer_sample(v, 200)
-    assert set(s['id']) == set(pd.read_csv(DATA / 'v4' / 'decree_ctx_val200.csv', **E)['id'])  # 시행령 실험과 같은 표본
+    # same sample as the decree experiment
+    assert set(s['id']) == set(pd.read_csv(DATA / 'v4' / 'decree_ctx_val200.csv', **E)['id'])
     a = s[s.eval_cat == 'A_lsa'].iloc[0]
     sc = ev.score_answer(
         a['id'], 'A_lsa', a['article_id'], f'【결론】답\n【근거 조문】{a["article_id"]}', ev.keywords()
     )
-    assert sc['cite_v4'] == 1 and sc['total_v4'] is None  # val에는 키워드 기준이 없음
+    assert sc['cite_v4'] == 1 and sc['total_v4'] is None  # val has no keyword criteria
 
 
 def test_val_skips_oos_and_records_run(env, monkeypatch, tmp_path):
@@ -418,15 +424,16 @@ def test_val_skips_oos_and_records_run(env, monkeypatch, tmp_path):
     monkeypatch.setattr(ev, 'summarize', lambda tag, test: calls.append(('summary', tag, len(test))))
     monkeypatch.setattr('sys.argv', ['lawbot-eval-v4', '--split', 'val'])
     ev.main()
-    assert [c[0] for c in calls] == ['run_retrieval', 'run_answers', 'run_refusal', 'summary']  # 범위 밖은 평가 전용
+    # out-of-scope questions are for evaluation only
+    assert [c[0] for c in calls] == ['run_retrieval', 'run_answers', 'run_refusal', 'summary']
     assert calls[-1] == ('summary', 'rr_val', 1110)
     meta = json.loads((tmp_path / 'run_rr_val.json').read_text(encoding='utf-8'))
     run = meta['runs'][0]
     assert (run['mode'], run['split'], run['model']) == ('api', 'val', 'pro') and 'fmt' not in run
     assert run['model_id'] == 'qwen3.8-27b-4bit' and run['emb_model'] == 'lawbot-emb-v4'
-    assert run['info'] is None  # 가짜 검색기에는 모델 서버 클라이언트가 없음 (실제는 /v1/models 목록)
+    assert run['info'] is None  # the fake retriever has no model server client (the real one lists /v1/models)
     assert run['dataset']['dataset_version'] == 'v4' and 'commit' in run
-    ev.main()  # 이어서 실행하면 실행 기록이 하나 더
+    ev.main()  # resuming adds one more run record
     assert len(json.loads((tmp_path / 'run_rr_val.json').read_text(encoding='utf-8'))['runs']) == 2
     monkeypatch.setattr('sys.argv', ['lawbot-eval-v4', 'oos', '--split', 'val'])
     with pytest.raises(SystemExit, match='평가 전용'):
@@ -447,7 +454,7 @@ def write_summary(path, cite, n=200, refusal_hit=0.01):
 def test_compare_warns(tmp_path, env, capsys):
     env.setattr(ev, 'OUT', tmp_path)
     write_summary(tmp_path / 'summary_a.csv', 0.90)
-    write_summary(tmp_path / 'summary_b.csv', 0.89)  # 0.01 하락: 기준(0.02) 안
+    write_summary(tmp_path / 'summary_b.csv', 0.89)  # a 0.01 drop: within the 0.02 threshold
     assert ev.compare('a', 'b') == []
     write_summary(tmp_path / 'summary_c.csv', 0.85, refusal_hit=0.03)
     warn = ev.compare('a', 'c')
@@ -518,7 +525,7 @@ def test_git_state_detects_changes_in_monorepo_source(tmp_path, env):
 
 
 def test_resume_concurrent_keeps_order_and_resumes(tmp_path, monkeypatch):
-    """--concurrency: 동시에 풀어도 파일에는 문항 순서대로, 이미 있는 id는 건너뜀, 처리량 기록"""
+    """--concurrency: answered concurrently but written in question order, existing ids skipped, throughput recorded."""
     import threading
     import time as _time
 
@@ -530,7 +537,7 @@ def test_resume_concurrent_keeps_order_and_resumes(tmp_path, monkeypatch):
         with lock:
             running[0] += 1
             peak[0] = max(peak[0], running[0])
-        _time.sleep(delay)  # 앞 문항이 더 늦게 끝남
+        _time.sleep(delay)  # the earlier question finishes later
         with lock:
             running[0] -= 1
         return {'id': i, 'v': int(i[1:]) * 10}
@@ -542,12 +549,12 @@ def test_resume_concurrent_keeps_order_and_resumes(tmp_path, monkeypatch):
     df = pd.read_csv(path, encoding='utf-8-sig')
     assert df['id'].tolist() == [f'q{i}' for i in range(6)] and df['v'].tolist() == [0, 10, 20, 30, 40, 50]
     assert peak[0] == 3
-    assert ev.STAGE_TIMES['answers']['n'] == 2  # 두 번째 실행에서 남은 2개
+    assert ev.STAGE_TIMES['answers']['n'] == 2  # the 2 remaining in the second run
 
 
-# ---- v5 (노동 + 세금·보험, docs/archives/v5-tax-scope.md 3-3) ----
+# ---- v5 (labor + tax and insurance) ----
 def test_v5_questions_split_by_gold_kind_and_keep_v4_samples():
-    """D_tax는 정답이 법률(부칙 특례 포함)이면 법률 검색·답변, 시행령·시행규칙이면 하위법령 단계. v4 문항·표본은 그대로"""
+    """D_tax runs law retrieval and answers when the gold article is a law (including supplementary special cases), the decree stage for decrees; v4 questions and samples are unchanged."""
     v4, t = ev.load_test('val'), ev.load_test('val', 'v5')
     tax = t[t['eval_cat'] == 'D_tax']
     assert t[t['eval_cat'] != 'D_tax'].reset_index(drop=True).equals(v4)
@@ -555,13 +562,13 @@ def test_v5_questions_split_by_gold_kind_and_keep_v4_samples():
     dq, dq_v4 = ev.load_decree_questions('val', 'v5'), ev.load_decree_questions('val')
     dq_tax = dq[dq['eval_cat'] == 'D_tax']
     assert len(dq) == len(dq_v4) + len(dq_tax) and dq_tax['article_id'].map(ev.gold_is_decree).all()
-    assert len(tax) + len(dq_tax) == 2052  # split_tax_v5.csv의 val 전체
+    assert len(tax) + len(dq_tax) == 2052  # all val questions of split_tax_v5.csv
     s = ev.answer_sample(t, 200, n_tax=100)
     assert s[s['eval_cat'] != 'D_tax']['id'].tolist() == ev.answer_sample(v4, 200)['id'].tolist()
     assert (s['eval_cat'] == 'D_tax').sum() == 100 and s['id'].tolist() == ev.answer_sample(t, 200, n_tax=100)[
         'id'
     ].tolist()
-    assert ev.answer_sample(v4, 200).equals(ev.answer_sample(v4, 200, n_tax=100))  # v4에는 D_tax가 없음
+    assert ev.answer_sample(v4, 200).equals(ev.answer_sample(v4, 200, n_tax=100))  # v4 has no D_tax
 
 
 def test_v5_tax_answers_use_answer_key_keywords():
@@ -579,7 +586,7 @@ def test_v5_tax_answers_use_answer_key_keywords():
 def test_v5_oos_moves_oos073_into_scope(monkeypatch):
     monkeypatch.setattr(ev, 'DATASET', 'v5')
     items = {i[0]: i for i in ev.oos_items()}
-    assert items['OOS073'][4] == '조세특례제한법' and items['OOS074'][4] == '소득세법'  # 사용자 결정
+    assert items['OOS073'][4] == '조세특례제한법' and items['OOS074'][4] == '소득세법'  # user decision
     assert ev.oos_scope('oos', items['OOS073'][4]) == 'in_reclassified'
     assert ev.oos_scope('oos', items['OOS074'][4]) == 'out'
     monkeypatch.setattr(ev, 'DATASET', 'v4')
@@ -588,7 +595,7 @@ def test_v5_oos_moves_oos073_into_scope(monkeypatch):
 
 
 def test_v5_summary_by_gold_length(tmp_path, monkeypatch):
-    """정답 조문 길이 구간별 검색·답변 (data/v5/doc_tokens_v5.csv). 조문 단위 임베딩을 계속 쓸지 판단용"""
+    """Retrieval and answers by gold-article length bucket (data/v5/doc_tokens_v5.csv), to decide whether to keep per-article embeddings."""
     monkeypatch.setattr(ev, 'OUT', tmp_path)
     monkeypatch.setattr(ev, 'DATASET', 'v5')
     tokens = pd.read_csv(DATA / 'v5' / 'doc_tokens_v5.csv', **E)
@@ -607,7 +614,7 @@ def test_v5_summary_by_gold_length(tmp_path, monkeypatch):
 def test_v5_main_adds_tax_questions_and_writes_results_v5(env, monkeypatch, tmp_path):
     calls = []
     monkeypatch.setattr(ev, 'OUT', tmp_path / 'v4')
-    monkeypatch.setattr(ev, 'DATASET', 'v4')  # main이 바꾸는 전역: 테스트가 끝나면 v4로 되돌림
+    monkeypatch.setattr(ev, 'DATASET', 'v4')  # globals changed by main: restored to v4 after the test
     monkeypatch.setattr(service, 'load_app', fake_app)
     monkeypatch.setattr(ev, 'run_retrieval', lambda app, test, path, **k: calls.append(('retrieval', len(test), path)))
     monkeypatch.setattr(ev, 'run_answers', lambda app, sample, path: calls.append(('answers', len(sample), path)))
@@ -617,15 +624,16 @@ def test_v5_main_adds_tax_questions_and_writes_results_v5(env, monkeypatch, tmp_
     ev.main()
     n_tax_law = (ev.load_test('val', 'v5')['eval_cat'] == 'D_tax').sum()
     assert calls[0] == ('retrieval', 1110 + n_tax_law, tmp_path / 'v5' / 'retrieval_rr_val.csv')
-    assert calls[1][:2] == ('answers', 250)  # v4 표본 200 + D_tax 50
+    assert calls[1][:2] == ('answers', 250)  # v4 sample of 200 + 50 D_tax
     v4_sample = ev.answer_sample(ev.load_test('val'), 200)
-    assert calls[2][1]['id'].tolist() == v4_sample['id'].tolist()  # 정답 없는 참고 조문 시험은 v4와 같은 문항에서
+    # the no-gold-context test uses the same questions as v4
+    assert calls[2][1]['id'].tolist() == v4_sample['id'].tolist()
     run = json.loads((tmp_path / 'v5' / 'run_rr_val.json').read_text(encoding='utf-8'))['runs'][0]
     assert (run['eval_dataset'], run['n_tax']) == ('v5', 50)
 
 
 def test_decree_retrieval_stage_runs_without_answers(env, monkeypatch, tmp_path):
-    """하위법령 검색만 (답변 생성 없음): 첨부 수를 고르려고 LAWBOT_DECREE_K를 크게 한 번 돌린다"""
+    """Decree retrieval only (no generation): one run with a large LAWBOT_DECREE_K to choose the attachment count."""
     calls = []
     env.setenv('LAWBOT_RERANKER_ENABLED', '1')
     env.setenv('LAWBOT_DECREE_ENABLED', '1')
@@ -815,7 +823,7 @@ def test_decree_retrieval_requires_a_fresh_tag_for_legacy_csv(tmp_path):
 
 
 def test_summary_attach_rate_by_number_of_attachments(tmp_path, monkeypatch):
-    """첨부 목록은 점수순이라 앞 k개가 '첨부 수 k'일 때의 첨부와 같다: k=1..최대 첨부 수별 정답 포함률·다른 법 비율"""
+    """The attached list is sorted by score, so its first k equal the attachments for 'attachment count k': gold coverage and other-law share for k=1..max."""
     monkeypatch.setattr(ev, 'OUT', tmp_path)
     gold = '가법 시행령 제1조'
     pd.DataFrame(

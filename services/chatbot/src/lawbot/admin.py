@@ -198,6 +198,8 @@ def _encode_cursor(value):
 
 
 class Corpus:
+    """Current article texts of the running app, for checking whether a feedback's articles have changed."""
+
     def __init__(self, app):
         r = app.retriever
         self.articles = {
@@ -208,6 +210,7 @@ class Corpus:
         self.sha = getattr(r, 'articles_sha256', None)
 
     def checks(self, feedback):
+        """Compare the feedback's article hits with the current corpus: same, changed or missing per article."""
         changed = []
         for hit in feedback.get('hits') or ():
             if not isinstance(hit, dict) or 'definition_item' in hit:
@@ -249,6 +252,7 @@ def load_protected(db):
 
 
 def router(db, app, *, protected=None, calendar_url=None, calendar_token=None):
+    """Build the admin API router: consult lookup and deletion, feedback review and promotion, and calendar review."""
     api = APIRouter(prefix='/api/admin', dependencies=[Depends(require_admin)])
     index = load_protected(db) if protected is None else protected
     corpus = Corpus(app)

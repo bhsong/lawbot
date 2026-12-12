@@ -1,5 +1,8 @@
-# tests/test_request_log.py  →  요청 로그 JSONL (service.log_request)·오류 유형 구분·log_summary
-# 가짜 검색기·sLLM과 가짜 모델 서버로 돈다 (모델 파일 불필요). 로그는 tmp_path에만 쓴다
+"""Request log JSONL (service.log_request), error type classification and log_summary.
+
+Runs with a fake retriever, sLLM and model server (no model files). Logs are written only under tmp_path.
+"""
+
 import json
 
 import pytest
@@ -10,7 +13,7 @@ from fakes import FakeLLM, FakeRetriever
 from lawbot.api_client import ModelLoadError, ModelServerError, ModelServerTimeout
 from lawbot_tools import log_summary
 
-QUESTION = '해고 예고 없이 해고되면 어떻게 하나요 고유문구XYZ'  # 로그에 남으면 안 되는 질문 원문
+QUESTION = '해고 예고 없이 해고되면 어떻게 하나요 고유문구XYZ'  # question text that must never appear in the log
 
 
 @pytest.fixture
@@ -28,7 +31,7 @@ CHUNKS = ['【결론】', '예고해야', ' 합니다.']
 
 
 def local_app(env, llm=FakeLLM, resident=2):
-    env.setattr(FakeLLM, 'chunks', CHUNKS)  # 다른 테스트가 바꿔 둔 값에 영향받지 않게
+    env.setattr(FakeLLM, 'chunks', CHUNKS)  # unaffected by values other tests changed
     env.setattr(service, 'Retriever', FakeRetriever)
     env.setattr(service, 'LLM', llm)
     return service.load_app()
@@ -46,14 +49,16 @@ def test_one_line_per_question_without_text(env, log):
     assert r['search_ms'] is not None and r['total_ms'] >= r['search_ms'] and r['rerank_ms'] is None
     assert {'ttft_ms', 'load_ms', 'prompt_tokens', 'gen_tokens', 'peak_gb', 'finish', 'caller', 'ts'} <= set(r)
     text = log.read_text(encoding='utf-8')
-    assert '고유문구XYZ' not in text and '예고해야' not in text and '해고의 예고' not in text  # 질문·답변·조문 없음
+    # no question, answer or article
+    assert '고유문구XYZ' not in text and '예고해야' not in text and '해고의 예고' not in text
 
 
 def test_log_without_format_and_disabled(env, log, tmp_path):
     a = local_app(env)
     list(service.ask(a, QUESTION))
     assert 'fmt' not in lines(log)[0]
-    env.setenv('LAWBOT_REQUEST_LOG', '')  # 빈 값이면 기록하지 않음 (경로는 시작할 때 읽음: 새 앱부터)
+    # an empty value disables logging (the path is read at startup, so from a new app on)
+    env.setenv('LAWBOT_REQUEST_LOG', '')
     list(service.ask(a, QUESTION))
     assert len(lines(log)) == 2
     list(service.ask(local_app(env), QUESTION))
@@ -66,7 +71,7 @@ def test_default_path_is_gitignored():
 
 
 def test_default_log_is_monthly(env, tmp_path):
-    # 기본(LAWBOT_REQUEST_LOG 없음): logs/requests-YYYY-MM.jsonl. 달이 바뀌면 새 파일
+    # default (no LAWBOT_REQUEST_LOG): logs/requests-YYYY-MM.jsonl, a new file each month
     env.delenv('LAWBOT_REQUEST_LOG')
     env.setattr(service, 'REQUEST_LOG_DIR', tmp_path)
     assert service.request_log_path() == tmp_path
@@ -86,7 +91,7 @@ def test_log_summary_reads_monthly_and_legacy(env, tmp_path, capsys):
     env.setattr(service, 'REQUEST_LOG_DIR', tmp_path)
     row = {'status': 'ok', 'mode': 'api', 'model': 'pro', 'caller': 'lawbot-app', 'ts': '2026-11-02T00:00:00+0900'}
     row |= {f'{k}_ms': 1000 for k in service.MS_FIELDS} | {'peak_gb': 1.0, 'finish': 'stop'}
-    for name in ('requests.jsonl', 'requests-2026-11.jsonl', 'requests-2026-12.jsonl'):  # 옛 파일 + 월별
+    for name in ('requests.jsonl', 'requests-2026-11.jsonl', 'requests-2026-12.jsonl'):  # old file + monthly
         (tmp_path / name).write_text(json.dumps(row) + '\n', encoding='utf-8')
     log_summary.main([])
     assert '요청 3건' in capsys.readouterr().out
@@ -96,7 +101,7 @@ def test_generation_error(env, log, capsys):
     a = local_app(env)
     env.setattr(FakeLLM, 'chunks', ['【결론】', RuntimeError('생성 실패')])
     r = run(a, QUESTION)
-    assert r.error.startswith('답변을 생성하지 못했습니다')  # 화면 안내
+    assert r.error.startswith('답변을 생성하지 못했습니다')  # user message
     captured = capsys.readouterr()
     assert '생성 실패' not in captured.out + captured.err
     r = lines(log)[-1]
@@ -132,7 +137,7 @@ def test_rerank_error(env, log, capsys):
 
     a.reranker = Broken()
     r = run(a, QUESTION)
-    assert r.error.startswith('조문 순위를 매기지 못했습니다') and not r.text  # 임베딩 순위로 되돌리지 않음
+    assert r.error.startswith('조문 순위를 매기지 못했습니다') and not r.text  # not reverted to embedding rank
     captured = capsys.readouterr()
     assert '리랭커 점수 오류' not in captured.out + captured.err
     r = lines(log)[-1]
@@ -148,8 +153,8 @@ def test_rerank_error(env, log, capsys):
 
 def test_cancelled(env, log):
     gen = service.ask(local_app(env), QUESTION)
-    next(gen)  # 첫 토큰까지
-    gen.close()  # 정지 버튼
+    next(gen)  # until the first token
+    gen.close()  # stop button
     assert lines(log)[-1]['status'] == 'cancelled'
 
 
@@ -159,11 +164,12 @@ def test_cancelled(env, log):
         (ConnectionError('x'), 'load', 'model_server'),
         (ModelServerError('x', 401), 'search', 'model_server'),
         (ModelServerError('x', 503), 'generation', 'model_server'),
-        (ModelServerTimeout('x'), 'generation', 'model_server_timeout'),  # 응답 조각 사이가 상한을 넘음
+        # a gap between response chunks exceeded the limit
+        (ModelServerTimeout('x'), 'generation', 'model_server_timeout'),
         (ModelServerTimeout('x'), 'rerank', 'model_server_timeout'),
-        (ModelServerError('x', 500), 'rerank', 'rerank'),  # 서버 쪽 연산 오류는 단계로
-        (ModelLoadError('x'), 'generation', 'model_load'),  # 서버가 첫 요청 때 모델을 못 불러옴
-        (ModelServerError('x', 404), 'generation', 'config'),  # 서버에 없는 모델 id
+        (ModelServerError('x', 500), 'rerank', 'rerank'),  # server-side computation errors map to the stage
+        (ModelLoadError('x'), 'generation', 'model_load'),  # the server could not load the model on the first request
+        (ModelServerError('x', 404), 'generation', 'config'),  # model id unknown to the server
         (FileNotFoundError('x'), 'load', 'model_load'),
         (RuntimeError('x'), 'generation', 'generation'),
     ],
@@ -173,7 +179,7 @@ def test_error_type(e, stage, kind):
 
 
 def test_server_down_is_model_server(env, log):
-    """생성 중 모델 서버 연결이 끊기면 오류 유형 model_server (화면은 '모델 서버가 준비되지 않았습니다')"""
+    """A model server disconnect during generation has error type model_server (the screen says the model server is not ready)."""
     a = local_app(env)
     run(a, QUESTION)
     assert lines(log)[-1]['mode'] == 'api' and lines(log)[-1]['status'] == 'ok'
@@ -241,7 +247,7 @@ def test_log_summary(env, log, capsys):
 
 
 def test_log_has_citation_summary_without_text(env, log):
-    """B5: 거절 여부·인용 판정별 수만 남는다 (조문 번호·내용은 없음)"""
+    """Only the refusal flag and counts per citation verdict are stored (no article numbers or content)."""
     a = local_app(env)
     env.setattr(FakeLLM, 'chunks', ['【결론】예고해야 합니다.\n【근거 조문】\n근로기준법 제26조, 제99조'])
     list(service.ask(a, QUESTION))

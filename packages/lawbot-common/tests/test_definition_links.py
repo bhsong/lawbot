@@ -1,3 +1,5 @@
+"""Tests for attaching definition articles to the articles that use the defined terms."""
+
 from csv import DictReader
 from itertools import pairwise
 from pathlib import Path

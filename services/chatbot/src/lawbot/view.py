@@ -1,5 +1,8 @@
-# lawbot/view.py  →  화면 문구와 조문 카드 묶음·측정 줄 조립 (web.py가 화면에 보냄)
-# 이 모듈은 웹 서버(fastapi)를 import하지 않는다 (tests/test_web.py가 검사)
+"""UI text, article card groups and the metrics line (web.py sends them to the screen).
+
+This module does not import the web server (fastapi); tests/test_web.py checks this.
+"""
+
 import os
 
 from lawbot import manifest
@@ -17,7 +20,8 @@ V5_EXAMPLES = [
     '총급여 5천만 원, 본인 병원비 300만 원, 실손보험금 100만 원이면 의료비 세액공제액은 얼마인가요?',
 ]
 EMPTY = '답변을 생성하지 못했습니다. 다시 질문해 주세요.'
-WRITING = '⏳ 답변을 쓰는 중…'  # '⏳'로 시작하는 문구는 첫 글자 측정에서 제외 (화면 지연 측정 기준)
+# messages starting with '⏳' are excluded from first-character timing (UI latency measurement)
+WRITING = '⏳ 답변을 쓰는 중…'
 ANSWER_NOTICES = {
     'missing_citation': '답변에 인용한 근거 조문이 없어 답변을 확정하지 못했습니다. 검색된 조문을 참고해 주세요.',
     'truncated': '답변이 최대 길이에서 잘렸습니다. 질문을 좁혀 다시 물어봐 주세요.',
@@ -26,7 +30,7 @@ ANSWER_NOTICES = {
 }
 DISCLAIMER = '법률 자문이 아닌 참고용 답변입니다.'
 CITED_LABEL = '✅ 답변에서 인용한 조문'
-# 검색·리랭킹·생성 단계 오류의 화면 안내 (요청 로그 error_type → 문구)
+# user messages for errors in retrieval, reranking and generation (request-log error_type -> message)
 STAGE_ERRORS = {
     'search': '조문을 검색하지 못했습니다',
     'rerank': '조문 순위를 매기지 못했습니다',
@@ -35,7 +39,7 @@ STAGE_ERRORS = {
 
 
 def source_title(h):
-    """하위법령은 앞에 〔시행령〕·〔시행규칙〕 표시 (법률 카드와 구분)"""
+    """Prefix decrees with 〔시행령〕 or 〔시행규칙〕 to tell them apart from law cards."""
     tag = f'〔{h["kind"]}〕 ' if is_decree(h) else ''
     return f'{tag}{h["law"] + " " if "law" in h else ""}{h["article_id"]} {h["title"]}'
 
@@ -52,9 +56,12 @@ def source_body(h):
 
 
 def source_groups(hits, cited=None, refused=False):
-    """오른쪽 조문 카드 묶음 [(제목 또는 None, 펼침 여부, 조문 목록)]. cited(답변에서 인용한 검색 결과 조문)를 주면
-    인용한 조문은 펼쳐서 먼저, 나머지는 접어서 뒤에. 생성 중이거나(cited=None) 인용을 찾지 못한 답변은 모두 펼친다
-    (사용자가 직접 확인할 수 있게). hits 순서(법률 → 첨부한 하위법령)를 묶음 안에서도 지킨다"""
+    """Group the article cards on the right as [(title or None, expanded, articles)].
+
+    With ``cited`` (hits cited in the answer), cited articles come first and expanded, the rest collapsed after
+    them. While generating (cited=None) or when no citation was found, everything is expanded so the user can
+    check. The hits order (laws, then attached decrees) is kept within each group.
+    """
     hits = [h for h in hits if 'definition_item' not in h]
     if not refused and not cited:
         return [(None, True, hits)]
@@ -71,7 +78,7 @@ def source_groups(hits, cited=None, refused=False):
 def data_notice(app):
     """Show the reference date of the corpus used by the web app."""
     m = manifest.for_app(app)
-    kinds = manifest.kinds_text(m)  # 하위법령을 켜면 '법률 415 · 시행령 273 · 시행규칙 124'
+    kinds = manifest.kinds_text(m)  # with decrees on: '법률 415 · 시행령 273 · 시행규칙 124'
     return (
         f'법령 기준일 {m["reference_date"]} (데이터 {m["dataset_version"]}{" · " + kinds if kinds else ""})'
         if m
@@ -80,7 +87,7 @@ def data_notice(app):
 
 
 def searching_stats(app):
-    """질문 직후 처리 단계 (검색 → 리랭킹 → 하위법령 → 생성)"""
+    """Processing stages right after a question (retrieval -> reranking -> decrees -> generation)."""
     return (
         '⏳ 조문 검색'
         + (' → 리랭킹' if app.reranker else '')
@@ -90,7 +97,7 @@ def searching_stats(app):
 
 
 def fmt_stats(label, stage, st):
-    """측정 칸: 서버 기준 시간 (브라우저 표시 지연은 포함하지 않음)"""
+    """Metric cells: server-side times (browser rendering delay not included)."""
     parts = [label, f'검색 {st["search"]:.2f}초']
     if 'rerank' in st:
         parts.append(f'리랭킹 {st["rerank"]:.2f}초')
@@ -112,7 +119,7 @@ def fmt_stats(label, stage, st):
 
 
 def error_message(kind, cause, spec):
-    """ask 오류 종류(요청 로그 error_type) → 화면 안내. 설정 오류(config 등 안내가 없는 종류)는 None"""
+    """ask error kind (request-log error_type) -> user message. None for settings errors and other kinds without a message."""
     name = type(cause).__name__
     if kind == 'model_server_timeout':
         return f'모델 서버 응답이 없습니다 ({name}). 잠시 뒤 다시 질문하세요.'
@@ -123,7 +130,8 @@ def error_message(kind, cause, spec):
             f'모델 서버가 준비되지 않았습니다 ({name}). 잠시 뒤 다시 질문하고, 계속되면 '
             'uv run python -m lawbot.check_deploy로 모델 서버를 확인하세요.'
         )
-    if kind == 'model_load':  # 모델 서버의 모델 폴더 없음·형식 오류, 웹앱의 system 파일 없음
+    # missing or malformed model folder on the model server, or a missing system file in the web app
+    if kind == 'model_load':
         return (
             f'{spec.label} 모델을 불러오지 못했습니다: {spec.model} ({name}). '
             'uv run python -m lawbot_model_server.check와 uv run python -m lawbot.check_deploy로 확인하세요.'
@@ -133,7 +141,7 @@ def error_message(kind, cause, spec):
 
 
 def page_title(app):
-    """화면·탭 제목. LAWBOT_INSTANCE가 있으면 붙인다 (예: 'Lawbot · 개발', 운영/개발 구분)"""
+    """Page and tab title, with LAWBOT_INSTANCE appended when set (e.g. 'Lawbot · 개발' to tell production from development)."""
     cfg = getattr(app, 'settings', None)
     name = cfg.instance if cfg is not None and cfg.chat_concurrency is not None else instance_name()
     return f'{app.profile.title} · {name}' if name else app.profile.title

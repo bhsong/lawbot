@@ -1,6 +1,10 @@
-# tests/conftest.py  →  챗봇 테스트 공통 설정
-# 실제 모델 서버·네트워크·비밀번호 없이 돈다: load_app이 쓰는 모델 서버 클라이언트는 기본으로 가짜 (fakes.FakeServerClient)
-# 실제 모델 테스트는 모델 서버 쪽 (services/model-server/tests, -m models)
+"""Shared settings for chatbot tests.
+
+Tests run without a real model server, network or passwords: the model server client used by load_app is a
+fake by default (fakes.FakeServerClient). Real-model tests live on the model server side
+(services/model-server/tests, -m models).
+"""
+
 import socket
 
 import pytest
@@ -46,12 +50,12 @@ ENV_KEYS = (
 )
 
 
-LOCAL_MARKERS = ('integration', 'e2e_stub', 'e2e_live')  # 127.0.0.1의 테스트 서버에 접속하는 테스트
+LOCAL_MARKERS = ('integration', 'e2e_stub', 'e2e_live')  # tests that connect to the test server on 127.0.0.1
 
 
 @pytest.hookimpl(wrapper=True, tryfirst=True)
 def pytest_runtest_makereport(item, call):
-    """item.rep_setup·rep_call·rep_teardown: e2e 픽스처가 실패한 테스트만 진단 산출물을 남기는 데 씀"""
+    """item.rep_setup, rep_call, rep_teardown: used by e2e fixtures to keep diagnostics only for failed tests."""
     rep = yield
     setattr(item, f'rep_{rep.when}', rep)
     return rep
@@ -59,18 +63,20 @@ def pytest_runtest_makereport(item, call):
 
 @pytest.fixture(autouse=True)
 def env(request, monkeypatch):
-    """개발자 셸의 인증 환경 변수를 지우고, 외부 네트워크 접속을 막는다
-    (integration·e2e 테스트는 127.0.0.1의 테스트 서버 접속만 허용)"""
+    """Clear the developer shell's auth environment variables and block external network access.
+
+    Integration and e2e tests may connect only to test servers on 127.0.0.1.
+    """
     for k in ENV_KEYS:
         monkeypatch.delenv(k, raising=False)
     from lawbot.api_client import REQUEST_ID
 
-    REQUEST_ID.set(None)  # 앞 테스트의 질문 요청 id가 남지 않게
-    monkeypatch.setenv('LAWBOT_EMBED_CACHE', '0')  # 레포의 cache/에 쓰지 않음 (캐시 테스트는 직접 지정)
-    monkeypatch.setenv('LAWBOT_ENV_FILE', '')  # 개발자의 .env를 읽지 않음 (envfile 테스트는 직접 지정)
+    REQUEST_ID.set(None)  # do not carry over a previous test's request id
+    monkeypatch.setenv('LAWBOT_EMBED_CACHE', '0')  # do not write to the repo's cache/ (cache tests set it explicitly)
+    monkeypatch.setenv('LAWBOT_ENV_FILE', '')  # do not read the developer's .env (envfile tests set it explicitly)
     monkeypatch.setenv(
         'LAWBOT_REQUEST_LOG', ''
-    )  # 레포의 logs/requests.jsonl에 쓰지 않음 (요청 로그 테스트는 직접 지정)
+    )  # do not write to the repo's logs/requests.jsonl (request log tests set it explicitly)
     if request.node.get_closest_marker('models') is None:
         local_ok = any(request.node.get_closest_marker(m) for m in LOCAL_MARKERS)
         connect, create_connection = socket.socket.connect, socket.create_connection
@@ -93,13 +99,13 @@ def env(request, monkeypatch):
 
 
 def free_port():
-    """지금 비어 있는 127.0.0.1 포트 (테스트에 고정 포트 번호를 쓰지 않음)"""
+    """Return a currently free 127.0.0.1 port (tests never use fixed port numbers)."""
     with socket.socket() as s:
         s.bind(('127.0.0.1', 0))
         return s.getsockname()[1]
 
 
-def set_auth(env, user='tester', pw='test-only-pw'):  # 테스트 전용 가짜 값
+def set_auth(env, user='tester', pw='test-only-pw'):  # fake value for tests only
     env.setenv('LAWBOT_USER', user)
     env.setenv('LAWBOT_PW', pw)
 
@@ -118,7 +124,7 @@ def admin_hash():
     return f'scrypt$16384$8$1${salt64}${digest64}'
 
 
-TEST_TOKEN = 'test-only-model-token-0123'  # 테스트 전용 가짜 값
+TEST_TOKEN = 'test-only-model-token-0123'  # fake value for tests only
 TEST_LLM_TOKEN = 'test-only-generation-token-0123'
 
 
@@ -128,7 +134,7 @@ def model_server(env):
     import lawbot.service as service
     from fakes import FakeOpenAI, FakeServerClient, fake_generation_probe
 
-    env.setenv('LAWBOT_MODEL_SERVER', 'http://127.0.0.1:65535')  # 의미 없는 경계값 (가짜라 접속하지 않음)
+    env.setenv('LAWBOT_MODEL_SERVER', 'http://127.0.0.1:65535')  # arbitrary boundary value (fake, never connected)
     env.setenv('LAWBOT_MODEL_TOKEN', TEST_TOKEN)
     env.setenv('LAWBOT_LLM_BASE_URL', 'http://127.0.0.1:65534/v1')
     env.setenv('LAWBOT_LLM_API_KEY', TEST_LLM_TOKEN)
@@ -140,9 +146,9 @@ def model_server(env):
     return FakeServerClient
 
 
-# ---- 브라우저 E2E (e2e_stub·e2e_live) ----
-# pytest-playwright 플러그인은 세션 내내 이벤트 루프를 열어 두어 뒤 테스트의 asyncio.run()을 깨뜨린다 (2026-11-02 확인)
-# 그래서 브라우저는 모듈 범위로 직접 열고, 그 모듈이 끝나면 닫는다
+# ---- Browser E2E (e2e_stub, e2e_live) ----
+# the pytest-playwright plugin keeps an event loop open for the whole session, breaking later tests' asyncio.run()
+# so each module opens the browser itself and closes it when the module ends
 @pytest.fixture(scope='module')
 def browser():
     from playwright.sync_api import sync_playwright
@@ -155,7 +161,7 @@ def browser():
 
 @pytest.fixture
 def page(browser):
-    """테스트마다 쿠키가 비어 있는 새 브라우저 컨텍스트"""
+    """A new browser context with empty cookies for each test."""
     ctx = browser.new_context(locale='ko-KR')
     yield ctx.new_page()
     ctx.close()

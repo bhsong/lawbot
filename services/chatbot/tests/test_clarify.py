@@ -1,3 +1,5 @@
+"""Tests for asking a follow-up question before answering."""
+
 import json
 from types import SimpleNamespace
 

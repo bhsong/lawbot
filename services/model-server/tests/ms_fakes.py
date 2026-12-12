@@ -1,4 +1,5 @@
-# Fake embedding/rerank models and registry; no model files are needed.
+"""Fake embedding/rerank models and registry; no model files are needed."""
+
 import threading
 import time
 from pathlib import Path
@@ -8,12 +9,12 @@ import numpy as np
 from lawbot_model_server.config import ModelEntry
 from lawbot_model_server.registry import Registry
 
-TOKEN = 'test-only-model-token-0123'  # 테스트 전용 가짜 값
+TOKEN = 'test-only-model-token-0123'  # fake value for tests only
 AUTH = {'Authorization': f'Bearer {TOKEN}'}
 
 
 class Compute:
-    """모델 연산 구간 표시. 두 연산이 동시에 돌면 overlaps에 남는다 (GPU 스레드 하나 검사)"""
+    """Mark model computation spans; overlapping computations are recorded in ``overlaps`` (checks the single GPU thread)."""
 
     lock = threading.Lock()
     running = 0
@@ -36,7 +37,7 @@ class Compute:
 
 
 class FakeEmbedder:
-    """글자 해시 bag-of-chars (결정적). 받은 인자를 기록"""
+    """Bag-of-characters hash (deterministic). Records the arguments received."""
 
     delay = 0.0
 
@@ -50,12 +51,13 @@ class FakeEmbedder:
         v = np.zeros((len(texts), 8), np.float32)
         for i, t in enumerate(texts):
             for ch in t:
-                v[i, ord(ch) % 8] += 1.0 / 3  # 이진 표현이 긴 값 (base64·float 왕복 검사)
+                # value with a long binary representation (base64 and float round-trip check)
+                v[i, ord(ch) % 8] += 1.0 / 3
         return v
 
 
 class FakeReranker:
-    scores = None  # 문서별 고정 점수 (없으면 문서 길이 기준)
+    scores = None  # fixed score per document (by document length when absent)
 
     def __init__(self, path):
         self.path, self.calls = path, []

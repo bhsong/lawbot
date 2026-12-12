@@ -1,5 +1,8 @@
-# services/model-server/tests/test_ms_api.py  →  OpenAI 호환 API (가짜 모델 + FastAPI TestClient)
-# 형식은 OpenAI 공식 SDK로도 확인한다 (클라우드와 같은 코드로 쓸 수 있어야 함)
+"""OpenAI-compatible API (fake models + FastAPI TestClient).
+
+The format is also checked with the official OpenAI SDK (the same client code must work against the cloud).
+"""
+
 import asyncio
 import base64
 import json
@@ -30,11 +33,11 @@ def client(reg):
 
 
 def sdk(client):
-    """OpenAI 공식 SDK가 TestClient로 이 서버를 부른다"""
+    """The official OpenAI SDK calls this server through TestClient."""
     return openai.OpenAI(base_url='http://testserver/v1', api_key=TOKEN, http_client=client, max_retries=0)
 
 
-# ---- 인증·준비·크기 ----
+# ---- Auth, readiness and size ----
 @pytest.mark.parametrize('path', ['/health', '/v1/models'])
 def test_token_required_everywhere(client, path):
     for headers in ({}, {'Authorization': 'Bearer wrong-token-000000'}, {'Authorization': TOKEN}):
@@ -223,7 +226,7 @@ def test_embeddings_float_and_base64_exact(client, reg):
         '/v1/embeddings', headers=AUTH, json={'model': 'emb', 'input': texts, 'encoding_format': 'base64'}
     ).json()
     got = np.stack([np.frombuffer(base64.b64decode(d['embedding']), dtype='<f4') for d in b['data']])
-    assert np.array_equal(got, want)  # float32 비트 그대로
+    assert np.array_equal(got, want)  # float32 bits as is
 
 
 def test_embeddings_options_reach_encoder(client, reg):
@@ -239,7 +242,7 @@ def test_embeddings_options_reach_encoder(client, reg):
 def test_embeddings_bad_requests(client):
     for body in (
         {'model': 'emb', 'input': []},
-        {'model': 'emb', 'input': [[1, 2]]},  # 토큰 배열은 받지 않음
+        {'model': 'emb', 'input': [[1, 2]]},  # token arrays are not accepted
         {'model': 'emb', 'input': 'x', 'input_type': 'passage'},
         {'model': 'emb', 'input': 'x', 'dimensions': 4},
     ):
@@ -281,9 +284,9 @@ def test_rerank_errors(client, reg):
     assert r.status_code == 500 and r.json()['error']['code'] == 'RuntimeError'
 
 
-# ---- 모델 연산은 GPU 스레드 하나 ----
+# ---- Model computation on a single GPU thread ----
 def test_model_calls_never_overlap(reg):
-    """여러 요청이 동시에 와도 모델 연산은 겹치지 않고 한 스레드에서만 돈다 (MLX·MPS)"""
+    """Concurrent requests never overlap model computation; it runs on one thread only (MLX, MPS)."""
     FakeEmbedder.delay = 0.01
     with TestClient(api.create_app(TOKEN, reg)) as c:
 

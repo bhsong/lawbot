@@ -33,6 +33,8 @@ ABSOLUTE = re.compile(r'(\d{4})년\s*(\d{1,2})월\s*(\d{1,2})일')
 
 @dataclass(frozen=True, slots=True)
 class EffectiveSchedule:
+    """Effective dates from a supplementary provision: the default date and per-article or per-paragraph dates."""
+
     default_on: str
     scopes: dict[str, str | None]
     related_clauses: tuple[str, ...]

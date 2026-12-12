@@ -1,5 +1,8 @@
-# tests/test_manifest.py  →  법령 데이터 매니페스트 (manifest): 해시·조문 수 검사, 웹앱 시작 거부
-# 실제 data/의 조문 CSV·매니페스트를 읽기만 한다 (바꾸는 경우는 tmp_path에 복사해서)
+"""Law data manifest (manifest): hash and article count checks, and refusing web app startup.
+
+Only reads the real article CSVs and manifests in data/ (changes are made on copies in tmp_path).
+"""
+
 import json
 import shutil
 
@@ -12,9 +15,9 @@ from lawbot.paths import V4_ARTICLES
 
 
 def copy_v4(tmp_path, edit=None):
-    """v4 조문 CSV와 매니페스트를 tmp_path로 복사. edit(csv 글, 매니페스트 dict)로 바꿀 수 있음"""
+    """Copy the v4 article CSV and manifest to tmp_path; ``edit(csv text, manifest dict)`` can change them."""
     csv, m = tmp_path / V4_ARTICLES.name, json.loads(manifest.path_for(V4_ARTICLES).read_text(encoding='utf-8'))
-    data = V4_ARTICLES.read_bytes()  # 바이트 그대로 (BOM·줄바꿈이 바뀌면 해시가 달라짐)
+    data = V4_ARTICLES.read_bytes()  # bytes as is (changed BOM or newlines change the hash)
     if edit:
         data = edit(data, m)
     csv.write_bytes(data)
@@ -23,14 +26,15 @@ def copy_v4(tmp_path, edit=None):
 
 
 def one_char(data, m):
-    return data.replace('사용자는'.encode(), '사용지는'.encode(), 1)  # 본문 한 글자만 바꿈 (조문 수는 그대로)
+    # change one character of the text (article count unchanged)
+    return data.replace('사용자는'.encode(), '사용지는'.encode(), 1)
 
 
 def levels(out):
     return {level for level, _ in out}
 
 
-# ---- 레포의 매니페스트 ----
+# ---- Repo manifests ----
 @pytest.mark.parametrize('articles,version,total', [(V4_ARTICLES, 'v4', 415)])
 def test_repo_manifests_match_data(articles, version, total):
     m = manifest.load(articles)
@@ -46,7 +50,7 @@ def test_v4_manifest_contents():
     assert m['trained_on'] == {'embedding': 'v4', 'fast_lora': 'v4'}
 
 
-# ---- 불일치 ----
+# ---- Mismatches ----
 def test_hash_mismatch(tmp_path):
     csv = copy_v4(tmp_path, one_char)
     out = manifest.verify(csv, manifest.load(csv))
@@ -95,7 +99,7 @@ def test_missing_manifest_only_warns(tmp_path, capsys):
     out = capsys.readouterr().out
     assert '경고' in out and '매니페스트' in out
     (tmp_path / manifest.NAME).write_text(json.dumps({'articles_file': 'other.csv'}), encoding='utf-8')
-    assert manifest.load(csv) is None  # 다른 CSV를 설명하는 매니페스트는 적용하지 않음
+    assert manifest.load(csv) is None  # a manifest describing another CSV is not applied
 
 
 # ---- check_deploy ----
@@ -115,7 +119,7 @@ def test_check_deploy_warns_without_manifest(env, tmp_path):
     assert any(lv == 'WARN' and '매니페스트 없음' in m for lv, m in out)
 
 
-# ---- 웹앱 시작 (load_app) ----
+# ---- Web app startup (load_app) ----
 def test_load_app_refuses_changed_csv(env, tmp_path):
     env.setattr(service, 'Retriever', FakeRetriever)
     env.setattr(service, 'LLM', FakeLLM)
@@ -124,14 +128,16 @@ def test_load_app_refuses_changed_csv(env, tmp_path):
     FakeRetriever.created = 0
     with pytest.raises(RuntimeError, match='매니페스트와 다릅니다'):
         service.load_app()
-    assert FakeRetriever.created == 0  # 모델 서버에 접속·인덱스를 만들기 전에 거부
+    assert FakeRetriever.created == 0  # rejected before connecting to the model server and building the index
     env.setenv('LAWBOT_V4_ARTICLES', str(copy_v4(tmp_path)))
     assert service.load_app().profile.name == 'v4'
 
 
 def test_decree_csv_kinds():
-    """812조문 CSV(kind 열: 법률·시행령·시행규칙)는 같은 폴더의 manifest_decree.json이 설명한다 (하위법령 첨부)
-    기존 manifest.json은 그대로 415조문 CSV를 설명한다"""
+    """The 812-article CSV (kind column: law, decree, rule) is described by manifest_decree.json in the same folder (decree attachment).
+
+    The existing manifest.json still describes the 415-article CSV.
+    """
     import pandas as pd
 
     decree = V4_ARTICLES.with_name('law_articles_v4_decree.csv')
@@ -144,20 +150,20 @@ def test_decree_csv_kinds():
     by_kind = live['kind'].value_counts().to_dict()
     assert by_kind == m['articles_by_kind'] == {'법률': 415, '시행령': 273, '시행규칙': 124}
     assert (m['articles_total'], m['dataset_version'], m['reference_date']) == (812, 'v4-decree', '2026-10-20')
-    assert m['trained_on'] == {'embedding': 'v4', 'fast_lora': 'v4'}  # 임베딩·4B는 다시 학습하지 않음
+    assert m['trained_on'] == {'embedding': 'v4', 'fast_lora': 'v4'}  # the embedding model and 4B are not retrained
     assert levels(manifest.verify(decree, m)) == {'OK'}
     assert (
         manifest.kinds_text(m) == '법률 415 · 시행령 273 · 시행규칙 124'
         and manifest.kinds_text(manifest.load(V4_ARTICLES)) == ''
     )
-    bad = m | {'articles_by_kind': {'법률': 812}}  # v4 매니페스트를 그대로 복사한 경우
+    bad = m | {'articles_by_kind': {'법률': 812}}  # when the v4 manifest is copied as is
     assert any('종류별' in msg for lv, msg in manifest.verify(decree, bad) if lv == 'FAIL')
     bad = m | {'articles_total': 415}
     assert any('비삭제' in msg for lv, msg in manifest.verify(decree, bad) if lv == 'FAIL')
 
 
 def test_manifest_extra_files(tmp_path):
-    """폴더의 manifest_*.json 중 articles_file이 맞는 것. 같은 CSV를 설명하는 매니페스트가 둘이면 오류"""
+    """Pick the manifest_*.json in the folder whose articles_file matches; two manifests for the same CSV are an error."""
     import json
 
     import pytest

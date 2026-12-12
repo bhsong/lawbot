@@ -38,6 +38,7 @@ def ts_type(schema):
 
 
 def generate():
+    """Generate TypeScript types for the frontend from the public API's pydantic models."""
     schemas = {}
     for model in (
         CalendarIndex,

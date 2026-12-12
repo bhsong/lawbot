@@ -1,4 +1,5 @@
-# Configuration, resident models, startup checks and authenticated HTTP integration.
+"""Configuration, resident models, startup checks and authenticated HTTP integration."""
+
 import contextlib
 import threading
 import time
@@ -15,14 +16,14 @@ from .ms_fakes import AUTH, ENTRIES, TOKEN, FakeEmbedder, FakeReranker, registry
 
 
 def set_minimal(env, **extra):
-    env.setenv('LAWBOT_MODEL_SERVER_PORT', '65535')  # 의미 없는 경계값 (테스트에 실제 포트를 쓰지 않음)
+    env.setenv('LAWBOT_MODEL_SERVER_PORT', '65535')  # arbitrary boundary value (tests never use a real port)
     env.setenv('LAWBOT_MODEL_TOKEN', TOKEN)
     env.setenv('LAWBOT_SERVE_EMBEDDING', 'lawbot-emb-v4=models/v4/emb_v4_fp16')
     for k, v in extra.items():
         env.setenv(k, v)
 
 
-# ---- 설정 ----
+# ---- Settings ----
 def test_config_minimal(ms_env):
     set_minimal(ms_env, LAWBOT_SERVE_RERANK='lawbot-rerank-v4=/abs/rerank')
     c = config.load()
@@ -67,7 +68,7 @@ def test_host_is_fixed():
     assert s.config.host == '127.0.0.1' and s.config.access_log is False
 
 
-# ---- 레지스트리 ----
+# ---- Registry ----
 def test_registry_resident_models_and_kinds():
     loads = []
     reg = registry(loads=loads)
@@ -102,7 +103,7 @@ def test_load_models_sets_registry():
     assert all(app.state.registry.is_loaded(entry.id) for entry in ENTRIES)
 
 
-# ---- 점검 (모델 없이) ----
+# ---- Checks (without models) ----
 def test_check_reports_missing(ms_env, tmp_path):
     good = tmp_path / 'rerank'
     good.mkdir()

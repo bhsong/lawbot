@@ -11,6 +11,7 @@ import { TurnView } from './components/TurnView'
 import type { Config, Feedback, Turn } from './types'
 import { useChatStream } from './useChatStream'
 
+/** Chatbot app: login check, then the chat screen or the admin screen. */
 export default function App() {
   const [state, setState] = useState<'checking' | 'out' | 'in'>('checking')
   const [admin, setAdmin] = useState(false)

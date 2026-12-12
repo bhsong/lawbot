@@ -1,5 +1,5 @@
-# services/model-server/tests/test_ms_revision.py  →  모델 폴더 지문(revision)·서버 git 커밋 (모델 파일 불필요)
-# 설계: docs/archives/e2e-playwright.md 5-1절
+"""Model folder fingerprint (revision) and server git commit (no model files needed)."""
+
 import subprocess
 from pathlib import Path
 
@@ -11,7 +11,7 @@ from lawbot_model_server.registry import Registry
 
 from .ms_fakes import AUTH, TOKEN, FakeEmbedder, FakeReranker
 
-BIG = 3 * revision.EDGE  # 앞뒤 1MB 사이에 읽지 않는 가운데가 있는 크기
+BIG = 3 * revision.EDGE  # a size with an unread middle between the first and last 1 MB
 
 
 def model_dir(tmp_path, name='m'):
@@ -22,7 +22,7 @@ def model_dir(tmp_path, name='m'):
     return d
 
 
-# ---- 폴더 지문 ----
+# ---- Folder fingerprint ----
 def test_same_folder_same_value(tmp_path):
     d = model_dir(tmp_path)
     v = revision.fingerprint(d)
@@ -32,7 +32,7 @@ def test_same_folder_same_value(tmp_path):
 
 def test_copy_has_same_value(tmp_path):
     a, b = model_dir(tmp_path, 'a'), model_dir(tmp_path, 'b')
-    assert revision.fingerprint(a) == revision.fingerprint(b)  # 경로는 폴더 기준 상대 경로
+    assert revision.fingerprint(a) == revision.fingerprint(b)  # paths are relative to the folder
 
 
 def test_content_change_at_edges_changes_value(tmp_path):
@@ -65,7 +65,7 @@ def test_hidden_files_ignored(tmp_path):
 
 def test_missing_folder_is_none(tmp_path):
     assert revision.fingerprint(tmp_path / 'none') is None
-    assert revision.fingerprint(None) is None  # 경로 없는 항목 (테스트 대역)
+    assert revision.fingerprint(None) is None  # entry without a path (test stand-in)
 
 
 # ---- /v1/models·/health ----
@@ -84,7 +84,7 @@ def test_models_listing_has_revision(tmp_path):
     with TestClient(api.create_app(TOKEN, registry_with(d))) as c:
         data = {m['id']: m for m in c.get('/v1/models', headers=AUTH).json()['data']}
     assert data['rr']['revision'] == revision.fingerprint(d)
-    assert data['emb']['revision'] is None  # 폴더 없음 (가짜 모델)
+    assert data['emb']['revision'] is None  # no folder (fake model)
 
 
 def test_health_has_commit(tmp_path):
@@ -92,7 +92,7 @@ def test_health_has_commit(tmp_path):
         assert c.get('/health', headers=AUTH).json() == {'ready': True, 'commit': 'abc+dirty'}
 
 
-# ---- git 커밋 ----
+# ---- git commit ----
 def git(cwd, *args):
     subprocess.run(['git', '-C', str(cwd), *args], check=True, capture_output=True)
 

@@ -1,3 +1,5 @@
+"""Tests for recording consultation traces with redaction."""
+
 import base64
 import gzip
 import hashlib

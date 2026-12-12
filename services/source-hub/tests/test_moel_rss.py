@@ -1,3 +1,5 @@
+"""Tests for collecting Ministry of Employment and Labor RSS feeds."""
+
 import json
 import sqlite3
 from datetime import UTC, datetime, timedelta

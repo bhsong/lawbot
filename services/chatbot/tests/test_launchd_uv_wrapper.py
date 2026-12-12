@@ -1,3 +1,5 @@
+"""Tests for the launchd templates and the lawbot-uv wrapper script."""
+
 import os
 import plistlib
 import subprocess

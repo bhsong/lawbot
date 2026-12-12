@@ -30,6 +30,7 @@ HOME = {
 
 
 def law_news(database: Path, names: list[str], as_of: date | None = None) -> tuple[list[NewsItem], str | None]:
+    """Return recent law change news for the given law names and the collection time."""
     with read_database(database) as conn:
         conn.execute('BEGIN')
         stamp = conn.execute('SELECT collected_at FROM collection_status WHERE id=1').fetchone()
@@ -89,6 +90,7 @@ def response(
     now: datetime | None = None,
     use_law_feed: bool = True,
 ) -> dict:
+    """Return the news response for an agency from the snapshot file, with the file's state."""
     result = {'agency': agency, 'officialHome': HOME[agency]}
     if agency == 'hometax':
         return result | {'state': 'link_only', 'navigation': '전체메뉴 → 기타 → 고객센터 → 자료실'}
@@ -137,6 +139,7 @@ def from_snapshot(
     now: datetime | None = None,
     use_law_feed: bool = True,
 ) -> dict:
+    """Return the news response for an agency from a validated snapshot."""
     result = {'agency': agency, 'officialHome': HOME[agency]}
     if agency == 'hometax':
         return result | {'state': 'link_only', 'navigation': '전체메뉴 → 기타 → 고객센터 → 자료실'}

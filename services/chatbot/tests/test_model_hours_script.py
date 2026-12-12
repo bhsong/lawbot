@@ -1,3 +1,5 @@
+"""Tests for the script that starts and stops the model servers based on recent use."""
+
 import os
 import plistlib
 import subprocess

@@ -1,4 +1,4 @@
-"""실행기(실패 격리·요약·collector_failing)와 CLI·replay."""
+"""Runner (failure isolation, summary, collector_failing), CLI and replay."""
 
 import json
 
@@ -54,7 +54,8 @@ def test_only_runs_one_collector_and_skips_streak(tmp_path):
     mon = make_monitor(tmp_path, make_config(), collectors=[BrokenCollector(), OkCollector()])
     mon.collect()
     mon.collect()
-    assert mon.collect(only='ok_source').ok == ['ok_source']  # 실행 안 한 수집기는 연속 실패를 끊지도 늘리지도 않음
+    # a collector that did not run neither breaks nor extends a failure streak
+    assert mon.collect(only='ok_source').ok == ['ok_source']
     assert len(mon.collect().events) == 1
     with pytest.raises(ValueError, match='없는 수집기'):
         mon.collect(only='nope')
@@ -93,7 +94,7 @@ def test_replay_writes_separately_without_state(tmp_path, legalize):
 
 
 def test_replay_folder_uses_resolved_commits(tmp_path, legalize):
-    """--from 'abc^'처럼 이름으로 줘도 폴더 이름은 실제 커밋 해시 앞 8자리."""
+    """Even when given by name, like --from 'abc^', the folder name uses the first 8 characters of the actual commit hash."""
     first = legalize.head()
     second = legalize.commit({LAW_PATH: law_md('근로기준법', {'제1조 (목적)': 'v2'})}, '개정 1')
     mon = make_monitor(tmp_path, make_config(legalize, laws=[{'name': '근로기준법', 'category': 1}]))
@@ -102,7 +103,8 @@ def test_replay_folder_uses_resolved_commits(tmp_path, legalize):
 
 
 def test_cli_end_to_end(tmp_path, legalize, capsys, monkeypatch):
-    monkeypatch.setenv('LAW_OC', 'TESTOC77')  # 실제 .env에 기대지 않음 (머리말에 법령MST가 없어 호출은 없음)
+    # does not depend on the real .env (no law MST in front matter, so no calls)
+    monkeypatch.setenv('LAW_OC', 'TESTOC77')
     cfg = tmp_path / 'targets.yaml'
     cfg.write_text(
         f'repos: {{legalize-kr: "{legalize.url}", admrule-kr: "file:///none"}}\n'
@@ -116,11 +118,11 @@ def test_cli_end_to_end(tmp_path, legalize, capsys, monkeypatch):
     legalize.commit({LAW_PATH: law_md('근로기준법', {'제1조 (목적)': 'v2'})}, '개정')
     assert cli.main([*base, 'collect', '--only', 'legalize_law']) == 0
     assert 'collectors=1 ok=1 failed=0 events=1' in capsys.readouterr().out
-    # 모든 수집기 실행: legalize_admrule은 기준점이 없어 실행 전에 거부 (종료 코드 2)
+    # run all collectors: legalize_admrule has no baseline and is refused before running (exit code 2)
     assert cli.main([*base, 'collect']) == 2
 
 
-# ---- 실행 잠금 (launchd 실행과 수동 실행이 겹치지 않게) ----
+# ---- Run lock (launchd and manual runs never overlap) ----
 def test_second_run_is_refused_while_locked(tmp_path, capsys):
     from law_monitor.lock import AlreadyRunning, run_lock
     from law_monitor.paths import Paths
@@ -139,9 +141,9 @@ def test_second_run_is_refused_while_locked(tmp_path, capsys):
         with pytest.raises(AlreadyRunning):
             with run_lock(Paths(home)):
                 pass
-    with run_lock(Paths(home)):  # 끝나면 다시 잡을 수 있음
+    with run_lock(Paths(home)):  # can be taken again once finished
         pass
-    assert not (home / 'data' / 'state.db').exists()  # 잠금에 막힌 실행은 상태 DB도 열지 않음
+    assert not (home / 'data' / 'state.db').exists()  # a run blocked by the lock does not even open the state DB
 
 
 def test_lock_released_when_process_dies(tmp_path):
@@ -164,5 +166,5 @@ def test_lock_released_when_process_dies(tmp_path):
     finally:
         if p.poll() is None:
             p.kill()
-    with run_lock(Paths(home)):  # 죽은 프로세스의 잠금은 OS가 풀어 줌 (flock)
+    with run_lock(Paths(home)):  # the OS releases a dead process's lock (flock)
         pass

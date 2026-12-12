@@ -6,10 +6,12 @@ import { demoHolds, loadDemo } from './demo'
 
 const COLLECTION_MAX_AGE_MS = 48 * 60 * 60 * 1000
 
+/** Load the detail of one article change. */
 export function loadChange(id: string, signal: AbortSignal): Promise<CalendarChange> {
   return readData<PublicDetail>(signal, 'law-changes', id)
 }
 
+/** Load one page of held changes. */
 export async function loadHolds(page: number, signal: AbortSignal, demo = false): Promise<HoldPage> {
   if (import.meta.env.DEV && demo) {
     return demoHolds(page, signal)
@@ -20,6 +22,7 @@ export async function loadHolds(page: number, signal: AbortSignal, demo = false)
   return { ...result, items: result.items.slice((page - 1) * page_size, page * page_size), page, page_size }
 }
 
+/** Load a month of law changes and the collection status (demo data in development). */
 export async function loadCalendar(month: string, signal: AbortSignal, includeTax = false): Promise<CalendarSnapshot> {
   if (import.meta.env.DEV && isDemoMode()) {
     return loadDemo(month, signal)
@@ -48,6 +51,7 @@ export async function loadCalendar(month: string, signal: AbortSignal, includeTa
   return { changes: changes.items, counts: calendar.days, tax, forms, demo: false, ...status }
 }
 
+/** Load a month of law changes with the tax schedule. */
 export function loadCalendarWithTax(month: string, signal: AbortSignal) {
   return loadCalendar(month, signal, true)
 }

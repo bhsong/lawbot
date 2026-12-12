@@ -95,6 +95,7 @@ function NewsContent({ agency }: { agency: Agency }) {
   </>
 }
 
+/** Latest official news per agency (law.go.kr, labor, economy and finance, tax and Hometax), one panel open at a time. */
 export default function AgencyNews() {
   const [active, setActive] = useState<Agency | null>(null)
   const region = useRef<HTMLElement>(null)

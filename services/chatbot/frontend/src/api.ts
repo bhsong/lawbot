@@ -1,6 +1,7 @@
 import { sseParser } from './sse'
 import type { Config } from './types'
 
+/** Chat API error with the HTTP status. */
 export class ApiError extends Error {
   constructor(
     readonly status: number,

@@ -50,10 +50,12 @@ def load_config() -> LLMConfig | None:
 
 
 class ChatClient:
+    """Chat completion client for the summary step, using the OpenAI-compatible generation server."""
+
     def __init__(self, config: LLMConfig, http: HttpClient | None = None):
         self.config = config
-        # 27B가 긴 프롬프트를 처리하는 시간 + 챗봇 요청 뒤에 줄 서는 시간
-        self.http = http or HttpClient(timeout=300, retries=3, min_interval=0, backoff=5)  # 시도 3번 = 재시도 2회
+        # time for the 27B to process a long prompt + time queued behind chatbot requests
+        self.http = http or HttpClient(timeout=300, retries=3, min_interval=0, backoff=5)  # 3 attempts = 2 retries
 
     @property
     def model(self) -> str:
@@ -74,6 +76,7 @@ class ChatClient:
             yield
 
     def complete(self, system: str, user: str, *, max_tokens: int = 800) -> Completion:
+        """Return one non-streaming completion (temperature 0, thinking off); raise LLMError on failure."""
         body = {
             'model': self.config.model,
             'messages': [{'role': 'system', 'content': system}, {'role': 'user', 'content': user}],

@@ -33,6 +33,7 @@ class Decision(BaseModel):
 
 
 def inspect_event(database: Path, event_id: str) -> dict:
+    """Return an imported event with its article changes and the source event and files."""
     with read_database(database) as conn:
         event = conn.execute(
             'SELECT e.*,s.snapshot_id FROM change_events e JOIN event_sources s ON s.event_id=e.id WHERE e.id=?',

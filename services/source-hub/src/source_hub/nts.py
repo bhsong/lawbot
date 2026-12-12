@@ -42,6 +42,8 @@ CHANNELS = {
 
 
 class BoardParser(HTMLParser):
+    """Parse a National Tax Service board list page into articles."""
+
     def __init__(self, menu: int):
         super().__init__()
         self.menu = menu
@@ -109,6 +111,8 @@ def parse_board(data: bytes, menu: int) -> list[Article]:
 
 
 class GuideParser(HTMLParser):
+    """Parse the attachment links of a National Tax Service guide page into articles."""
+
     def __init__(self, topic: str):
         super().__init__()
         self.topic = topic
@@ -268,6 +272,7 @@ def collect(
     reconcile: bool = False,
     plan: dict | None = None,
 ) -> dict:
+    """Collect one National Tax Service board or guide page, checking robots.txt first."""
     path = CHANNELS[source_id]
     source, version, outcome = collector.source_plan(registry, source_id, 'nts', 'html', HOST + path, plan=plan)
     if source is None:

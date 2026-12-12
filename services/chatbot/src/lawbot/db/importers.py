@@ -1,3 +1,5 @@
+"""Run prepared imports and verify that exports reproduce their source files."""
+
 from collections.abc import Callable
 from pathlib import Path
 from sqlite3 import Connection

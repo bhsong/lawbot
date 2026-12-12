@@ -4,8 +4,10 @@ import { DataUnavailable, readData, readIndex } from '../site-data'
 export type ErpLoader = (signal: AbortSignal) => Promise<ErpUpdates>
 export type ErpRuleLoader = (asOf: string, signal: AbortSignal) => Promise<ErpRules>
 
+/** Load the approved ERP items. */
 export const loadErp: ErpLoader = (signal) => readData(signal, 'erp-updates')
 
+/** Load the latest ERP rule snapshot dated on or before `asOf`. */
 export const loadErpRules: ErpRuleLoader = async (asOf, signal) => {
   const { erpRuleDates } = await readIndex(signal)
   for (const date of erpRuleDates.filter(date => date <= asOf).sort().reverse()) {

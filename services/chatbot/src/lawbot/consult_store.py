@@ -281,6 +281,7 @@ def _response(call: Call, redactor: Redactor, counts: Counter[str]):
 
 
 def save(db: Path, trace: Consultation, redactor: Redactor) -> None:
+    """Store a finished consultation with its steps and model calls, redacting personal data first."""
     total: Counter[str] = Counter()
     question = redactor.data(trace.question, total)
     answer_shown = redactor.data(trace.answer_shown, total)

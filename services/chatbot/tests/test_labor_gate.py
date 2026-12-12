@@ -1,3 +1,5 @@
+"""Tests for the gate that sends labor calculation questions to the calculators."""
+
 import json
 from pathlib import Path
 

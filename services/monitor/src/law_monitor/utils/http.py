@@ -1,6 +1,6 @@
-"""공통 HTTP 클라이언트 (원 계획서 5.6): 타임아웃 30초, 최대 3회 재시도(지수 백오프), 요청 사이 0.5초 이상.
+"""Shared HTTP client: 30 s timeout, up to 3 retries (exponential backoff), at least 0.5 s between requests.
 
-오류 메시지에는 인증키를 넣지 않는다: URL의 MASK_PARAMS 값은 ***로 바꿔 적는다.
+Error messages never include the API key: values of MASK_PARAMS in URLs are replaced with ***.
 """
 
 import time
@@ -27,10 +27,12 @@ def masked_url(url: str, params: dict | None = None) -> str:
     for key in MASK_PARAMS:
         if key in full.params:
             full = full.copy_set_param(key, '***')
-    return str(full).replace('%2A%2A%2A', '***')  # 인코딩된 *** 를 읽기 쉽게
+    return str(full).replace('%2A%2A%2A', '***')  # make the encoded *** readable
 
 
 class HttpClient:
+    """HTTP client with a request interval, retries with backoff and URL checks for redirects."""
+
     def __init__(
         self,
         *,
@@ -63,7 +65,7 @@ class HttpClient:
         return self.request('GET', url, params=params, validate_url=validate_url)
 
     def post(self, url: str, *, json: dict, headers: dict | None = None) -> httpx.Response:
-        """헤더(토큰)는 오류 메시지에 넣지 않는다."""
+        """Headers (tokens) are never included in error messages."""
         return self.request('POST', url, json=json, headers=headers)
 
     def _send_checked(self, request: httpx.Request, validate_url: Callable[[httpx.URL], None]) -> httpx.Response:
@@ -88,6 +90,7 @@ class HttpClient:
         headers=None,
         validate_url: Callable[[httpx.URL], None] | None = None,
     ) -> httpx.Response:
+        """Send a request with retries on transient errors; ``validate_url`` checks every redirect target."""
         shown = masked_url(url, params)
 
         def once() -> httpx.Response:

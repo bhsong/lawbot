@@ -1,6 +1,9 @@
-# Opt-in real-model browser E2E against separately configured generation and embedding/rerank servers.
-# Never run this suite without approval. Configuration comes only from the supplied environment.
-# Revisions are captured before and after the run; generation has no loaded/type fields.
+"""Opt-in real-model browser E2E against separately configured generation and embedding/rerank servers.
+
+Never run this suite without approval. Configuration comes only from the supplied environment.
+Revisions are captured before and after the run; generation has no loaded/type fields.
+"""
+
 import asyncio
 import csv
 import datetime
@@ -27,8 +30,8 @@ from lawbot_model_server import revision
 pytestmark = pytest.mark.e2e_live
 
 ANSWER_TIMEOUT = 180_000
-UPDATE_WINDOW = (datetime.time(6, 20), datetime.time(6, 50))  # 조문 자동 갱신(06:30) 앞뒤
-CITATION = re.compile(r'\S+ 제\d+조')  # 근거 조문 형식 '법령명 제N조'
+UPDATE_WINDOW = (datetime.time(6, 20), datetime.time(6, 50))  # around the automatic article update (06:30)
+CITATION = re.compile(r'\S+ 제\d+조')  # citation format '법령명 제N조'
 LOCAL = ('LAWBOT_PORT', 'LAWBOT_REQUEST_LOG', 'LAWBOT_FEEDBACK', 'LAWBOT_FEEDBACK_DIR', 'LAWBOT_INSTANCE')
 
 
@@ -40,8 +43,8 @@ def first_row(path, keep=lambda r: True):
 # Keep the labor smoke question independent of the cards on the start screen.
 SCENARIOS = {
     'labor': '해고 예고 없이 갑자기 해고되면 어떻게 하나요?',
-    'out_of_scope': first_row('data/oos_eval.csv', lambda r: r['category'] == 'other_law')['question'],  # 범위 밖
-    'decree': first_row('data/v4/decree_ctx_val200.csv')['question'],  # 시행령·시행규칙 단계가 도는 질문 (Pro)
+    'out_of_scope': first_row('data/oos_eval.csv', lambda r: r['category'] == 'other_law')['question'],  # out of scope
+    'decree': first_row('data/v4/decree_ctx_val200.csv')['question'],  # a question that runs the decree stage (Pro)
 }
 
 
@@ -80,7 +83,7 @@ class Live:
             raise ReadinessError(role, type(exc).__name__) from None
 
     def preflight(self, now=None):
-        """질문을 보내기 전 확인. 문제가 있으면 이유 목록 (비어 있으면 통과)"""
+        """Checks before sending a question. Returns a list of reasons (empty means pass)."""
         now = now or datetime.datetime.now(ZoneInfo('Asia/Seoul')).time()
         if UPDATE_WINDOW[0] <= now <= UPDATE_WINDOW[1]:
             return [f'조문 자동 갱신 시간대({UPDATE_WINDOW[0]:%H:%M}–{UPDATE_WINDOW[1]:%H:%M})']
@@ -133,7 +136,7 @@ class Live:
         return reasons
 
     def config(self):
-        """실행 구성 (비밀값 제외). 시작 전·후를 비교해 다르면 결과 무효"""
+        """Run configuration (without secrets). If it differs between start and end, the result is invalid."""
         health, models = self.get('/health'), self.get('/v1/models')['data']
         external = endpoint(self.env)[2]
         generation_models = [] if external else self.get('/models', generation=True)['data']
@@ -174,7 +177,7 @@ class Live:
 
 
 def comparable(cfg):
-    """시작 전·후 비교: 상주 여부(loaded)는 운영 사용으로 바뀔 수 있어 뺀다"""
+    """Compare before and after; residency (loaded) is excluded because production use can change it."""
     return cfg | {'models': [{k: v for k, v in m.items() if k != 'loaded'} for m in cfg['models']]}
 
 
@@ -213,13 +216,13 @@ def live(tmp_path_factory):
 
 @pytest.fixture
 def ui(live, page, request):
-    """실패하면 진단 산출물을 results/e2e_live/에 남긴다 (테스트 결과는 정리 단계에서야 알 수 있음)"""
+    """On failure, keep diagnostics in results/e2e_live/ (the test outcome is known only at teardown)."""
     yield page
     e2e.keep_on_failure(request, 'e2e_live', live.logs(), page)
 
 
 def run_scenario(live, page, name):
-    """질문 하나: 로그인 → 질문 → 끝날 때까지 → 계약 확인. 결과를 live.results에 남긴다"""
+    """One question: log in -> ask -> wait until done -> check the contract. Results go to live.results."""
     before = len(e2e.request_log(live.request_log))
     row = {'question': SCENARIOS[name], 'passed': False}
     live.results[name] = row
@@ -235,15 +238,16 @@ def run_scenario(live, page, name):
     log = logs[0]
     row.update({k: log.get(k) for k in ('status', 'error_type', 'total_ms', 'ttft_ms', 'n_decree', 'refused')})
     row.update(answer=text, sources=[c.inner_text() for c in e2e.sources(page).get_by_test_id('source-card').all()])
-    assert text.strip() and not text.startswith('⏳'), text  # 스트리밍이 끝나고 비어 있지 않은 답
+    assert text.strip() and not text.startswith('⏳'), text  # streaming finished with a non-empty answer
     assert (log['mode'], log['status'], log['error_type']) == ('api', 'ok', None), log
-    assert len(e2e.law_cards(page)) == 3, src  # 법률 조문 카드 3개
+    assert len(e2e.law_cards(page)) == 3, src  # three law article cards
     for part in ('검색', '리랭킹', '첫 토큰', '완료'):
         assert part in st, (part, st)
     if name != 'out_of_scope':
-        assert CITATION.search(text), text  # 근거 조문 형식 (맞는 조문인지는 품질 평가)
+        # citation format (whether the article is right is a quality evaluation matter)
+        assert CITATION.search(text), text
     if name == 'decree':
-        assert '시행령·시행규칙' in st, st  # 하위법령 단계가 돌았음 (몇 개 붙었는지는 n_decree로 기록만)
+        assert '시행령·시행규칙' in st, st  # the decree stage ran (how many were attached is only recorded as n_decree)
     row['passed'] = True
 
 

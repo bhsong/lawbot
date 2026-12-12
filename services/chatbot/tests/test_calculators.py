@@ -1,3 +1,5 @@
+"""Tests for the tax calculators against hand-calculated results."""
+
 import csv
 import hashlib
 from pathlib import Path
@@ -14,24 +16,24 @@ YEAR = 2026
 @pytest.mark.parametrize(
     'extra,expected',
     [
-        # §59-4(2), 시행령 §118-5(1): (300만 − 100만 − 150만) × 15% = 75,000원.
+        # §59-4(2), Decree §118-5(1): (3,000,000 − 1,000,000 − 1,500,000) × 15% = 75,000 KRW.
         ({'medical_expenses': '300만 원', 'insurance_reimbursement': '100만 원'}, 75_000),
-        # §59-4(2)1: 의료비와 총급여 × 3%가 같은 경계.
+        # §59-4(2)1: boundary where medical expenses equal total salary × 3%.
         ({'medical_expenses': '150만원'}, 0),
-        # 시행령 §118-5(1): 실손보험금으로 전액 보전하면 직접 부담 0원.
+        # Decree §118-5(1): fully reimbursed by indemnity insurance, so the out-of-pocket amount is 0 KRW.
         ({'medical_expenses': '300만원', 'insurance_reimbursement': '300만원'}, 0),
-        # §59-4(2)1: min(1200만 − 150만, 700만) × 15%.
+        # §59-4(2)1: min(12,000,000 − 1,500,000, 7,000,000) × 15%.
         ({'medical_expenses': '1200만원', 'medical_category': '일반 부양가족'}, 1_050_000),
-        # §59-4(2)2가: (1200만 − 150만) × 15%, 본인은 700만 원 한도 없음.
+        # §59-4(2)2가: (12,000,000 − 1,500,000) × 15%; no 7,000,000 KRW cap for the taxpayer.
         ({'medical_expenses': '1200만원', 'medical_category': '본인'}, 1_575_000),
-        # §59-4(2)2다: 70세 부양가족, (1000만 − 150만) × 15%.
+        # §59-4(2)2다: dependent aged 70, (10,000,000 − 1,500,000) × 15%.
         ({'medical_expenses': '1000만원', 'medical_category': '70세'}, 1_275_000),
-        # §59-4(2)4 및 시행령 §118-5(6): (500만 − 50만 − 150만) × 30%.
+        # §59-4(2)4 and Decree §118-5(6): (5,000,000 − 500,000 − 1,500,000) × 30%.
         ({'medical_expenses': '500만원', 'medical_category': '난임시술', 'insurance_reimbursement': '50만원'}, 900_000),
-        # §59-4(2)3 및 시행령 §118-5(5): (400만 − 150만) × 20%.
+        # §59-4(2)3 and Decree §118-5(5): (4,000,000 − 1,500,000) × 20%.
         ({'medical_expenses': '400만원', 'medical_category': '미숙아', 'insurance_reimbursement': '0원'}, 500_000),
-        # §59-4(2)1→2→3→4: 문턱 150만은 일반 80만, 본인 30만, 미숙아 40만을 소진.
-        # 남은 미숙아 20만 × 20% + 난임 100만 × 30% = 34만.
+        # §59-4(2)1→2→3→4: the 1,500,000 threshold uses up general 800,000, self 300,000 and premature infant 400,000.
+        # remaining premature infant 200,000 × 20% + infertility 1,000,000 × 30% = 340,000.
         (
             {
                 'general_expenses': '80만원',
@@ -41,8 +43,8 @@ YEAR = 2026
             },
             340_000,
         ),
-        # §59-4(2)1→2→3→4: 일반 min(1000만 − 150만, 700만) × 15%,
-        # 본인 400만 × 15%, 미숙아 100만 × 20%, 난임 50만 × 30%의 합은 200만.
+        # §59-4(2)1→2→3→4: general min(10,000,000 − 1,500,000, 7,000,000) × 15%,
+        # self 4,000,000 × 15%, premature infant 1,000,000 × 20% and infertility 500,000 × 30% sum to 2,000,000.
         (
             {
                 'general_expenses': '1000만원',
@@ -52,16 +54,16 @@ YEAR = 2026
             },
             2_000_000,
         ),
-        # §59-4(2)1,2: 일반·본인 모두 15%, 700만원 한도 미도달. (170만 − 10만 − 150만) × 15%.
+        # §59-4(2)1,2: general and self both 15%, below the 7,000,000 KRW cap. (1,700,000 − 100,000 − 1,500,000) × 15%.
         ({'general_expenses': '80만원', 'unlimited_expenses': '90만원', 'insurance_reimbursement': '10만원'}, 15_000),
-        # §59-4(2)1,4: 배분과 무관하게 전체 순지출 140만이 문턱 150만보다 작다.
+        # §59-4(2)1,4: whatever the allocation, total net spending of 1,400,000 is below the 1,500,000 threshold.
         ({'general_expenses': '70만원', 'infertility_expenses': '80만원', 'insurance_reimbursement': '10만원'}, 0),
-        # 시행령 §118-5(1): 명시된 차감 후 금액에서 보험금을 다시 빼지 않는다.
+        # Decree §118-5(1): insurance payouts are not subtracted again from an amount stated after deduction.
         ({'net_medical_expenses': '200만원', 'insurance_reimbursement': '100만원'}, 75_000),
-        # §59-4(2)2나: 과세기간 개시일 현재 6세 이하는 한도 없음.
+        # §59-4(2)2나: no cap for children aged 6 or under at the start of the tax period.
         ({'medical_expenses': '1200만원', 'medical_category': '6세 이하'}, 1_575_000),
-        # §59-4(2)1,4 및 시행령 §118-5(1): (100만 − 30만) 일반, (160만 − 10만) 난임.
-        # 150만 문턱의 나머지 80만을 난임에서 차감하면 (150만 − 80만) × 30%.
+        # §59-4(2)1,4 and Decree §118-5(1): general (1,000,000 − 300,000), infertility (1,600,000 − 100,000).
+        # subtracting the remaining 800,000 of the 1,500,000 threshold from infertility gives (1,500,000 − 800,000) × 30%.
         (
             {
                 'general_expenses': '100만원',
@@ -83,51 +85,51 @@ def test_medical_credit_hand_calculated(extra, expected):
 @pytest.mark.parametrize(
     'pay,extra,national,local',
     [
-        # §47 70% (350만), §50 150만을 빼면 과표 0, 결정세액 0.
+        # §47 70% (3,500,000); after §50 1,500,000 the tax base is 0 and the determined tax 0.
         ('500만원', {}, 0, 0),
-        # §47 350만 + 500만 × 40% = 550만. §55 과표 300만 × 6% = 18만.
-        # §59 99,000원과 §59-4(9) 13만원 공제 후 0원.
+        # §47 3,500,000 + 5,000,000 × 40% = 5,500,000. §55 tax base 3,000,000 × 6% = 180,000.
+        # 0 KRW after the §59 99,000 KRW and §59-4(9) 130,000 KRW credits.
         ('1000만원', {}, 0, 0),
-        # §47 750만, §50 150만. §55 600만 × 6% = 36만, §59 19.8만, §59-4(9) 13만.
+        # §47 7,500,000, §50 1,500,000. §55 6,000,000 × 6% = 360,000, §59 198,000, §59-4(9) 130,000.
         ('1500만원', {}, 32_000, 3_200),
-        # §47 825만, §50 150만. §55 1025만 × 6% = 615,000 − §59 338,250 − 표준 130,000.
+        # §47 8,250,000, §50 1,500,000. §55 10,250,000 × 6% = 615,000 − §59 338,250 − standard 130,000.
         ('2000만원', {}, 146_750, 14_675),
-        # §51-3 연금 100만. §55 과표 925만 × 6% = 555,000 − §59 305,250 − 표준 130,000.
+        # §51-3 pension 1,000,000. §55 tax base 9,250,000 × 6% = 555,000 − §59 305,250 − standard 130,000.
         ('2000만원', {'pension_premium': '100만원'}, 119_750, 11_975),
-        # §51-3 100만, §52 70만. 보험료 공제 시 과표 855만 × 6% = 513,000 − §59 282,150.
-        # 표준세액공제 적용 시 과표 925만 × 6% = 555,000 − §59 305,250 − §59-4(9) 130,000.
+        # §51-3 1,000,000, §52 700,000. With the insurance premium deduction, tax base 8,550,000 × 6% = 513,000 − §59 282,150.
+        # With the standard tax credit, tax base 9,250,000 × 6% = 555,000 − §59 305,250 − §59-4(9) 130,000.
         (
             '2000만원',
             {'pension_premium': '100만원', 'health_premium': '50만원', 'employment_premium': '20만원'},
             119_750,
             11_975,
         ),
-        # §47 1020만. §55 과표 2130만: 84만 + 730만 × 15% = 193.5만 − §59 한도 74만 − 표준 13만.
+        # §47 10,200,000. §55 tax base 21,300,000: 840,000 + 7,300,000 × 15% = 1,935,000 − §59 cap 740,000 − standard 130,000.
         ('3300만원', {}, 1_065_000, 106_500),
-        # §47 1200만. §55 과표 3150만: 84만 + 1750만 × 15% = 346.5만 − §59 최저 66만 − 표준 13만.
+        # §47 12,000,000. §55 tax base 31,500,000: 840,000 + 17,500,000 × 15% = 3,465,000 − §59 minimum 660,000 − standard 130,000.
         ('4500만원', {}, 2_675_000, 267_500),
-        # §47 1225만. §55 과표 3625만: 84만 + 2225만 × 15% = 417.75만 − §59 66만 − 표준 13만.
+        # §47 12,250,000. §55 tax base 36,250,000: 840,000 + 22,250,000 × 15% = 4,177,500 − §59 660,000 − standard 130,000.
         ('5000만원', {}, 3_387_500, 338_750),
-        # §47 1325만. §55 과표 5525만: 624만 + 525만 × 24% = 750만 − §59 66만 − 표준 13만.
+        # §47 13,250,000. §55 tax base 55,250,000: 6,240,000 + 5,250,000 × 24% = 7,500,000 − §59 660,000 − standard 130,000.
         ('7000만원', {}, 6_710_000, 671_000),
-        # §47 1325.5만. §55 624만 + 534.5만 × 24% = 752.28만 − §59 (66만 − 10만 × 50%) − 표준 13만.
+        # §47 13,255,000. §55 6,240,000 + 5,345,000 × 24% = 7,522,800 − §59 (660,000 − 100,000 × 50%) − standard 130,000.
         ('7010만원', {}, 6_782_800, 678_280),
-        # §47 1475만. §55 624만 + 3375만 × 24% = 1434만 − §59 50만 − 표준 13만.
+        # §47 14,750,000. §55 6,240,000 + 33,750,000 × 24% = 14,340,000 − §59 500,000 − standard 130,000.
         ('1억원', {}, 13_710_000, 1_371_000),
-        # §47 1515만. §55 1536만 + 1535만 × 35% = 2073.25만 − §59 50만 − 표준 13만.
+        # §47 15,150,000. §55 15,360,000 + 15,350,000 × 35% = 20,732,500 − §59 500,000 − standard 130,000.
         ('1억 2천만원', {}, 20_102_500, 2_010_250),
-        # §47 1515.4만. §55 1536만 + 1546만 × 35% = 2080.11만 − §59 (50만 − 20만 × 50%) − 표준 13만.
+        # §47 15,154,000. §55 15,360,000 + 15,460,000 × 35% = 20,801,100 − §59 (500,000 − 200,000 × 50%) − standard 130,000.
         ('1억 2020만원', {}, 20_271_100, 2_027_110),
-        # §47 2000만 한도. §55 9406만 + 7850만 × 40% = 12546만 − §59 20만 − 표준 13만.
+        # §47 capped at 20,000,000. §55 94,060,000 + 78,500,000 × 40% = 125,460,000 − §59 200,000 − standard 130,000.
         ('4억원', {}, 125_130_000, 12_513_000),
-        # §47 2000만 한도. §55 3억8406만 + 7850만 × 45% = 4억1938.5만 − §59 20만 − 표준 13만.
+        # §47 capped at 20,000,000. §55 384,060,000 + 78,500,000 × 45% = 419,385,000 − §59 200,000 − standard 130,000.
         ('11억원', {}, 419_055_000, 41_905_500),
     ],
 )
 def test_midyear_tax_hand_calculated(pay, extra, national, local):
     result = calculate(MIDYEAR, {'gross_pay': pay, **extra}, year=YEAR).as_dict()
     assert result['status'] == 'calculated'
-    # 지방세법 §103-15(1): 지방세는 결정세액 × 10%.
+    # Local Tax Act §103-15(1): local tax is the determined tax × 10%.
     assert result['results'] == [{'label': '결정세액', 'value': national}, {'label': '개인지방소득세', 'value': local}]
     assert all(step['article'] in ARTICLE_HASHES[MIDYEAR] for step in result['steps'])
 
@@ -135,7 +137,7 @@ def test_midyear_tax_hand_calculated(pay, extra, national, local):
 @pytest.mark.parametrize(
     'inputs,a,b,selected',
     [
-        # CR025, §52 120만. §55 84만 + (과표 − 1400만) × 15%. §59 한도 684,000원.
+        # CR025, §52 1,200,000. §55 840,000 + (tax base − 14,000,000) × 15%. §59 cap 684,000 KRW.
         # A 2,647,500 − 684,000. B 2,827,500 − 684,000 − §59-4(9) 130,000.
         (
             {'gross_pay': '4000만원', 'health_premium': '120만원'},
@@ -143,7 +145,7 @@ def test_midyear_tax_hand_calculated(pay, extra, national, local):
             (27_250_000, 2_827_500, 2_013_500),
             'A',
         ),
-        # CR026, §52 19만. §55 84만 + (과표 − 1400만) × 15%. §59 산출세액의 55% 공제.
+        # CR026, §52 190,000. §55 840,000 + (tax base − 14,000,000) × 15%. §59 credits 55% of the computed tax.
         # A 886,500 − 487,575. B 915,000 − 503,250 − §59-4(9) 130,000.
         (
             {'gross_pay': '2500만원', 'employment_premium': '19만원'},
@@ -151,8 +153,8 @@ def test_midyear_tax_hand_calculated(pay, extra, national, local):
             (14_500_000, 915_000, 281_750),
             'B',
         ),
-        # CR029, §51-3 250만 양쪽 공제, §52 250만은 A에 공제.
-        # §55 624만 + (과표 − 5000만) × 24%. §59 한도 50만, B만 §59-4(9) 13만 추가 공제.
+        # CR029, §51-3 2,500,000 deducted on both sides, §52 2,500,000 deducted in A.
+        # §55 6,240,000 + (tax base − 50,000,000) × 24%. §59 cap 500,000; only B adds the §59-4(9) 130,000 credit.
         (
             {
                 'gross_pay': '8000만원',
@@ -164,8 +166,8 @@ def test_midyear_tax_hand_calculated(pay, extra, national, local):
             (62_250_000, 9_180_000, 8_550_000),
             'A',
         ),
-        # §55 40% 구간. §52 325,000원 공제로 산출세액이 130,000원 감소.
-        # §59 한도 20만. §59-4(9) 13만원과 절세액이 같아 A를 선택한다.
+        # §55 40% bracket. The §52 325,000 KRW deduction lowers the computed tax by 130,000 KRW.
+        # §59 cap 200,000. The saving equals the §59-4(9) 130,000 KRW credit, so A is chosen.
         (
             {'gross_pay': '4억원', 'health_premium': '325,000원'},
             (378_175_000, 125_330_000, 125_130_000),
@@ -205,13 +207,13 @@ def test_midyear_separate_long_term_care_premium_and_selected_settlement():
     rows = {row['label']: row for row in result['inputs']}
     assert rows['장기요양보험료'] == {'label': '장기요양보험료', 'value': 50_000, 'source': '질문: 5만원'}
     steps = {step['label']: step for step in result['steps']}
-    # §51-3 연금 100만 양쪽 공제. §52 건강 50만 + 장기요양 5만 + 고용 20만.
-    # A: 과표 850만 × 6% = 510,000원 − §59 280,500원.
-    # B: 과표 925만 × 6% = 555,000원 − §59 305,250원 − §59-4(9) 130,000원.
+    # §51-3 pension 1,000,000 deducted on both sides. §52 health 500,000 + long-term care 50,000 + employment 200,000.
+    # A: tax base 8,500,000 × 6% = 510,000 KRW − §59 280,500 KRW.
+    # B: tax base 9,250,000 × 6% = 555,000 KRW − §59 305,250 KRW − §59-4(9) 130,000 KRW.
     assert steps['A 보험료 공제 적용 · 과세표준']['value'] == 8_500_000
     assert steps['A 보험료 공제 적용 · 결정세액']['value'] == 229_500
     assert steps['B 표준세액공제 적용 · 과세표준']['value'] == 9_250_000
-    # §137 15만 − 119,750원. 지방세법 §103-15의 결정세액 × 10%에서 기납부세액을 뺀다.
+    # §137 150,000 − 119,750 KRW. Under Local Tax Act §103-15, prepaid tax is subtracted from the determined tax × 10%.
     assert result['results'] == [
         {'label': '결정세액', 'value': 119_750},
         {'label': '개인지방소득세', 'value': 11_975},
@@ -226,7 +228,7 @@ def test_settlement_refund_and_additional_payment_have_separate_tax_bases():
         {'gross_pay': '1500만원', 'withheld_income_tax': '4만원', 'withheld_local_tax': '3천원'},
         year=YEAR,
     ).as_dict()
-    # §137: 32,000 − 40,000 = −8,000. 지방세법 §103-15: 3,200 − 3,000 = 200.
+    # §137: 32,000 − 40,000 = −8,000. Local Tax Act §103-15: 3,200 − 3,000 = 200.
     assert result['results'][2:] == [
         {'label': '소득세 환급액', 'value': 8_000},
         {'label': '개인지방소득세 추가납부액', 'value': 200},

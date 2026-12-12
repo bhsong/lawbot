@@ -1,6 +1,10 @@
-# lawbot/llm.py  →  답변 생성: [참고 조문] 프롬프트를 만들어 OpenAI 호환 chat completions로 스트리밍 (openai SDK)
-# Generation uses a dedicated OpenAI-compatible endpoint, local or explicitly allowed external HTTPS.
-# (text·generation_tps·prompt_tokens·prompt_tps·generation_tokens·peak_memory·finish_reason: service.ask가 읽음)
+"""Answer generation: build the [참고 조문] prompt and stream OpenAI-compatible chat completions (openai SDK).
+
+Generation uses a dedicated OpenAI-compatible endpoint, local or explicitly allowed external HTTPS.
+service.ask reads text, generation_tps, prompt_tokens, prompt_tps, generation_tokens, peak_memory and
+finish_reason from the results.
+"""
+
 import json
 import re
 import types
@@ -32,13 +36,15 @@ CLARIFY_MAX_TOKENS = 256
 
 
 def _clean(s):
-    """조문 본문의 개정·신설 표시(' <개정 2020. 5. 26.>' 등)를 뺀다"""
+    """Remove amendment markers such as ' <개정 2020. 5. 26.>' from article text."""
     return re.sub(r' <(?:개정|신설)[^<>]*>', '', s)
 
 
 def build_prompt(hits: list[Hit], question: str) -> str:
-    """[참고 조문] 프롬프트: 검색 결과의 법령명·조문 번호·제목·본문 (7개 법률은 조문 번호가 겹쳐 법령명을 붙임)
-    미확인: v4 학습 노트북의 [참고 조문] 형식과 글자 단위로 대조해야 함"""
+    """Build the [참고 조문] prompt: law name, article number, title and text of each hit.
+
+    The law name is always included because article numbers overlap across the seven laws.
+    """
     blocks = [
         f'[{i}] {h["law"]} {h["article_id"]}({h["title"]})\n{_clean(h["doc"].split(chr(10), 1)[1])}'
         for i, h in enumerate(hits, 1)
@@ -64,8 +70,10 @@ def response(text='', **kw):
 
 
 def convert_error(e):
-    """openai SDK 예외 → 웹앱이 안내하는 예외 (시간 초과는 ModelServerTimeout, 연결 실패는 ConnectionError,
-    모델 불러오기 실패는 ModelLoadError)"""
+    """openai SDK exception -> exception the web app reports.
+
+    Timeouts become ModelServerTimeout, connection failures ConnectionError, model loading failures ModelLoadError.
+    """
     if isinstance(e, openai.APITimeoutError):
         if isinstance(e.__cause__, httpx.ConnectTimeout):
             return ConnectionError(f'생성 API에 연결할 수 없습니다 ({type(e.__cause__).__name__})')
@@ -80,7 +88,7 @@ def convert_error(e):
         if error.get('type') == 'model_load_error':
             return ModelLoadError(f'생성 API 오류: {error.get("message", "model_load_error")}')
         return error_from_body(e.status_code, body if 'error' in body else {'error': body})
-    if isinstance(e, openai.APIError):  # 스트림 중 error 이벤트
+    if isinstance(e, openai.APIError):  # error event during the stream
         return RuntimeError(f'생성 오류: {e.message}')
     return e
 
@@ -147,7 +155,7 @@ def _parse_clarification(text: str | None) -> Clarification | None:
 
 
 class LLM:
-    """model: API 모델 id, client: openai.OpenAI, system: 이 모델의 기본 system (deploy 프로필·모델의 system 파일)"""
+    """``model``: API model id; ``client``: openai.OpenAI; ``system``: this model's default system prompt (deploy profile or system file)."""
 
     def __init__(self, model, client, system):
         mark_use()
@@ -318,7 +326,10 @@ class LLM:
         return result.choices[0].message.content
 
     def stream(self, question, hits, max_tokens=1024, system=None, *, suffix='', capture_messages=None):
-        """system: 이번 요청만 다른 system으로 (None이면 모델의 기본 system). 생성기를 닫으면 연결을 끊는다 (서버가 생성을 멈춤)"""
+        """``system`` overrides the system prompt for this request only (None uses the model's default).
+
+        Closing the generator drops the connection, which stops generation on the server.
+        """
         messages = self.build_messages(question, hits, system)
         if suffix:
             messages[-1]['content'] += suffix
@@ -350,7 +361,8 @@ class LLM:
             raise convert_error(e) from e
         except httpx.ConnectTimeout as e:
             raise ConnectionError(f'생성 API에 연결할 수 없습니다 ({type(e).__name__})') from e
-        except httpx.TimeoutException as e:  # 스트림 중 응답 조각 사이가 상한을 넘음 (SDK가 감싸지 않음)
+        # the gap between stream chunks exceeded the limit (the SDK does not wrap this)
+        except httpx.TimeoutException as e:
             raise ModelServerTimeout(f'생성 API가 응답 중에 멈췄습니다 ({type(e).__name__})') from e
         except httpx.TransportError as e:
             raise ConnectionError(f'생성 API와 연결이 끊겼습니다 ({type(e).__name__})') from e

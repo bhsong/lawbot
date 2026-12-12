@@ -73,6 +73,7 @@ def collect(
     now: datetime | None = None,
     kst_days: bool = False,
 ) -> dict:
+    """Collect one source: read the feed (and board when due), store new or changed documents and record the run."""
     source_id = source['source_id']
     path = database.resolve()
     registry_db = registry.database.resolve()

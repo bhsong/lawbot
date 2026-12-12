@@ -66,6 +66,7 @@ def civil_date(value: str) -> str:
 
 
 def change_data(row) -> dict:
+    """Return a public article change as the API dict."""
     item = {
         'id': row['id'],
         'eventId': row['event_id'],
@@ -108,6 +109,7 @@ def create_app(
     daily_feed: Path | None = None,
     on_review: Callable[[], None] | None = None,
 ) -> FastAPI:
+    """Create the calendar FastAPI app: public read-only API, admin router and no-store caching headers."""
     app = FastAPI(title='Law Calendar', version='0.2.0')
 
     @app.middleware('http')

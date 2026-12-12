@@ -24,6 +24,7 @@ COLLECTORS = daily.COLLECTORS
 
 
 def parser() -> argparse.ArgumentParser:
+    """Build the source-hub command-line parser."""
     root = argparse.ArgumentParser(description='Lawbot 수집 설정')
     root.add_argument('--config', type=Path, default=CONFIG_PATH)
     root.add_argument('--database', type=Path, required=True)

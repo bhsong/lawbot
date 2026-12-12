@@ -1,3 +1,5 @@
+"""Tests for replaying a single amendment from a local Legalize file."""
+
 import hashlib
 import json
 import sqlite3

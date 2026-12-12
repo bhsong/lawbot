@@ -1,3 +1,5 @@
+"""Import the article CSVs and manifests of a profile as one corpus release, reproducible byte for byte."""
+
 import json
 import re
 import sqlite3
@@ -37,6 +39,8 @@ class CorpusPart:
 
 @dataclass(frozen=True)
 class CorpusImport:
+    """Article CSVs and manifests of one corpus release, ready to store in the DB."""
+
     release_id: str
     profile: str
     directory: Path

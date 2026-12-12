@@ -1,6 +1,10 @@
-# lawbot/api_client.py  →  모델 서버 클라이언트 (임베딩·리랭크·모델 목록·준비 확인). 생성은 llm.py가 openai SDK로
-# 표준 OpenAI 형식 + 확장 필드 (docs/archives/monorepo-openai-api.md): /v1/embeddings의 input_type·max_seq_length, /v1/rerank
-# 프록시 환경 변수를 쓰지 않는다 (trust_env=False): 질문이 맥 밖(프록시)으로 나가지 않게 127.0.0.1에 직접 접속
+"""Model server client (embedding, rerank, model list, readiness). Generation lives in llm.py (openai SDK).
+
+Standard OpenAI format plus extension fields: input_type and max_seq_length on /v1/embeddings, and /v1/rerank.
+Proxy environment variables are ignored (trust_env=False): requests go straight to 127.0.0.1 so questions
+never leave the machine through a proxy.
+"""
+
 import asyncio
 import base64
 from collections.abc import Callable
@@ -29,17 +33,20 @@ def request_headers():
 
 TIMEOUT = httpx.Timeout(
     None, connect=CONNECT_TIMEOUT
-)  # 기본: 연결만 5초. 시작할 때 조문 인덱스 인코딩은 오래 걸려 읽기 제한 없음
+)  # default: 5 s to connect only. Encoding the article index at startup is slow, so reads are unlimited
 
 
 def request_timeout(read_s):
-    """질문 처리 중 호출(질문 임베딩·리랭크·생성)의 시간 상한: 응답 조각 사이가 read_s초를 넘으면 ModelServerTimeout
-    (LAWBOT_MODEL_READ_TIMEOUT, service.read_timeout). 연결은 5초"""
+    """Time limit for calls made while answering (query embedding, rerank, generation).
+
+    A gap longer than ``read_s`` between response chunks raises ModelServerTimeout
+    (LAWBOT_MODEL_READ_TIMEOUT, service.read_timeout). Connecting is limited to 5 s.
+    """
     return httpx.Timeout(read_s, connect=CONNECT_TIMEOUT)
 
 
 class ModelServerError(RuntimeError):
-    """모델 서버가 보낸 오류 (status: HTTP 상태, kind: error.type, code: error.code)"""
+    """Error returned by the model server (status: HTTP status, kind: error.type, code: error.code)."""
 
     def __init__(self, message, status=None, kind=None, code=None):
         super().__init__(message)
@@ -51,7 +58,10 @@ class ModelRecoveryError(ModelServerError):
 
 
 class ModelServerTimeout(TimeoutError):
-    """질문 처리 중 모델 서버(또는 외부 생성 API)가 시간 상한 안에 응답하지 않음. 웹앱은 '응답이 없습니다'로 안내"""
+    """The model server (or external generation API) did not answer within the limit while answering a question.
+
+    The web app reports that no response arrived.
+    """
 
 
 _TIMEOUT_REASONS = {
@@ -71,7 +81,10 @@ class RouterTimeout(ModelServerTimeout):
 
 
 class ModelLoadError(OSError):
-    """모델 서버가 답변 모델을 불러오지 못함 (폴더 없음·형식 오류). 웹앱은 '모델 불러오기 실패'로 안내"""
+    """The model server could not load the answer model (missing folder or bad format).
+
+    The web app reports a model loading failure.
+    """
 
 
 def error_from_body(status, body):
@@ -109,6 +122,8 @@ def recover_if_unready(error: BaseException | None, *, generation: bool = False)
 
 
 class ModelServerClient:
+    """HTTP client for the model server's embeddings, rerank and readiness endpoints."""
+
     def __init__(self, url, token, http=None):
         self.url = url.rstrip('/')
         self.token = token
@@ -151,7 +166,10 @@ class ModelServerClient:
         return r.json()
 
     def _parsed(self, model, method, path, body=None, timeout=None, *, strict=False):
-        """_call + 응답 계약 검증 (lawbot_common.api). 형식이 다르면 ModelServerError (서버·웹앱 버전 불일치 등)"""
+        """``_call`` plus response contract validation (lawbot_common.api).
+
+        Raises ModelServerError on a format mismatch (for example a server and web app version mismatch).
+        """
         data = self._call(method, path, body, timeout)
         try:
             return model.model_validate(data, strict=strict)
@@ -182,7 +200,10 @@ class ModelServerClient:
     def embed(
         self, model, texts, input_type: Literal['query', 'document'] = 'document', max_seq_length=None, timeout=None
     ):
-        """(len(texts), dim) float32. base64로 받아 비트 그대로. timeout: 질문이면 request_timeout(…), 없으면 제한 없음"""
+        """Return a ``(len(texts), dim)`` float32 array, received bit-exact as base64.
+
+        ``timeout``: request_timeout(...) for queries; None means no limit.
+        """
         fields: dict[str, Any] = {'model': model, 'input': [str(t) for t in texts], 'encoding_format': 'base64'}
         fields['input_type'] = input_type
         if max_seq_length:
@@ -200,7 +221,7 @@ class ModelServerClient:
             )
 
     def rerank(self, model, query, documents, instruction=None, timeout=None, *, strict=False):
-        """문서 순서대로 점수 목록 (정렬은 호출한 쪽이 한다)"""
+        """Return scores in document order (the caller sorts)."""
         req = api.RerankRequest(
             model=model, query=query, documents=list(documents), **({'instruction': instruction} if instruction else {})
         )
@@ -220,8 +241,10 @@ def _ordered_results[T: (api.EmbeddingItem, api.RerankResult)](items: list[T], c
 
 
 class Embedder:
-    """retriever.Retriever가 쓰는 인코더: 모델 서버의 한 임베딩 모델
-    query_timeout: 질문 임베딩(input_type='query')에만 거는 시간 상한. 조문 인덱스(document)는 제한 없음"""
+    """Encoder used by retriever.Retriever: one embedding model on the model server.
+
+    ``query_timeout`` applies only to query embeddings (input_type='query'); the article index (document) has no limit.
+    """
 
     def __init__(self, client, model, query_timeout=None):
         self.client, self.model, self.query_timeout = client, model, query_timeout

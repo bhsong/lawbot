@@ -52,6 +52,7 @@ class DatedChange:
 def read_schedule(
     raw: dict, article_order: Sequence[str], copied_clause: str = '', *, new_document: str = ''
 ) -> DateEvidence:
+    """Read the effective-date schedule from the event's own supplementary provision; return (schedule, reason)."""
     context = raw.get('context', {})
     try:
         official_url(context.get('source_url') or '')
@@ -92,6 +93,7 @@ def _metadata_day(day: str) -> str:
 def resolve_date(
     raw: dict, article: str, article_order: Sequence[str] = (), evidence: DateEvidence | None = None
 ) -> tuple[str | None, str]:
+    """Return (effective date, basis) for one article, or (None, reason) when the date cannot be confirmed."""
     schedule, reason = evidence if evidence is not None else read_schedule(raw, article_order)
     if schedule:
         addendum_day, basis = schedule.date_for(article)
@@ -229,6 +231,7 @@ def resolve_changes(
     evidence: DateEvidence,
     new_document: str,
 ) -> list[DatedChange]:
+    """Split an article change by effective date when parts of it take effect on different dates."""
     if evidence == (None, 'missing') and new_document:
         copied = borrowed_clause(new_document, raw['target']['law_name'], article, raw['dates']['promulgation'])
         if copied:
@@ -303,6 +306,7 @@ def apply_automation(
     raw: dict,
     changes: dict[str, DatedChange],
 ) -> None:
+    """Publish the changes whose dates were confirmed automatically and hold the rest for review."""
     now = datetime.now(UTC).isoformat(timespec='seconds')
     published = []
     for change_id, change in changes.items():

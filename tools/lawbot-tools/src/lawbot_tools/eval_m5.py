@@ -45,6 +45,7 @@ def read_json(path):
 
 
 def load_items():
+    """Load the fixed evaluation items and the fixed replies for the fact-missing set."""
     rows = []
     for name in SETS:
         items = read_json(SET_DIR / f'{name}.json')['items']
@@ -137,6 +138,7 @@ def citation_rows(text, spans):
 
 
 def run_turn(app, articles, invoke):
+    """Run one turn of a question and return (turn record, hits, error)."""
     outcome = None
 
     def report(st, status, error):
@@ -239,6 +241,7 @@ def seconds(ms):
 
 
 def run_item(app, row, condition, replies, articles, *, turn=lambda _: None):
+    """Run one evaluation item: the initial turn and, after a clarification, the resumed turn with the fixed reply."""
     question = row['question']
     turn('initial')
     initial, hits, error = run_turn(
@@ -301,6 +304,7 @@ def append_step(journal, event):
 
 
 def guarded_item(app, row, condition, replies, articles, index, stop, journal):
+    """Run one item while journaling each model call and stopping before a send when a stop condition holds."""
     active_turn, sent, blocked = 'initial', False, None
 
     def turn(name):
@@ -329,6 +333,7 @@ def guarded_item(app, row, condition, replies, articles, index, stop, journal):
 
 
 def run_questions(app, rows, condition, replies, output, *, stop=lambda: None, sensitive=(), journal=None, offset=0):
+    """Run the items in order, appending each record, until a stop condition, an error or three clarification failures."""
     articles = article_keys(app.retriever)
     failure_streak = 0
     for index, row in enumerate(rows, offset):
@@ -376,6 +381,7 @@ def invalidate_segment(manifest, end, reason):
 
 
 def recover_segment(output, rows, manifest):
+    """Recover the answers of an interrupted segment and mark an in-flight item as unverified."""
     answers = read_jsonl(output / ANSWERS, repair_tail=True)
     remaining = remaining_items(rows, answers)
     events = read_jsonl(output / STEPS, repair_tail=True)
@@ -442,6 +448,7 @@ def capture_config(cfg, client, *, preflight=False):
 
 
 def run(args, rows, replies):
+    """Run the clarification evaluation against the live servers under the evaluation lock and time window."""
     stage, output, sensitive = '실행 시각 확인', None, ()
     app_log = logging.getLogger('lawbot')
     level = app_log.level

@@ -1,6 +1,9 @@
-# tests/web_server.py  →  새 화면 API 통합 테스트용 서버 (test_web_integration.py가 별도 프로세스로 실행)
-# 실제 lawbot.web.main()을 가짜 모델로 띄운다. 인증·주소 설정은 web 그대로, 포트는 --port로
-# 사용법: python tests/web_server.py <포트> <호출 기록 파일> <토큰 간격 초>
+"""Server for UI API integration tests (run as a separate process by test_web_integration.py).
+
+Starts the real lawbot.web.main() with fake models. Auth and address settings are web's own; the port comes
+from --port. Usage: python tests/web_server.py <port> <call log file> <token gap seconds>
+"""
+
 import runpy
 import sys
 import time
@@ -14,9 +17,9 @@ port, call_log, delay = sys.argv[1], Path(sys.argv[2]), float(sys.argv[3])
 
 
 class SlowLLM(FakeLLM):
-    """토큰 사이에 delay초 쉬고, 생성 시작·끝 시각을 한 줄씩 기록 (동시 생성 여부를 테스트 프로세스가 본다)"""
+    """Sleep ``delay`` seconds between tokens and log one line at generation start and end (the test process checks for concurrent generation)."""
 
-    # 결론 뒤 토큰이 여러 개: 간결형에서 화면 글이 바뀌지 않는 구간에도 연결 끊김을 알아채는지 본다
+    # several tokens after the conclusion: checks that disconnects are noticed even while the concise screen text does not change
     chunks = ['【결론】\n예고해야', ' 합니다.', '\n\n【근거 조문】\n근로기준법 제26조', '\n\n【설명】\n'] + [
         '- 설명\n'
     ] * 6

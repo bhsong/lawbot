@@ -1,4 +1,4 @@
-# Embedding wrapper tests using a fake SentenceTransformer loader.
+"""Embedding wrapper tests using a fake SentenceTransformer loader."""
 
 import numpy as np
 import pytest
@@ -8,7 +8,7 @@ import lawbot_model_server.embeddings as emb_mod
 
 # ---- embedding ----
 class FakeST:
-    """SentenceTransformer 대역: encode 호출 인자와 그때의 max_seq_length를 기록"""
+    """Stand-in for SentenceTransformer: records encode arguments and the max_seq_length at that time."""
 
     def __init__(self, path, device=None, model_kwargs=None):
         self.path, self.device, self.kwargs, self.calls = path, device, model_kwargs, []
@@ -30,7 +30,7 @@ def embedder(ms_env):
 
 
 def test_embedding_calls_match_previous_retriever(embedder):
-    """챗봇의 이전 Retriever와 같은 encode 인자: 문서 batch 4, 질문 batch 16 + prompt 'query', 정규화"""
+    """Same encode arguments as the chatbot's former Retriever: documents batch 4, questions batch 16 with prompt 'query', normalized."""
     m = embedder.m
     assert m.device == 'mps' and str(m.kwargs['torch_dtype']) == 'torch.float16'
     v = embedder.encode(['조문1', '조문2'], 'document', 2304)
@@ -46,8 +46,8 @@ def test_embedding_calls_match_previous_retriever(embedder):
         2304,
     )
     assert v.dtype == np.float32 and v.shape == (2, 3)
-    assert m.max_seq_length == 512  # 요청 뒤 원래 값
-    assert len(embedder.emptied) == 1  # 문서 인코딩 뒤에만 MPS 캐시 반납
+    assert m.max_seq_length == 512  # original value after the request
+    assert len(embedder.emptied) == 1  # release the MPS cache only after document encoding
 
 
 def test_embedding_default_max_seq_and_bad_type(embedder):

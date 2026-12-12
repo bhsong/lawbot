@@ -76,6 +76,7 @@ def fact_polarity(field: str, evidence: str) -> bool | None:
 
 
 def question_issue(question: str, inputs: Mapping[str, str], facts: Mapping[str, bool] | None = None) -> str | None:
+    """Return a clarification message when the question is outside what the severance calculator handles, else None."""
     if _OUTSIDE.search(question):
         return '법정 세전 퇴직금제도의 산정 범위에 해당하는지 확인해 주세요.'
     if _VARIABLE_HOURS.search(question) or _HOURS_RANGE.search(question):
@@ -216,6 +217,7 @@ def calculate(
     rules: Mapping[str, Any],
     facts: Mapping[str, bool] | None = None,
 ) -> Calculation:
+    """Calculate the statutory minimum severance pay (or a labeled monthly-wage estimate) from the service period and the average wage."""
     money = {
         field: parse_labor_amount(inputs[field])
         for field, kind in FIELDS.items()

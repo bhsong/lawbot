@@ -1,3 +1,5 @@
+"""Tests for per-board limits and ordering in the public news."""
+
 from datetime import UTC, datetime, timedelta
 
 from source_hub import materials, news

@@ -1,3 +1,5 @@
+"""Tests for disabling a calculator when an article it depends on changes."""
+
 import csv
 from pathlib import Path
 

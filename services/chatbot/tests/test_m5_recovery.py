@@ -1,3 +1,5 @@
+"""Tests for stopping and recovering the clarification evaluation safely."""
+
 import io
 import json
 import signal

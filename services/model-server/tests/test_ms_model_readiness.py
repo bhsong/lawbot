@@ -1,3 +1,5 @@
+"""Tests that the generation smoke check sends nothing to a server that is down."""
+
 import httpx
 import pytest
 

@@ -1,3 +1,5 @@
+"""``lawbot-db``: create, migrate, import into, export from, back up and restore the chatbot database."""
+
 import argparse
 import os
 import sqlite3

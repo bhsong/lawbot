@@ -1,5 +1,8 @@
-# tests/fakes.py  →  웹앱 테스트용 가짜 검색기·답변 모델·모델 서버 클라이언트
-# test_pipeline.py(같은 프로세스)와 integration_server.py(별도 서버 프로세스)가 함께 쓴다
+"""Fake retriever, answer model and model server client for web app tests.
+
+Shared by test_pipeline.py (same process) and integration_server.py (separate server process).
+"""
+
 import os
 import types
 
@@ -32,7 +35,7 @@ class FakeRetriever:
     kinds = ['법률'] * len(HITS)
     docs = [h['doc'] for h in HITS]
 
-    def __init__(self, *args, **kw):  # service.load_app이 넘기는 경로·설정을 기록
+    def __init__(self, *args, **kw):  # records the paths and settings passed by service.load_app
         FakeRetriever.created += 1
         self.args = (args, kw)
 
@@ -94,7 +97,7 @@ class FakeServerClient:
         return self.models()
 
     def embed(self, model, texts, input_type='document', max_seq_length=None, timeout=None):
-        """글자 해시 bag-of-chars (같은 글자를 많이 공유할수록 유사도가 높다)"""
+        """Bag-of-characters hash (more shared characters means higher similarity)."""
         self.calls.append(('embed', model, len(texts), input_type, max_seq_length))
         v = np.zeros((len(texts), 512), np.float32)
         for i, t in enumerate(texts):

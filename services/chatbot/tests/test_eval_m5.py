@@ -1,3 +1,5 @@
+"""Tests for the clarification evaluation runner and its scoring."""
+
 import io
 import json
 import signal

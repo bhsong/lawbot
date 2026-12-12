@@ -1,8 +1,9 @@
-"""2단계: 대기 이벤트를 모델로 요약해 하루치 md를 만든다 (계획 docs/archives/monitor-summary.md).
+"""Summary stage: summarize pending events with the model into one md file per day.
 
-- 법령·행정규칙 이벤트 하나 = 모델 호출 하나. 같은 개정의 별표서식 이벤트(context.parent_event_id)는 그 호출에 함께
-- collector_failing은 모델 없이 경고로
-- 모델이 실패하면 거기서 멈추고, 요약하지 못한 이벤트는 processed_at을 비워 둔다 (다음 실행에서 다시)
+- One law or administrative rule event = one model call; appended table/form events of the same amendment
+  (context.parent_event_id) go into that call.
+- collector_failing becomes a warning without the model.
+- If the model fails, stop there and leave processed_at empty for unsummarized events (retried next run).
 """
 
 import hashlib
@@ -18,11 +19,12 @@ from law_monitor.llm import ChatClient, LLMError
 
 log = logging.getLogger('law_monitor.summarize')
 
-MAX_INPUT = 12_000  # 한 호출의 사용자 메시지 최대 글자 수 (27B 메모리·시간)
+MAX_INPUT = 12_000  # max characters of the user message per call (27B memory and time)
 REASON_LIMIT, AMENDMENT_LIMIT, ARTICLE_LIMIT, FORM_LIMIT = 3_000, 2_000, 5_000, 1_500
-TITLE_RESERVE = 2_000  # 길이 때문에 내용을 못 넣은 별표서식의 제목 목록 자리
-LIST_LIMIT = 15  # md에 나열할 별표서식 수
-MAX_TOKENS, MAX_TOKENS_WITH_FORMS = 800, 1200  # 서식이 붙으면 요약이 길어짐 (실제 확인: 서식 46개에서 800토큰에 잘림)
+TITLE_RESERVE = 2_000  # placeholder for titles of appended tables/forms whose content did not fit
+LIST_LIMIT = 15  # number of appended tables/forms listed in the md
+# attached forms make summaries longer (observed: cut off at 800 tokens with 46 forms)
+MAX_TOKENS, MAX_TOKENS_WITH_FORMS = 800, 1200
 
 SYSTEM = """너는 ERP(급여 계산·원천징수·4대보험·부가가치세 신고) 담당 개발자에게 법령 변경을 알려 주는 요약가다.
 아래 규칙을 지켜 한국어로 요약한다.
@@ -89,7 +91,7 @@ class SummaryCapture:
 
 
 def group(events: list[dict]) -> tuple[list[Group], list[dict]]:
-    """부모(법령·행정규칙) 아래에 별표서식을 붙인다. 부모가 없는 별표서식은 혼자 한 묶음, collector_failing은 경고."""
+    """Attach appended tables/forms under their parent (law or administrative rule). Orphans form their own group; collector_failing is a warning."""
     warnings = [e for e in events if e.get('change_type') == 'collector_failing']
     rest = [e for e in events if e.get('change_type') != 'collector_failing']
     by_id = {e['event_id']: Group(e) for e in rest if e.get('source') in PARENT_SOURCES}
@@ -101,7 +103,7 @@ def group(events: list[dict]) -> tuple[list[Group], list[dict]]:
         if parent is not None:
             parent.children.append(e)
         else:
-            groups.append(Group(e))  # 부모는 이미 요약됨 (지난 실행) → 서식만 따로
+            groups.append(Group(e))  # the parent was already summarized (previous run) -> forms alone
     return groups, warnings
 
 
@@ -121,7 +123,7 @@ def _cut(text: str | None, limit: int) -> str:
 
 
 def label(event: dict) -> str:
-    """'서식 0024-02' → '서식24의2' (법제처 원문 표기). 모양이 다르면 그대로."""
+    """'서식 0024-02' -> '서식24의2' (the source notation). Other shapes are returned unchanged."""
     item = str((event.get('target') or {}).get('item_id') or '')
     kind, _, rest = item.partition(' ')
     number, _, branch = rest.partition('-')
@@ -136,11 +138,12 @@ def max_tokens_for(g: Group) -> int:
 
 def _title(event: dict, *, full: bool = False) -> str:
     t = event.get('target') or {}
-    name = html.unescape(str(t.get('item_name') or ''))  # 법제처 제목에 &lt; 같은 문자가 남아 있음
+    name = html.unescape(str(t.get('item_name') or ''))  # Ministry titles still contain characters such as &lt;
     return name if full or len(name) <= 60 else name[:60] + '…'
 
 
 def build_prompt(g: Group, home: Path) -> str:
+    """Build the summary prompt for one change group: dates, amendment reason and the diff."""
     head = g.head
     t, d = head.get('target') or {}, head.get('dates') or {}
     ctx = head.get('context') or {}
@@ -342,7 +345,7 @@ def write_summary(
 
 
 def check_lines(results: list) -> list[str]:
-    """'점검' 절 (law_monitor.checks.Result): 점검마다 상태와 결과 줄"""
+    """The '점검' section (law_monitor.checks.Result): status and result line per check."""
     if not results:
         return []
     return ['## 점검', '', *(f'- {r.name} — {r.status}: `{r.line}`' for r in results), '']
@@ -351,6 +354,7 @@ def check_lines(results: list) -> list[str]:
 def load_events(
     home: Path, items: list[tuple[str, str | None]], capture: SummaryCapture | None = None
 ) -> tuple[list[dict], dict[str, str], tuple[str, ...]]:
+    """Read the event files of a summary batch; return (events, paths by ID, unavailable IDs)."""
     events, paths, unavailable = [], {}, []
     for event_id, rel in items:
         if rel:

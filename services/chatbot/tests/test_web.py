@@ -1,5 +1,8 @@
-# tests/test_web.py  →  새 화면 API (lawbot.web): 로그인·설정·채팅 SSE·피드백·정적 파일 (가짜 모델, 같은 프로세스 TestClient)
-# 실제 프로세스로 띄우는 검사(대기열·연결 끊김)는 test_web_integration.py
+"""UI API (lawbot.web): login, settings, chat SSE, feedback and static files (fake models, in-process TestClient).
+
+Checks that need a real process (queueing, disconnects) are in test_web_integration.py.
+"""
+
 import asyncio
 import json
 import subprocess
@@ -27,7 +30,7 @@ from lawbot.llm import LLM
 from lawbot.qa_rules import latest_rows
 from lawbot_common import readiness
 
-USER, PW = 'tester', 'test-only-pw'  # 테스트 전용 가짜 값
+USER, PW = 'tester', 'test-only-pw'  # fake value for tests only
 QUESTION = view.EXAMPLES[0]
 CHUNKS = ['【결론】\n예고해야', ' 합니다.\n\n【근거 조문】\n근로기준법 제26조\n\n【설명】\n- 설명']
 
@@ -62,7 +65,7 @@ def authed(client):
 
 
 def events(r):
-    """SSE 응답 → [(이벤트, 데이터)]"""
+    """SSE response -> [(event, data)]."""
     assert r.status_code == 200, r.text
     assert r.headers['content-type'].startswith('text/event-stream')
     out = []
@@ -81,7 +84,7 @@ def names(evs):
     return [e for e, _ in evs]
 
 
-# ---- 로그인 ----
+# ---- Login ----
 PROTECTED = [
     ('GET', '/api/me'),
     ('GET', '/api/config'),
@@ -99,7 +102,7 @@ def test_api_requires_login(client, env):
         r = client.request(method, path, json={'question': QUESTION})
         assert r.status_code == 401, (method, path)
         assert r.headers.get('cache-control') == 'no-store'
-        assert '노동법' not in r.text and 'Lawbot Pro' not in r.text  # 설정·모델 정보가 나가지 않음
+        assert '노동법' not in r.text and 'Lawbot Pro' not in r.text  # no settings or model information leak
     assert calls == []
 
 
@@ -516,7 +519,7 @@ def test_login_sets_private_cookie_and_logout(client):
 
 
 def test_cookie_secure_only_over_https(lawbot):
-    """Tailscale 등 https 프록시(X-Forwarded-Proto)를 거치면 Secure. 127.0.0.1의 http에서는 빼야 쿠키가 저장된다"""
+    """Secure behind an https proxy such as Tailscale (X-Forwarded-Proto); over plain http on 127.0.0.1 it must be omitted for the cookie to be stored."""
     app = web.create_app(lawbot, (USER, PW))
     with TestClient(app, base_url='https://testserver') as c:
         assert 'secure' in login(c).headers['set-cookie'].lower()
@@ -533,7 +536,7 @@ def test_post_must_be_json(client):
 
 
 def test_session_cookie_from_other_app_is_rejected(lawbot):
-    """서버를 다시 띄우면 세션이 비어 다시 로그인해야 한다 (메모리 세션)"""
+    """Restarting the server empties sessions, so users log in again (in-memory sessions)."""
     with make_client(lawbot) as a, make_client(lawbot) as b:
         login(a)
         b.cookies.update(a.cookies)
@@ -720,7 +723,7 @@ def test_chat_needs_no_model_or_format_and_shows_concise_answer(authed):
     assert done[0] == 'done' and done[1]['text'].startswith('예고해야 합니다.') and '【결론】' not in done[1]['text']
 
 
-# ---- 설정 ----
+# ---- Settings ----
 def test_config(authed, lawbot):
     cfg = authed.get('/api/config').json()
     assert cfg['title'] == 'Lawbot'
@@ -748,7 +751,7 @@ def test_v5_config_has_cache_labor_and_tax_examples(lawbot, env):
     ]
 
 
-# ---- 채팅 ----
+# ---- Chat ----
 def test_chat_streams_events_in_order(authed):
     evs = events(chat(authed))
     n = names(evs)
@@ -758,18 +761,18 @@ def test_chat_streams_events_in_order(authed):
     first_sources = evs[1][1]
     assert first_sources['groups'] == [
         {'label': None, 'open': True, 'items': [web.source_item(h) for h in HITS]}
-    ]  # 생성 중에는 모두 펼침
+    ]  # everything expanded while generating
     final_sources = [d for e, d in evs if e == 'sources'][-1]
     assert [(g['label'], g['open'], [i['title'] for i in g['items']]) for g in final_sources['groups']] == [
         (view.CITED_LABEL, True, ['근로기준법 제26조 해고의 예고']),
         ('검색만 된 조문', False, ['근로기준법 제36조 금품 청산']),
     ]
     answers = [d['text'] for e, d in evs if e == 'answer']
-    assert answers[0] == '예고해야' and answers == sorted(answers, key=len)  # 화면 글 전체가 늘어남
+    assert answers[0] == '예고해야' and answers == sorted(answers, key=len)  # the whole screen text grows
     stats = [d['text'] for e, d in evs if e == 'stats']
     assert '완료' in stats[-1] and all('완료' not in s for s in stats[:-1])
     done = evs[-1][1]
-    assert '예고해야 합니다' in done['text'] and done['turn_id'] is None  # 피드백이 꺼져 있으면 turn_id 없음
+    assert '예고해야 합니다' in done['text'] and done['turn_id'] is None  # no turn_id when feedback is off
 
 
 def test_default_chat_matches_wire_contract(authed, lawbot, tmp_path, env):
@@ -954,7 +957,7 @@ def test_chat_config_error_is_reported_without_details(authed, env):
 
 
 def test_hidden_tokens_still_yield_ticks(lawbot, env):
-    """간결형은 결론 뒤 토큰(근거·설명)이 화면 글을 바꾸지 않는다: 그래도 토큰마다 TICK을 내야 연결 끊김을 확인할 수 있다"""
+    """In the concise form, tokens after the conclusion (basis, explanation) do not change the screen text, yet a TICK per token is still needed to detect disconnects."""
     env.setattr(
         FakeLLM,
         'chunks',
@@ -971,7 +974,7 @@ def test_event_format_keeps_korean_and_newlines():
     assert line == 'event: answer\ndata: {"text": "한글\\n\\n줄"}\n\n'
 
 
-# ---- 피드백 ----
+# ---- Feedback ----
 @pytest.fixture
 def fb_client(lawbot, tmp_path):
     fb = feedback.Feedback(tmp_path)
@@ -1139,13 +1142,13 @@ def test_feedback_requests_keep_click_order(lawbot, env, tmp_path):
     assert latest_rows(rows) == ([], 1)
 
 
-# ---- 정적 파일 (SPA) ----
+# ---- Static files (SPA) ----
 def test_spa_files_and_fallback(lawbot, tmp_path):
     (tmp_path / 'assets').mkdir()
     (tmp_path / 'index.html').write_text('<!doctype html><title>spa</title>', encoding='utf-8')
     (tmp_path / 'assets' / 'app.js').write_text('console.log(1)', encoding='utf-8')
     with make_client(lawbot, dist=tmp_path) as c:
-        assert 'spa' in c.get('/').text  # 로그인 화면은 SPA가 그린다
+        assert 'spa' in c.get('/').text  # the SPA renders the login screen
         assert 'spa' in c.get('/some/page').text
         assert c.get('/assets/app.js').text == 'console.log(1)'
         assert c.get('/assets/none.js').status_code == 404
@@ -1160,9 +1163,9 @@ def test_without_build_only_api(lawbot, tmp_path):
     assert r.status_code == 404 and 'npm run build' in r.text
 
 
-# ---- 모듈 경계 ----
+# ---- Module boundaries ----
 def test_view_and_settings_do_not_import_web_server(env):
-    """화면 문구·설정 검사는 웹 서버(fastapi) 없이 (평가·배포 검사 명령도 씀)"""
+    """UI text and settings checks run without the web server (fastapi); evaluation and deploy check commands use them too."""
     from conftest import set_auth
 
     set_auth(env)
@@ -1171,9 +1174,9 @@ def test_view_and_settings_do_not_import_web_server(env):
     assert out.stdout.strip() == 'False'
 
 
-# ---- 화면 빌드 확인 (lawbot-app 시작 때) ----
+# ---- UI build check (at lawbot-app startup) ----
 def frontend(tmp_path):
-    """작은 화면 소스 폴더와 그 지문으로 만든 dist (npm run build가 쓰는 build.json과 같은 형식)"""
+    """A small UI source folder and a dist built from its fingerprint (same format as the build.json npm run build writes)."""
     root = tmp_path / 'services/chatbot/frontend'
     shared = tmp_path / 'packages/lawbot-ui/src'
     shared.mkdir(parents=True)
@@ -1199,7 +1202,7 @@ def frontend(tmp_path):
 
 def test_build_matches_sources(tmp_path):
     root, dist = frontend(tmp_path)
-    web.require_build(dist)  # 통과
+    web.require_build(dist)  # pass
     (root / 'src' / 'components' / 'A.tsx').write_text('changed', encoding='utf-8')
     with pytest.raises(RuntimeError, match='npm ci && npm run build'):
         web.require_build(dist)

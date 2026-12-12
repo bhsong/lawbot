@@ -1,4 +1,5 @@
-# tests/test_common_api.py  →  웹앱 ↔ 모델 서버 계약 (lawbot_common.api)
+"""Web app <-> model server contract (lawbot_common.api)."""
+
 import pytest
 from pydantic import ValidationError
 
@@ -15,10 +16,10 @@ def test_requests_reject_unknown_fields_and_types():
     with pytest.raises(ValidationError):
         api.EmbeddingRequest.model_validate({'model': 'e', 'input': ['a'], 'dimensions': 8})
     with pytest.raises(ValidationError):
-        api.RerankRequest.model_validate({'model': 'r', 'query': 'q', 'documents': 'a'})  # 목록이어야 함
+        api.RerankRequest.model_validate({'model': 'r', 'query': 'q', 'documents': 'a'})  # must be a list
 
 
 def test_responses_allow_extra_fields():
-    # 받는 쪽(웹앱)은 서버가 필드를 더 보내도 받는다 (OpenAI 응답과 같이)
+    # the receiver (web app) accepts extra fields from the server (as with OpenAI responses)
     m = api.ModelsResponse.model_validate({'data': [{'id': 'x', 'type': 'embedding', 'loaded': True, 'new': 1}]})
     assert m.data[0].loaded and m.data[0].model_dump()['new'] == 1

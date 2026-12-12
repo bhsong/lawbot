@@ -80,6 +80,8 @@ class Result(TypedDict):
 
 @dataclass(frozen=True)
 class Calculation:
+    """Result of a calculator: inputs, steps and results, or guidance when it cannot calculate."""
+
     calculator: str
     year: int
     articles: tuple[str, ...]

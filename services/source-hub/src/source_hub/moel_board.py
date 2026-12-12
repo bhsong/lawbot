@@ -11,6 +11,7 @@ HOST = 'https://www.moel.go.kr'
 
 
 def post_link(link: str, article_path: str, key: str = 'bbs_seq') -> tuple[str, str]:
+    """Return (post ID, canonical link) for a board post link; raise ValueError unless it is the reviewed official board."""
     url = urlsplit(link)
     query = parse_qsl(url.query, keep_blank_values=True, strict_parsing=True, max_num_fields=2)
     if (
@@ -31,6 +32,8 @@ def post_link(link: str, article_path: str, key: str = 'bbs_seq') -> tuple[str, 
 
 
 class BoardParser(HTMLParser):
+    """Parse a Ministry of Employment and Labor board list page into articles."""
+
     def __init__(self, url: str, article_path: str, key: str = 'bbs_seq'):
         super().__init__()
         self.url = url

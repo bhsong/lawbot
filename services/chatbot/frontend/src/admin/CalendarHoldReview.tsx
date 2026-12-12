@@ -93,6 +93,7 @@ function HoldForm({ data, path, holdId, onReviewed, onUnauthorized, onReload }: 
   </form>
 }
 
+/** Review screen for a held effective date: shows the evidence and records the decision. */
 export function CalendarHoldReview({ holdId, title, reason, onBack, onReviewed, onUnauthorized }: {
   holdId: string; title: string; reason: string; onBack: () => void
   onReviewed: (date?: string) => void; onUnauthorized: () => void

@@ -99,6 +99,7 @@ def reconcile_inputs(
 
 
 def question_issue(question: str, inputs: Mapping[str, str], facts: Mapping[str, bool] | None = None) -> str | None:
+    """Return a clarification message when the question is outside what the annual leave calculator handles, else None."""
     if _UNSUPPORTED.search(question):
         return '입사일 기준 통상근로자의 법정 연차 발생 일수에 필요한 조건을 확인해 주세요.'
     if re.search(r'(?:상시\s*(?:근로자|인원)|소정\s*근로시간)[^.!?\n]{0,24}(?:변동|달라|바뀌)', question):
@@ -156,6 +157,7 @@ def calculate(
     rules: Mapping[str, Any],
     facts: Mapping[str, bool] | None = None,
 ) -> Calculation:
+    """Calculate statutory annual leave days from the hire date, workplace size, weekly hours and attendance."""
     workers = parse_count(inputs['workplace_size'], '명') if 'workplace_size' in inputs else None
     hours = parse_hours(inputs['weekly_hours']) if 'weekly_hours' in inputs else None
     full_months = parse_count(inputs['full_attendance_months'], '개월') if 'full_attendance_months' in inputs else None

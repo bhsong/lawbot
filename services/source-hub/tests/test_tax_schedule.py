@@ -1,3 +1,5 @@
+"""Tests for reading the National Tax Service tax schedule."""
+
 from datetime import date
 
 import pytest

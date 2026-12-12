@@ -1,5 +1,9 @@
-# src/lawbot/envfile.py  →  레포 최상위 .env를 환경 변수로 읽는다 (app·check_deploy·eval_v4 등의 main이 맨 먼저 호출)
-# 규칙은 lawbot_common.envfile (모델 서버·monitor와 같음): LAWBOT_*만, 셸에 있는 변수 우선, LAWBOT_ENV_FILE로 파일 지정
+"""Load the repo's top-level .env into the environment (called first by main of app, check_deploy, eval_v4, ...).
+
+The rules are those of lawbot_common.envfile (shared with the model server and monitor): LAWBOT_* only, shell
+variables win, and LAWBOT_ENV_FILE selects the file.
+"""
+
 import re
 from pathlib import Path
 

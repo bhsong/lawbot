@@ -1,3 +1,5 @@
+"""Shared fixtures for the calendar publish tests."""
+
 import pytest
 
 from lawbot_common.process import child_environment

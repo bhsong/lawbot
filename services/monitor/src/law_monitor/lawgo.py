@@ -1,9 +1,9 @@
-"""법제처 Open API 클라이언트 (근거: docs/evals/2026-11-01-monitor-spike.md).
+"""Client for the Ministry of Government Legislation Open API.
 
-- 법령 본문: DRF/lawService.do?target=law&MST=<법령MST>&type=JSON → 개정문·제개정이유·기본정보·별표단위(별표내용 텍스트)
-- 행정규칙 상세: DRF/lawService.do?target=admrul&ID=<행정규칙일련번호>&type=JSON → 같은 구조 + 첨부파일
-- 첨부 파일: LSW/flDownload.do?flSeq=… (OC 없이 받음)
-한 실행 안에서 같은 MST·일련번호는 한 번만 받는다 (본문이 수 MB).
+- Law body: DRF/lawService.do?target=law&MST=<law MST>&type=JSON -> amendment text, reasons, basic info, appended-table units (text)
+- Administrative rule detail: DRF/lawService.do?target=admrul&ID=<rule serial>&type=JSON -> the same structure + attachments
+- Attachments: LSW/flDownload.do?flSeq=… (fetched without OC)
+Within one run the same MST or serial is fetched once (bodies are several MB).
 """
 
 import httpx
@@ -26,17 +26,19 @@ def require_official_url(url: httpx.URL) -> None:
 
 
 class LawGoClient:
+    """Client for the law.go.kr Open API (law body and administrative rule detail), with a per-run cache."""
+
     def __init__(self, oc: str, http: HttpClient | None = None):
         self.oc = oc
         self.http = http or HttpClient()
         self._cache: dict[tuple[str, str], dict] = {}
 
     def law_body(self, mst: str) -> dict:
-        """법령 본문 응답 전체 ({'법령': {...}})."""
+        """Whole law body response ({'법령': {...}})."""
         return self._service('law', 'MST', str(mst), required='기본정보')
 
     def admrule_detail(self, serial: str) -> dict:
-        """행정규칙 상세 응답 전체 ({'AdmRulService': {...}})."""
+        """Whole administrative rule detail response ({'AdmRulService': {...}})."""
         return self._service('admrul', 'ID', str(serial), required='행정규칙기본정보')
 
     def _service(self, target: str, key: str, value: str, *, required: str) -> dict:
@@ -57,7 +59,7 @@ class LawGoClient:
         return self._cache[cache_key]
 
     def download(self, link: str, kind: str) -> bytes:
-        """kind: 'pdf' | 'hwp'. 내용이 그 형식이 아니면(오류 HTML 등) 실패."""
+        """``kind``: 'pdf' | 'hwp'. Fails when the content is not in that format (an error HTML page, etc.)."""
         try:
             url = httpx.URL(BASE).join(link)
             data = self.http.get(str(url), validate_url=require_official_url).content
@@ -75,7 +77,7 @@ def root(body: dict | None) -> dict:
 
 
 def joined(value) -> str | None:
-    """개정문내용·제개정이유내용처럼 중첩된 줄 목록을 한 문자열로."""
+    """Join nested line lists such as 개정문내용 and 제개정이유내용 into one string."""
     lines = list(flat(value))
     return '\n'.join(lines).strip() or None
 

@@ -1,5 +1,9 @@
-# lawbot_model_server/check.py  →  uv run python -m lawbot_model_server.check
-# .env의 모델 목록·폴더를 모델을 올리지 않고 확인한다 (설정 파일·safetensors 헤더만 읽음). FAIL이 있으면 종료 코드 1
+"""Model check: ``uv run python -m lawbot_model_server.check``.
+
+Checks the model list and folders in .env without loading models (reads only config files and safetensors
+headers). Exits with status 1 on any FAIL.
+"""
+
 import json
 import struct
 from collections import Counter
@@ -7,11 +11,11 @@ from pathlib import Path
 
 from lawbot_model_server import config, envfile
 
-HIDDEN_SIZE = {2560: 'Qwen3-4B', 5120: 'Qwen3-14B'}  # config.json hidden_size로 크기 확인
+HIDDEN_SIZE = {2560: 'Qwen3-4B', 5120: 'Qwen3-14B'}  # size checked via hidden_size in config.json
 
 
 def safetensors_dtypes(folder):
-    """폴더 안 safetensors 텐서의 dtype별 개수 (헤더만 읽음)"""
+    """Count safetensors tensors in the folder by dtype (headers only)."""
     n = Counter()
     for f in sorted(Path(folder).glob('*.safetensors')):
         with f.open('rb') as fh:
@@ -38,6 +42,7 @@ def mlx_summary(d):
 
 
 def check_embedding(e, out):
+    """Check an embedding model folder: dtype, the query prompt and the required files."""
     d, name = e.path, f'embedding {e.id}'
     dtypes = safetensors_dtypes(d)
     out.append(
@@ -78,7 +83,7 @@ NEEDED = {'rerank': 'config.json', 'embedding': 'config_sentence_transformers.js
 
 
 def run():
-    """[(수준, 메시지)]. 포트·토큰은 값 없이 있는지만"""
+    """Return [(level, message)]. Port and token are only checked for presence, never printed."""
     out = []
     for name, fn in (('포트', config.port), ('토큰', config.token)):
         try:

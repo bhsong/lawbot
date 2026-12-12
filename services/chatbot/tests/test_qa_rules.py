@@ -1,3 +1,5 @@
+"""Tests for question normalization, overlap checks and review verdicts."""
+
 from lawbot.qa_rules import LEAK_SPLITS, OK_TO_VERDICT, Overlap, latest_rows, norm
 
 

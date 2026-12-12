@@ -1,4 +1,4 @@
-# Reranker wrapper tests using fake loaders and tiny random MLX weights (macOS only).
+"""Reranker wrapper tests using fake loaders and tiny random MLX weights (macOS only)."""
 
 import mlx.core as mx
 import mlx.nn as nn
@@ -9,15 +9,15 @@ import lawbot_model_server.rerank as rr_mod
 
 pytestmark = pytest.mark.mlx
 
-# ---- rerank (작은 무작위 MLX Qwen3) ----
+# ---- rerank (small random MLX Qwen3) ----
 VOCAB = 64
 
 
 class FakeTok:
-    """글자마다 토큰 하나 (yes=1, no=2). 실제 BPE와 달리 길이를 쉽게 셀 수 있다"""
+    """One token per character (yes=1, no=2); unlike real BPE, lengths are easy to count."""
 
     def encode(self, text, add_special_tokens=True):
-        assert add_special_tokens is False  # 노트북과 같이 특수 토큰을 붙이지 않음
+        assert add_special_tokens is False  # no special tokens, as in the notebook
         return [3 + ord(c) % (VOCAB - 3) for c in text]
 
     def convert_tokens_to_ids(self, token):
@@ -70,7 +70,7 @@ LAW_TASK = (
 
 
 def test_prompt_strings_match_notebook():
-    # lawbot_v4_reranker.ipynb 셀 3의 값을 글자 그대로 (바뀌면 Colab 결과와 비교할 수 없음)
+    # values copied verbatim from the reranker experiment notebook (changing them breaks comparison with the Colab results)
     assert rr_mod.MAX_LENGTH == 2560
     assert rr_mod.PREFIX == (
         '<|im_start|>system\nJudge whether the Document meets the requirements based on the Query '
@@ -87,15 +87,16 @@ def test_encode_layout_and_truncation(make_reranker):
     pre, suf = tok.encode(rr_mod.PREFIX, add_special_tokens=False), tok.encode(rr_mod.SUFFIX, add_special_tokens=False)
     short = r.encode('q', 'd', LAW_TASK)
     assert short == pre + tok.encode(rr_mod.pair_text(LAW_TASK, 'q', 'd'), add_special_tokens=False) + suf
-    long = r.encode('q', '가' * 1000, LAW_TASK)  # 가운데만 오른쪽에서 잘라 앞뒤 특수 문자열은 그대로
+    # only the middle is truncated from the right; the leading and trailing special strings stay
+    long = r.encode('q', '가' * 1000, LAW_TASK)
     assert len(long) == 400 and long[: len(pre)] == pre and long[-len(suf) :] == suf
     assert r.max_mid == 400 - len(pre) - len(suf)
 
 
 @pytest.mark.parametrize('tie', [True, False])
 def test_last_position_logits_match_full_forward(make_reranker, tie):
-    # lm_head를 마지막 위치에만 곱해도 Model.__call__ 전체 계산의 마지막 위치와 같아야 함
-    # 계산 구조 검증이므로 CPU에서 비교 (일부 Apple GPU는 fp32 행렬 곱을 저정밀 경로로 계산해 오차가 1e-3 수준)
+    # applying lm_head only to the last position must match the last position of the full Model.__call__
+    # compared on CPU because this checks the computation structure (some Apple GPUs compute fp32 matmul on a low-precision path with errors around 1e-3)
     model = tiny_qwen3(tie=tie)
     r = make_reranker(model=model)
     ids = r.encode('해고 예고?', '근로기준법 제26조(해고의 예고)\n사용자는 30일 전에 예고', LAW_TASK)
@@ -106,7 +107,7 @@ def test_last_position_logits_match_full_forward(make_reranker, tie):
 
 
 def test_quantized_model_logits(make_reranker):
-    # 배포는 4비트: QuantizedEmbedding.as_linear(tie) 경로도 전체 계산과 같아야 함
+    # deployment uses 4-bit: the QuantizedEmbedding.as_linear (tied) path must also match the full computation
     model = tiny_qwen3(tie=True)
     nn.quantize(model, group_size=32, bits=4)
     r = make_reranker(model=model)
@@ -118,7 +119,7 @@ def test_yes_probability_is_float32_softmax():
     assert rr_mod.yes_probability(mx.array([0.0, 0.0])) == 0.5
     p = rr_mod.yes_probability(mx.array([1.0, 3.0], dtype=mx.float16))
     assert abs(p - 1 / (1 + 2.718281828**-2)) < 1e-6
-    # 노트북(float32)과 같이 차이가 크면 1.0으로 포화 → 동점은 챗봇이 임베딩 순위로 가름
+    # as in the notebook (float32), large differences saturate at 1.0 -> the chatbot breaks ties by embedding rank
     assert rr_mod.yes_probability(mx.array([-20.0, 20.0])) == rr_mod.yes_probability(mx.array([-30.0, 30.0])) == 1.0
 
 
@@ -127,9 +128,9 @@ def test_scores_in_unit_interval_and_instruction_used(make_reranker):
     docs = [f'근로기준법 제{i}조(제목{i})\n본문 {i}' for i in range(1, 5)]
     s = r.score('질문', docs, LAW_TASK)
     assert len(s) == 4 and all(0 <= x <= 1 for x in s)
-    assert s == r.score('질문', docs, LAW_TASK)  # 같은 입력은 같은 점수
-    assert s != r.score('질문', docs)  # instruction이 입력에 들어감 (없으면 기본 문구)
-    assert len(make_reranker.loads) == 1  # 채점마다 다시 불러오지 않음
+    assert s == r.score('질문', docs, LAW_TASK)  # same input, same score
+    assert s != r.score('질문', docs)  # the instruction is part of the input (a default phrase when absent)
+    assert len(make_reranker.loads) == 1  # not reloaded for every scoring call
 
 
 def test_score_clears_mlx_cache(make_reranker):

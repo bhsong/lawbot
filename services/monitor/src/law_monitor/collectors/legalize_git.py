@@ -1,9 +1,9 @@
-"""legalize-kr(법령)·admrule-kr(행정규칙) git 저장소 수집기 (원 계획서 5.4 A, 1·3·5·7번).
+"""Collector for the legalize-kr (laws) and admrule-kr (administrative rules) git repositories.
 
-- 커서 커밋부터 HEAD까지 대상 파일을 건드린 커밋마다 파일 하나에 이벤트 하나를 만든다 (커밋 하나 = 개정 하나).
-- 날짜 필터는 쓰지 않는다: legalize-kr은 커밋 날짜가 공포일이라 오늘 들어온 커밋이 과거 날짜일 수 있다.
-- 커서 커밋이 HEAD의 조상이 아니면(강제 푸시로 이력 재구성) HEAD 내용을 items 테이블의 blob과 비교한다.
-- 머리말 첨부 목록은 링크를 빼고 비교한다 (개정마다 모든 첨부 링크가 바뀜, docs/plans/monitor-collector.md 2.1).
+- For each commit from the cursor to HEAD that touches target files, one event per file (one commit = one amendment).
+- No date filter: legalize-kr commit dates are promulgation dates, so a commit that arrived today can carry a past date.
+- When the cursor commit is not an ancestor of HEAD (history rewritten by a force push), HEAD content is compared with the blobs in the items table.
+- Attachment lists in the front matter are compared without links (every amendment changes all attachment links).
 """
 
 import difflib
@@ -35,8 +35,9 @@ class Version:
 
 
 class LawMatcher:
+    """Law files in legalize-kr (kr/<law name>/<law|decree|rule>.md); the path identifies the law."""
+
     kind = 'law'
-    """legalize-kr kr/<법령명>/<법률|시행령|시행규칙...>.md. 같은 법령인지는 경로로 판단한다."""
 
     def __init__(self, config: Config):
         self.config = config
@@ -79,22 +80,23 @@ class LawMatcher:
 
 
 class AdmruleMatcher:
+    """Administrative rule files in admrule-kr ({agency path}/{kind}/{rule name}/본문.md); the rule ID identifies the rule, since a renamed ministry changes the path."""
+
     kind = 'admrule'
-    """admrule-kr {기관경로}/{종류}/{행정규칙명}/본문.md. 같은 규칙인지는 행정규칙ID로 판단한다 (부처 이름이 바뀌면 경로가 바뀜)."""
 
     def __init__(self, config: Config):
         self.config = config
 
     def pathspecs(self) -> list[str] | None:
-        return None  # 경로가 미리 정해지지 않음 → prefilter + 머리말
+        return None  # path not known in advance -> prefilter + front matter
 
     def prefilter(self, path: str) -> bool:
-        """내용을 받기 전에 경로만으로 거른다: 부처 폴더가 경로에 있고 폴더 이름(=행정규칙명)이 규칙에 맞는 것."""
+        """Filter by path before fetching content: the ministry folder is in the path and the folder name (= rule name) matches a rule."""
         parts = path.split('/')
         if len(parts) < 3 or parts[-1] != '본문.md':
             return False
         folder = parts[-2]
-        names = {folder, folder.rsplit('_', 1)[0]}  # 이름이 겹치면 _발령번호가 붙음
+        names = {folder, folder.rsplit('_', 1)[0]}  # colliding names get _<issue number> appended
         agencies = self.config.admrule_agencies & set(parts[:-2])
         return any(self.config.admrule_categories(a, n) for a in agencies for n in names)
 
@@ -111,16 +113,19 @@ class AdmruleMatcher:
         return {'promulgation': v.meta.get('발령일자'), 'effective': v.meta.get('시행일자')}
 
     def change_type(self, old: Version | None, new: Version | None) -> str:
-        return 'admrule_new' if old is None else 'admrule_amended'  # 삭제는 amended + removed (계획 8절)
+        return 'admrule_new' if old is None else 'admrule_amended'  # deletion is amended + removed
 
 
 class LegalizeGitCollector:
-    needs_lawgo = True  # collect·replay는 법제처 보강이 필요 (bootstrap은 아님)
+    """Collector over a legalize-kr or admrule-kr git clone: turns new commits into change events."""
+
+    # collect and replay need enrichment from the Ministry of Government Legislation (bootstrap does not)
+    needs_lawgo = True
     paused_law_marker = 'daily-paused-law-cursors'
 
     def __init__(self, name: str, repo_key: str, matcher: LawMatcher | AdmruleMatcher, enricher=None):
         self.name, self.repo_key, self.matcher = name, repo_key, matcher
-        self.enricher = enricher  # law_monitor.enrich.LawGoEnricher (없으면 보강 없이)
+        self.enricher = enricher  # law_monitor.enrich.LawGoEnricher (no enrichment when absent)
         self.failed_paths_marker = f'{repo_key}-failed-frontmatter-paths'
 
     def has_baseline(self, state: State) -> bool:
@@ -132,6 +137,7 @@ class LegalizeGitCollector:
         return repo
 
     def collect(self, ctx: RunContext) -> CollectResult:
+        """Turn commits since the cursor into events (or store a baseline in bootstrap mode) and return the result."""
         repo = self._repo(ctx)
         head = repo.head()
         if ctx.mode == 'bootstrap':
@@ -191,9 +197,10 @@ class LegalizeGitCollector:
         return result
 
     def replay(self, ctx: RunContext, since: str, until: str) -> tuple[CollectResult, str, str]:
-        """since..until 구간을 다시 만든다. 상태(커서·items)는 읽지도 바꾸지도 않는다.
+        """Rebuild the since..until window without reading or changing state (cursor, items).
 
-        since·until은 'abc^'·'HEAD' 같은 이름도 되고, 실제 커밋 해시도 함께 돌려준다 (결과 폴더 이름용).
+        ``since`` and ``until`` may be names such as 'abc^' or 'HEAD'; the actual commit hashes are returned too
+        (for the result folder name).
         """
         repo = self._repo(ctx)
         since_sha, until_sha = repo.resolve(since), repo.resolve(until)
@@ -301,7 +308,7 @@ class _Builder:
             raise
 
     def save(self, v: Version) -> str:
-        """파일 내용 사본 data/files/<blob>.md (강제 푸시 뒤 비교·이벤트 old/new 파일)."""
+        """Copy of file content at data/files/<blob>.md (for comparison after force pushes and event old/new files)."""
         path = self.paths.files / f'{v.blob}.md'
         if not path.exists():
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -349,6 +356,7 @@ class _Builder:
                 self.commit(sha, paths=paths)
 
     def commit(self, sha: str, *, paths: list[str] | None = None) -> None:
+        """Turn one commit's changes to target files into events, deferring files whose front matter cannot be read."""
         groups: dict[str, list[Version | None]] = {}
         for ch in self.repo.changes(sha, paths if paths is not None else self.m.pathspecs()):
             if not any(self.m.prefilter(p) for p in (ch.old_path, ch.new_path) if p):
@@ -367,13 +375,13 @@ class _Builder:
                 self.deferred_paths.update(change_paths)
                 continue
             old = old if old and self.m.categories(old) else None
-            new = new if new and self.m.categories(new) else None  # 대상에서 빠지면 제거로 본다
+            new = new if new and self.m.categories(new) else None  # dropped from the targets counts as removed
             if old is None and new is None:
                 continue
             ref = new or old
-            assert ref is not None  # 둘 다 None이면 위에서 건너뜀
+            assert ref is not None  # when both are None it was skipped above
             pair = groups.setdefault(self.m.item_id(ref), [None, None])
-            pair[0] = pair[0] or old  # 같은 커밋에서 삭제 + 추가(같은 ID) → 한 변경으로
+            pair[0] = pair[0] or old  # deletion + addition (same ID) in one commit -> one change
             pair[1] = new or pair[1]
         if groups:
             info = self.repo.info(sha)
@@ -413,6 +421,7 @@ class _Builder:
         *,
         event_id: str | None = None,
     ) -> None:
+        """Write the change event for one document, unless only its path or links changed."""
         if old is None and key in self.current:
             try:
                 old = self.from_item(self.current[key])
@@ -424,11 +433,11 @@ class _Builder:
         if old and new:
             same = old.body == new.body and not frontmatter.meta_changes(old.meta, new.meta)
             if old.blob == new.blob or (same and frontmatter.is_empty(_attachments(old, new))):
-                self._track(key, new)  # 경로 이동·링크만 바뀜·현행 스냅샷 재커밋: 이벤트 없음
+                self._track(key, new)  # path move, link-only change or recommit of the current snapshot: no event
                 return
 
         ref = new or old
-        assert ref is not None  # 둘 다 None이면 위에서 끝남 (new가 없으면 ref는 old)
+        assert ref is not None  # when both are None it ended above (without new, ref is old)
         cats = self.m.categories(ref)
         version_key = new.blob if new else f'removed:{ref.blob}'
         event_id = event_id or make_event_id(self.collector.name, key, version_key)
@@ -458,7 +467,7 @@ class _Builder:
             'meta_changes': frontmatter.meta_changes(old.meta, new.meta) if old and new else {},
             'attachments': _attachments(old, new),
             'context': {
-                'amendment_text': None,  # 법제처 API(PR 2)가 채움
+                'amendment_text': None,  # filled from the Ministry of Government Legislation API
                 'amendment_reason': None,
                 'source_url': ref.meta.get('출처'),
                 'repo': self.collector.repo_key,
@@ -470,7 +479,8 @@ class _Builder:
         if self.replay:
             event['replay'] = True
         extra = []
-        if self.collector.enricher is not None:  # 법제처 원문·별표서식 (실패하면 예외 → 수집기 실패, 커서 그대로)
+        # source text and appended tables/forms from the Ministry of Government Legislation (failure raises -> collector fails, cursor unchanged)
+        if self.collector.enricher is not None:
             extra = self.collector.enricher.enrich(self.m.kind, event, old, new, self.paths)
         self.events[event_id] = event
         if diff_text:

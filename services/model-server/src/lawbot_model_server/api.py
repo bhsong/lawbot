@@ -1,5 +1,8 @@
-# OpenAI-compatible embeddings and Cohere/Jina-compatible reranking.
-# Every endpoint requires Bearer authentication; inference uses one GPU worker.
+"""OpenAI-compatible embeddings and Cohere/Jina-compatible reranking.
+
+Every endpoint requires Bearer authentication; inference uses one GPU worker.
+"""
+
 import asyncio
 import base64
 import hmac
@@ -20,13 +23,13 @@ from lawbot_model_server.registry import UnknownModel
 
 log = logger('lawbot_model_server', 'model-server')
 
-MAX_BODY = 8 * 1024 * 1024  # 요청 본문 최대 (조문 415개 인코딩, 질문 2,075개 rank가 들어감)
-REQUEST_ID = re.compile(r'[A-Za-z0-9-]{1,32}')  # X-Request-Id 헤더 (웹앱 service.ask의 request_id)
-# 요청·응답 형식과 오류 type은 웹앱과 같이 쓰는 계약 (lawbot_common.api)
+MAX_BODY = 8 * 1024 * 1024  # max request body (fits encoding 415 articles and ranking 2,075 questions)
+REQUEST_ID = re.compile(r'[A-Za-z0-9-]{1,32}')  # X-Request-Id header (request_id of the web app's service.ask)
+# request/response formats and error types are a contract shared with the web app (lawbot_common.api)
 EmbeddingRequest, RerankRequest = contract.EmbeddingRequest, contract.RerankRequest
 
 
-# ---- 오류 ----
+# ---- Errors ----
 class ApiError(Exception):
     def __init__(self, status, message, kind=contract.INVALID_REQUEST, code=None):
         super().__init__(message)
@@ -41,7 +44,7 @@ def error_response(status, message, kind=contract.INVALID_REQUEST, code=None):
 
 
 def exception_body(e):
-    """(HTTP 상태, 오류 본문). 모델 연산 오류는 예외 이름을 code로 (웹앱이 유형을 안내)"""
+    """Return (HTTP status, error body). Model failures use the exception name as code (the web app reports the kind)."""
     if isinstance(e, ApiError):
         return e.status, error_body(e.message, e.kind, e.code)
     if isinstance(e, UnknownModel):
@@ -92,6 +95,7 @@ def encode_vector(row, fmt):
 
 
 async def embeddings(request: Request):
+    """``POST /v1/embeddings``: embed the input texts with a loaded embedding model."""
     req = await parse(request, EmbeddingRequest)
     reg = ready(request)
     reg.entry(req.model, 'embedding')
@@ -106,12 +110,13 @@ async def embeddings(request: Request):
             contract.EmbeddingItem(index=i, embedding=encode_vector(row, req.encoding_format))
             for i, row in enumerate(v)
         ],
-        usage=contract.Usage(),  # 토큰 수는 세지 않음
+        usage=contract.Usage(),  # tokens are not counted
     ).model_dump()
 
 
 # ---- rerank ----
 async def rerank(request: Request):
+    """``POST /v1/rerank``: score documents against the query and return them by descending score."""
     req = await parse(request, RerankRequest)
     reg = ready(request)
     reg.entry(req.model, 'rerank')
@@ -119,7 +124,7 @@ async def rerank(request: Request):
     scores = await run_call(
         request, lambda: reg.get(req.model, 'rerank').score(req.query, req.documents, req.instruction)
     )
-    order = sorted(range(len(scores)), key=lambda i: -scores[i])  # 점수 내림차순, 동점은 입력 순서
+    order = sorted(range(len(scores)), key=lambda i: -scores[i])  # descending score; ties keep input order
     results = [
         contract.RerankResult(
             index=i,
@@ -129,11 +134,13 @@ async def rerank(request: Request):
         for i in order[: req.top_n]
     ]
     res = contract.RerankResponse(id=f'rerank-{uuid.uuid4().hex[:24]}', model=req.model, results=results)
-    return res.model_dump(exclude_none=True)  # document는 return_documents일 때만
+    return res.model_dump(exclude_none=True)  # document only with return_documents
 
 
 # ---- Authentication, receive-time body limits, and logging ----
 class Guard:
+    """ASGI middleware: checks the token and body size, and logs each request without its content."""
+
     def __init__(self, app, token, max_body):
         self.app, self.token, self.max_body = app, f'Bearer {token}'.encode(), max_body
 
@@ -151,7 +158,7 @@ class Guard:
         headers = dict(scope.get('headers') or [])
         length = headers.get(b'content-length', b'0')
         try:
-            if not hmac.compare_digest(headers.get(b'authorization', b''), self.token):  # 토큰 값은 남기지 않음
+            if not hmac.compare_digest(headers.get(b'authorization', b''), self.token):  # token values are never logged
                 resp = error_response(
                     401, '모델 서버 토큰이 맞지 않습니다 (LAWBOT_MODEL_TOKEN)', contract.AUTHENTICATION
                 )
@@ -180,7 +187,7 @@ class Guard:
                 rid = headers.get(b'x-request-id', b'').decode('ascii', 'replace')
                 rid = (
                     rid if REQUEST_ID.fullmatch(rid) else '-'
-                )  # 웹앱 요청 id (영숫자·-만 32자까지, 아니면 남기지 않음)
+                )  # web app request id (alphanumerics and '-' only, up to 32 characters; otherwise not logged)
                 log.info(
                     f'{scope["method"]} {scope["path"]} {model} {status[0] or 499} '
                     f'{time.perf_counter() - t0:.2f}s rid={rid}'

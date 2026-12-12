@@ -137,6 +137,7 @@ function ImportFailures({ onClose, onUnauthorized }: { onClose: () => void; onUn
   </Modal>
 }
 
+/** Admin law calendar: month view with held changes and import failures. */
 export function CalendarPanel({ onUnauthorized }: { onUnauthorized: () => void }) {
   const id = useId()
   const [date, setDate] = useState(todayKst)

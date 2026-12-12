@@ -17,6 +17,7 @@ class ImportInputError(ValueError):
 
 
 def error_message(exc: Exception) -> str:
+    """Return a short import error message without source data."""
     if isinstance(exc, ImportInputError):
         return str(exc)
     if isinstance(exc, ValidationError):

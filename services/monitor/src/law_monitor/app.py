@@ -1,8 +1,8 @@
-"""실행기: 수집기를 차례로 돌리고, 결과를 이벤트 파일 + 한 트랜잭션으로 저장한다 (원 계획서 5.5·5.6).
+"""Runner: runs the collectors in turn and stores results as event files plus one transaction.
 
-- 한 수집기의 예외는 잡아서 runs.summary_json에 남기고 다음 수집기로 넘어간다.
-- 연속 3회 실패하면 collector_failing 이벤트를 한 번 남긴다 (3단계의 "수집이 멈췄다" 알림용).
-- 같은 날 여러 번 실행해도 이벤트는 내용 기반 event_id로 한 번만 저장된다.
+- An exception in one collector is caught, recorded in runs.summary_json, and the next collector runs.
+- After 3 consecutive failures a collector_failing event is recorded once (for "collection stopped" alerts).
+- Events have content-based event_ids, so repeated runs on the same day store each event once.
 File failures are persisted alongside healthy events and items as a partial run.
 """
 
@@ -60,6 +60,8 @@ class RunSummary:
 
 
 class Monitor:
+    """Law change collector: runs the collectors, stores events and runs the summary and checks."""
+
     def __init__(
         self,
         paths: Paths,
@@ -70,7 +72,7 @@ class Monitor:
         lawgo: LawGoClient | None = None,
         llm: ChatClient | None = None,
     ):
-        """lawgo가 없으면 bootstrap만 된다 (collect·replay는 법제처 원문 보강이 필요해 거부). llm은 요약 모델."""
+        """Without ``lawgo`` only bootstrap works (collect and replay need source enrichment from the Ministry of Government Legislation, so they refuse). ``llm`` is the summary model."""
         self.paths, self.config, self.lawgo, self.llm = paths, config, lawgo, llm
         enricher = LawGoEnricher(lawgo, config) if lawgo is not None else None
         self.collectors: list[Collector] = list(
@@ -95,7 +97,7 @@ class Monitor:
             )
 
     def bootstrap(self, only: str | None = None, force: bool = False) -> RunSummary:
-        """현재 상태를 기준점으로 저장만 한다 (이벤트 없음)."""
+        """Only store the current state as the baseline (no events)."""
         chosen = self._select(only)
         done = [c.name for c in chosen if c.has_baseline(self.state)]
         if done and not force:
@@ -111,7 +113,7 @@ class Monitor:
         return self._run(chosen, 'normal')
 
     def replay(self, repo_key: str, since: str, until: str) -> list[dict]:
-        """since..until 구간의 이벤트를 data/replay/<since>_<until>/에 쓴다. 상태는 바꾸지 않는다."""
+        """Write events for the since..until window to data/replay/<since>_<until>/ without changing state."""
         collector = next(
             (c for c in self.collectors if isinstance(c, LegalizeGitCollector) and c.repo_key == repo_key), None
         )
@@ -138,7 +140,7 @@ class Monitor:
         return result.events
 
     def check(self, *, articles_enabled: bool = True) -> list:
-        """설정의 점검(checks) 명령을 차례로 실행 (law_monitor.checks). 상태는 바꾸지 않는다"""
+        """Run the configured check commands in turn (law_monitor.checks) without changing state."""
         checks = self.config.checks
         if not articles_enabled:
             checks = tuple(check for check in checks if not check.uses_article_repo)
@@ -178,7 +180,7 @@ class Monitor:
                 out = folder / 'summary.md'
                 window = f'replay 구간 `{folder.name}`'
             else:
-                # 감지 구간: 지난 요약 실행(없으면 첫 수집 = bootstrap) ~ 지금. 저장소에 새로 들어온 시점 기준
+                # detection window: from the last summary run (or the first collection = bootstrap) until now, by when changes entered the repository
                 since = self.state.last_summary_started() or self.state.first_run_started()
                 window = (
                     f'{_hm(since) if since else "처음"} ~ {_hm(now.isoformat())} 사이 새로 감지된 변경 '
@@ -189,7 +191,7 @@ class Monitor:
                 events, paths, unavailable = load_events(self.paths.home, self.state.pending_events(), capture)
                 day = now.strftime('%Y-%m-%d')
                 out = self.paths.data / 'summaries' / f'{day}.md'
-                if out.exists():  # 같은 날 두 번째 실행: 앞 파일을 덮지 않음
+                if out.exists():  # a second run on the same day does not overwrite the earlier file
                     out = out.with_name(f'{day}-{now.strftime("%H%M%S")}.md')
                 if out.exists():
                     out = out.with_name(f'{day}-{run_id}.md')
@@ -258,6 +260,7 @@ class Monitor:
         *,
         disabled_law_paths: list[str] | None = None,
     ) -> RunSummary:
+        """Run the selected collectors for a managed daily run, resuming a run that was interrupted."""
         available = {collector.name: collector for collector in self.collectors}
         chosen = [collector for collector in self.collectors if collector.name in selected]
         skipped = {name: 'unavailable' for name in selected if name not in available}
@@ -409,7 +412,7 @@ def _hm(iso: str) -> str:
 
 
 class _file_log:
-    """logs/collector-YYYYMMDD.log에 이 실행의 로그를 붙인다 (마지막 줄이 실행 요약)."""
+    """Append this run's log to logs/collector-YYYYMMDD.log (the last line is the run summary)."""
 
     def __init__(self, paths: Paths, when: datetime):
         self.path = paths.logs / f'collector-{when.strftime("%Y%m%d")}.log'

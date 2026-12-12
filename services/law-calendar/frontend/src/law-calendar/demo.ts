@@ -20,6 +20,7 @@ function sample(index: number, day: string): CalendarChange {
   }
 }
 
+/** Synthetic month data for development only. */
 export const loadDemo: CalendarLoader = async (month, signal) => {
   if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
   const day = todayKst()
@@ -32,6 +33,7 @@ export const loadDemo: CalendarLoader = async (month, signal) => {
   return { changes, demo: true, delayed: false, collectedAt: null, verifiedAt: null }
 }
 
+/** Synthetic held changes for development only. */
 export const demoHolds: HoldLoader = async (page, signal) => {
   if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
   return { items: page === 1 ? [{ id: `${DEMO_ID}-held`, lawName: '[예시] 가상 업무절차법', article: '제9조',

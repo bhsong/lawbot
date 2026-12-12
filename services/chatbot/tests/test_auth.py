@@ -1,3 +1,5 @@
+"""Tests for user and admin login settings and the password hash command."""
+
 import asyncio
 from types import SimpleNamespace
 

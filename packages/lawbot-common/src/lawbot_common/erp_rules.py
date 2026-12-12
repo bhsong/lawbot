@@ -44,6 +44,8 @@ class Contract(BaseModel):
 
 
 class ErpRuleVersion(Contract):
+    """One edition of an ERP rule value, backed by a confirmed official source."""
+
     ruleVersionId: Identifier
     sourceRevisionId: int = Field(gt=0)
     predecessorId: Identifier | None = None
@@ -86,6 +88,8 @@ class RuleScope(Contract):
 
 
 class RuleSnapshotScope(RuleScope):
+    """A rule scope with its editions; application starts must be unique and aligned to the scope's period."""
+
     editions: list[RuleEdition]
 
     @model_validator(mode='after')

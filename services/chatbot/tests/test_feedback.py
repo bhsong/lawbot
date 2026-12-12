@@ -1,5 +1,8 @@
-# tests/test_feedback.py  →  답변 피드백(B6): 턴 기록·저장 줄·검수·내보내기 (가짜 모델, 피드백 파일은 tmp_path에만)
-# 화면 버튼과 HTTP 경로는 test_web.py, 화면 표시는 frontend의 Vitest
+"""Answer feedback: turn records, saved rows, review and export (fake models; feedback files only under tmp_path).
+
+UI buttons and HTTP routes are covered by test_web.py, on-screen display by the frontend Vitest suite.
+"""
+
 import hashlib
 import json
 import stat
@@ -57,15 +60,15 @@ def lines(folder):
 
 
 def turn(a, fb, question=QUESTION, session='s1'):
-    """한 턴을 돌리고 (turn_id, 화면 글). 웹앱처럼 끝난 턴을 세션의 다음 순번에 기억한다"""
+    """Run one turn and return (turn_id, screen text), remembering the finished turn at the session's next index like the web app."""
     done = run(a, question, remember=lambda record: fb.remember_turn(session, record)).done
     return done['turn_id'], done['text']
 
 
-# ---- T1·T2·T3: 켜기·끄기, 화면에 알리는 이유 ----
+# ---- T1-T3: on and off, reasons shown on screen ----
 def test_disabled_by_default(env, tmp_path):
     assert feedback.from_env() is None
-    assert web.config_data(local_app(env), None)['feedback'] == {'enabled': False, 'reasons': []}  # 버튼 없음
+    assert web.config_data(local_app(env), None)['feedback'] == {'enabled': False, 'reasons': []}  # no buttons
     env.setenv('LAWBOT_FEEDBACK', 'yes')
     with pytest.raises(ValueError, match='LAWBOT_FEEDBACK'):
         feedback.enabled()
@@ -78,10 +81,10 @@ def test_reasons_offered_to_screen(env, tmp_path):
         ('답변 오류', 'answer'),
         ('불필요한 거절', 'false_refusal'),
         ('기타', 'other'),
-    ]  # 👎는 없음 (👍와 깃발만)
+    ]  # no 👎 (👍 and flag only)
 
 
-# ---- T4·T5: 저장 기록 ----
+# ---- T4-T5: saved records ----
 def test_like_saves_full_turn(env, feedback_db):
     a = local_app(env)
     path, fb = feedback_db
@@ -113,8 +116,8 @@ def test_like_saves_full_turn(env, feedback_db):
     )
     assert 'fmt' not in row
     assert row['hits'] == expected[1] and row['answer_raw'] == expected[2]
-    assert row['system'] == service.system_text(a.profile)  # Pro 간결형 system 파일
-    assert row['answer_shown'] == shown != row['answer_raw']  # 간결형: 화면 글은 후처리
+    assert row['system'] == service.system_text(a.profile)  # Pro concise system file
+    assert row['answer_shown'] == shown != row['answer_raw']  # concise form: screen text is post-processed
     assert row['refused'] is False and row['citations'] == [
         {'law': '근로기준법', 'article_id': '제26조', 'verdict': 'ok'}
     ]
@@ -169,10 +172,10 @@ def test_labels_reasons_and_dedup(env, tmp_path):
     ):
         row = fb.save('s1', second, label, reason, now=t)
         assert (row['label'], row['reason'], row['question']) == (label, reason, '두 번째 질문')
-        assert fb.save('s1', second, label, reason, now=t + 0.5) is None  # 같은 버튼이 바로 다시 오면 한 번만
+        assert fb.save('s1', second, label, reason, now=t + 0.5) is None  # the same button right away is saved once
         t += 10
-    assert fb.save('s1', second, 'like', now=t + 2.5) is not None  # 2초가 지나면 다시 저장
-    old = fb.save('s1', first, 'flag', 'answer', now=t)  # 이전 답변의 버튼은 그 답변의 turn_id로
+    assert fb.save('s1', second, 'like', now=t + 2.5) is not None  # saved again after 2 seconds
+    old = fb.save('s1', first, 'flag', 'answer', now=t)  # buttons on an earlier answer use that answer's turn_id
     assert old['question'] == QUESTION and old['turn_id'] == first != second
     for label, reason in (('dislike', None), ('flag', '기타'), ('flag', None), ('like', 'answer')):
         with pytest.raises(ValueError):
@@ -181,7 +184,7 @@ def test_labels_reasons_and_dedup(env, tmp_path):
 
 
 def test_folder_made_only_when_saving(env, tmp_path):
-    """피드백을 켜도 버튼을 누르기 전에는 파일·폴더를 만들지 않는다"""
+    """With feedback on, no file or folder is created before a button is pressed."""
     from conftest import set_auth
 
     set_auth(env)
@@ -206,25 +209,25 @@ def test_unconfigured_db_keeps_legacy_jsonl(env, tmp_path):
     assert cfg.db is None and lines(tmp_path) == [row]
 
 
-# ---- T6: 기록이 없는 답 ----
+# ---- T6: answers without a record ----
 def test_unknown_turn_not_saved(env, tmp_path, capsys):
     a = local_app(env)
     fb = feedback.Feedback(tmp_path)
     tid, _ = turn(a, fb)
-    restarted = feedback.Feedback(tmp_path)  # 앱 재시작: 메모리 기록 없음
-    for store, session in ((restarted, 's1'), (fb, 's2')):  # 다른 세션
+    restarted = feedback.Feedback(tmp_path)  # app restart: no in-memory record
+    for store, session in ((restarted, 's1'), (fb, 's2')):  # another session
         with pytest.raises(LookupError):
             store.save(session, tid, 'like')
     assert lines(tmp_path) == []
     out = capsys.readouterr().out
-    assert '고유문구XYZ' not in out and '예고해야' not in out  # 콘솔에 질문·답변 없음
+    assert '고유문구XYZ' not in out and '예고해야' not in out  # no question or answer on the console
 
 
 def test_retry_is_a_new_turn(env, tmp_path):
     a = local_app(env)
     fb = feedback.Feedback(tmp_path)
     t1, _ = turn(a, fb)
-    t2, _ = turn(a, fb, question='고쳐 쓴 질문')  # 다시 묻기·고쳐 묻기: 새 턴
+    t2, _ = turn(a, fb, question='고쳐 쓴 질문')  # ask again or edit the question: a new turn
     assert t1 != t2
     assert fb.save('s1', t2, 'like')['question'] == '고쳐 쓴 질문'
     assert fb.save('s1', t1, 'like')['question'] == QUESTION
@@ -241,14 +244,14 @@ def test_memory_limits(env, tmp_path):
     assert len(fb.turns) == len(fb.counts) == feedback.MAX_SESSIONS and 's' not in fb.turns
 
 
-# ---- T7: 저장 폴더·권한 ----
+# ---- T7: storage folder and permissions ----
 def test_dir_must_be_ignored(env, tmp_path):
     feedback.check_private(ROOT / 'feedback')  # gitignore
-    feedback.check_private(tmp_path / 'fb')  # 레포 밖
+    feedback.check_private(tmp_path / 'fb')  # outside the repo
     with pytest.raises(RuntimeError, match='gitignore'):
         feedback.check_private(ROOT / 'services' / 'fb_test')
     env.setenv('LAWBOT_FEEDBACK', '1')
-    env.setenv('LAWBOT_FEEDBACK_DIR', 'docs/fb')  # 상대 경로는 레포 최상위 기준
+    env.setenv('LAWBOT_FEEDBACK_DIR', 'docs/fb')  # relative paths are resolved against the repo root
     with pytest.raises(RuntimeError, match='실행을 거부'):
         feedback.from_env()
     env.delenv('LAWBOT_FEEDBACK_DIR')
@@ -277,7 +280,7 @@ def test_feedback_module_has_no_model_imports():
     assert out.stdout.strip() == ''
 
 
-# ---- T10: 동시 쓰기 ----
+# ---- T10: concurrent writes ----
 def test_concurrent_writes_do_not_interleave(tmp_path):
     fb = feedback.Feedback(tmp_path)
     big = '가' * 200_000
@@ -292,7 +295,7 @@ def test_concurrent_writes_do_not_interleave(tmp_path):
     assert len(rows) == 20 and all(r['x'] == big for r in rows)
 
 
-# ---- T9: 검수 ----
+# ---- T9: review ----
 def fb_row(fid, question, label='like', reason=None, ts='2026-11-01T10:00:00', turn=None, profile='v4', hits=None):
     hits = hits or [
         {
@@ -361,17 +364,17 @@ def test_review_dedup_and_overlap(env, tmp_path):
     write_rows(
         tmp_path / 'prod',
         [
-            fb_row('a', '회사가 해고 예고를 안 했어요. 어떻게 하나요?'),  # 평가 문항과 같음
-            fb_row('b', '회사가  해고예고를 안했어요 어떻게하나요'),  # 공백·문장부호만 다름
-            fb_row('c', '회사가 해고 예고를 안 했어요. 어떻게 하나여?'),  # 유사도 0.9 이상
+            fb_row('a', '회사가 해고 예고를 안 했어요. 어떻게 하나요?'),  # same as an evaluation question
+            fb_row('b', '회사가  해고예고를 안했어요 어떻게하나요'),  # differs only in spaces and punctuation
+            fb_row('c', '회사가 해고 예고를 안 했어요. 어떻게 하나여?'),  # similarity 0.9 or more
             fb_row('d1', '연차휴가는 며칠인가요?', ts='2026-11-01T10:00:00', turn='t'),
             fb_row(
                 'd2', '연차휴가는 며칠인가요?', 'flag', 'retrieval', ts='2026-11-01T10:00:05', turn='t'
-            ),  # 같은 turn: 마지막
+            ),  # same turn: the last one
             fb_row('e1', '퇴직금은 언제 주나요?', turn='u'),
             fb_row('e2', '퇴직금은 언제 주나요?', 'cleared', turn='u', ts='2026-11-01T11:00:00'),
         ],
-    )  # 해제: 뺌
+    )  # cleared: dropped
     write_rows(tmp_path / 'dev', [fb_row('f', '야간 근로 수당은?')])
     out = tmp_path / 'feedback_review_2026-11-30.csv'
     lines_ = feedback_review.review([tmp_path / 'prod', tmp_path / 'dev'], out, evals=EVALS)
@@ -381,15 +384,15 @@ def test_review_dedup_and_overlap(env, tmp_path):
     text = '\n'.join(lines_)
     assert '평가 데이터와 겹쳐 뺌 3 (완전 일치 2, 유사도 0.9 이상 1)' in text and 'v4_test:Q0001' in text
     assert '깨진 줄 2' in text and '선택 해제로 뺌 1' in text
-    assert '회사가' not in text  # 출력에 질문 원문 없음
+    assert '회사가' not in text  # no question text in the output
     assert stat.S_IMODE(out.stat().st_mode) == 0o600
     assert len(feedback_review.companion(out).read_text(encoding='utf-8').splitlines()) == 2
-    d.loc[d.feedback_id == 'f', 'h_ok'] = '맞음'  # 다시 돌려도 사람이 채운 칸을 이어받음
+    d.loc[d.feedback_id == 'f', 'h_ok'] = '맞음'  # rerunning keeps the cells a person filled in
     d.to_csv(tmp_path / 'prev.csv', index=False, encoding='utf-8-sig')
     feedback_review.review([tmp_path / 'prod', tmp_path / 'dev'], out, keep=tmp_path / 'prev.csv', evals=EVALS)
     d = pd.read_csv(out, dtype=str, keep_default_na=False, encoding='utf-8-sig')
     assert d.set_index('feedback_id').loc['f', 'h_ok'] == '맞음'
-    with pytest.raises(RuntimeError, match='gitignore'):  # 레포 안의 무시되지 않는 경로에는 안 씀
+    with pytest.raises(RuntimeError, match='gitignore'):  # never writes to a non-ignored path inside the repo
         feedback_review.review([tmp_path / 'dev'], ROOT / 'docs' / 'review.csv', evals=EVALS)
 
 
@@ -437,7 +440,7 @@ def test_review_real_eval_sets():
 
 
 def test_review_excludes_val_and_decree_sets():
-    """T13: v4와 하위법령 질문의 양쪽 검증 분할을 보호한다"""
+    """T13: protect the validation splits of both v4 and decree questions."""
     evals = feedback_review.eval_sets()
     count = lambda s: sum(src == s for src, _, _ in evals)
     # sllm-only validation adds 444 v4 and 181 decree questions.
@@ -481,7 +484,7 @@ def test_review_excludes_feedback_matching_v5_test(tmp_path):
     assert feedback_review.companion(out).read_text(encoding='utf-8') == ''
 
 
-# ---- 내보내기 ----
+# ---- Export ----
 def test_export(env, tmp_path):
     hits = [
         {
@@ -512,7 +515,7 @@ def test_export(env, tmp_path):
     out = tmp_path / 'review.csv'
     feedback_review.review([tmp_path / 'fb'], out, evals=[])
     d = pd.read_csv(out, dtype=str, keep_default_na=False, encoding='utf-8-sig').set_index('feedback_id')
-    d.loc['a', ['h_ok', 'h_gold']] = ['맞음', '근로기준법제26조']  # 띄어쓰기 없이 써도 됨
+    d.loc['a', ['h_ok', 'h_gold']] = ['맞음', '근로기준법제26조']  # may be written without spaces
     d.loc['b', ['h_ok', 'h_gold']] = ['틀림', '근로기준법 제26조; 근로기준법 제23조']
     d.loc['c', 'h_ok'] = '틀림'
     d.loc['v1', 'h_ok'] = '맞음'
@@ -531,10 +534,11 @@ def test_export(env, tmp_path):
     lines_ = feedback_export.export(out, tmp_path / 'out', articles=arts)
     read = lambda n: pd.read_csv(tmp_path / 'out' / f'{n}.csv', dtype=str, keep_default_na=False, encoding='utf-8-sig')
     q, pairs, sft, kto = (read(n) for n in ('fb_questions', 'fb_emb_pairs', 'fb_sft', 'fb_kto'))
-    assert sorted(q.feedback_id) == ['a', 'b', 'c']  # 검수 안 한 d, v1 기록은 없음
+    assert sorted(q.feedback_id) == ['a', 'b', 'c']  # unreviewed d; no v1 record
     assert list(pairs.gold) == ['근로기준법 제26조', '근로기준법 제26조', '근로기준법 제23조']
     assert pairs.positive.iloc[0] == '근로기준법 제26조(해고의 예고)\n본문26'
-    assert list(pairs.negative) == ['', hits[0]['doc'], hits[0]['doc']]  # reason=retrieval만 검색 1위가 hard negative
+    # only reason=retrieval makes the top retrieved article a hard negative
+    assert list(pairs.negative) == ['', hits[0]['doc'], hits[0]['doc']]
     assert list(sft.feedback_id) == ['a'] and list(kto.label) == ['True', 'False', 'False']
     from lawbot.llm import build_prompt
 
@@ -542,7 +546,7 @@ def test_export(env, tmp_path):
     assert set(q.split) <= {'train', 'val'}
     assert "지원하지 않는 프로필이라 뺌 1: ['v1'] (지원 범위 v4·v5)" in lines_
     assert all(stat.S_IMODE(f.stat().st_mode) == 0o600 for f in (tmp_path / 'out').iterdir())
-    d.loc['c', 'h_gold'] = '제26조'  # 법령명 없는 정답 조문
+    d.loc['c', 'h_gold'] = '제26조'  # gold article without a law name
     d.reset_index().to_csv(out, index=False, encoding='utf-8-sig')
     with pytest.raises(ValueError, match='법령명 제N조'):
         feedback_export.export(out, tmp_path / 'out', articles=arts)
@@ -665,9 +669,9 @@ def test_split_is_deterministic():
     assert s == feedback_export.assign_split(list(reversed(ids))) and sum(v == 'val' for v in s.values()) == 5
 
 
-# ---- 하위법령 첨부(main #26)와 함께 ----
+# ---- With decree attachment ----
 def test_decree_turn_record(env, tmp_path):
-    """T11: 첨부 모델(Pro) 턴의 hits에 하위법령 kind·parent_law가 남고, 첨부 설정·수·측정값이 기록된다"""
+    """T11: hits of an attachment model (Pro) turn keep decree kind and parent_law, and attachment settings, counts and measurements are recorded."""
     import test_decree as td
 
     env.setattr(td.RR, 'SCORES', {})
@@ -694,7 +698,7 @@ def test_decree_turn_record(env, tmp_path):
 
 
 def test_export_with_decree_hits(env, tmp_path):
-    """T12: 하위법령 hit가 있는 기록: 조문 대조 경고 없음, 프롬프트에 하위법령 블록, h_gold에 하위법령 조문"""
+    """T12: records with decree hits: no article mismatch warning, a decree block in the prompt, and decree articles in h_gold."""
     hits = [
         {
             'law': '근로기준법',
@@ -751,13 +755,13 @@ def test_export_with_decree_hits(env, tmp_path):
     sft, pairs = read('fb_sft'), read('fb_emb_pairs')
     assert sft.prompt.iloc[0] == build_prompt(hits, '질문A') and '[2] 근로기준법 시행령 제2조' in sft.prompt.iloc[0]
     assert list(pairs.gold) == ['근로기준법 시행령 제2조'] and pairs.positive.iloc[0] == hits[1]['doc']
-    with pytest.raises(ValueError, match='조문 CSV에 없음'):  # 법률 CSV만: 하위법령 정답 조문을 찾을 수 없음
+    with pytest.raises(ValueError, match='조문 CSV에 없음'):  # law CSV only: decree gold articles cannot be found
         feedback_export.export(out, tmp_path / 'out2', articles=law)
     d.loc[0, 'h_gold'] = ''
     d.to_csv(out, index=False, encoding='utf-8-sig')
     assert '다른 기록 1' in '\n'.join(
         feedback_export.export(out, tmp_path / 'out2', articles=law)
-    )  # 하위법령 hit 대조 불가
+    )  # decree hits cannot be matched
 
 
 def test_export_default_articles_include_decrees():
