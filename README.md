@@ -258,10 +258,11 @@ uv run law-monitor daily         # 매일: 수집 → 점검(캘린더 sync·조
 uv pip install --no-deps -e services/law-calendar -e services/erp-updates -e services/source-hub   # uv sync에 빠진 독립 서비스 3개
 uv sync --locked --project services/law-calendar   # 캘린더 서비스 전용 환경 (일일 점검 테스트용)
 uv run playwright install chromium   # 브라우저 E2E용, 처음 한 번
+(cd services/law-calendar/frontend && npm ci && npm run build)   # 캘린더 화면 빌드 (화면 테스트가 읽음)
 uv run pytest                        # 단위·계약·통합·브라우저 E2E(가짜 모델)
 uv run ruff check && uv run ruff format --check && uv run pyright
 (cd services/chatbot/frontend && npm run typecheck && npm test)
-(cd services/law-calendar/frontend && npm ci && npm run typecheck && npm test && npm run build)
+(cd services/law-calendar/frontend && npm run typecheck && npm test)
 ```
 
 - 일부 테스트는 과거 평가 결과의 사본(`services/chatbot/tests/fixtures/recorded_results/`)을 읽어 채점 규칙이 기록을 그대로 재현하는지 확인합니다.
@@ -534,10 +535,11 @@ The default tests need no model files, network or real passwords. Fake models an
 uv pip install --no-deps -e services/law-calendar -e services/erp-updates -e services/source-hub   # the 3 standalone services uv sync skips
 uv sync --locked --project services/law-calendar   # the calendar service's own environment (daily check test)
 uv run playwright install chromium   # for browser E2E, once
+(cd services/law-calendar/frontend && npm ci && npm run build)   # build the calendar UI (the UI tests read it)
 uv run pytest                        # unit, contract, integration, browser E2E (fake models)
 uv run ruff check && uv run ruff format --check && uv run pyright
 (cd services/chatbot/frontend && npm run typecheck && npm test)
-(cd services/law-calendar/frontend && npm ci && npm run typecheck && npm test && npm run build)
+(cd services/law-calendar/frontend && npm run typecheck && npm test)
 ```
 
 - Some tests read copies of past evaluation results (`services/chatbot/tests/fixtures/recorded_results/`) to confirm the scoring rules still reproduce them.
