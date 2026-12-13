@@ -75,17 +75,18 @@ def test_monitor_env_file_rules(tmp_path, monkeypatch):
 
     mon = tmp_path / 'monitor.env'
     mon.write_text(
-        'export LAW_OC=oc1  # 법제처\nDATA_GO_KR_KEY=\nLAW_MONITOR_SUMMARY_MODEL=m\nLAWBOT_LLM_API_KEY=t\n',
+        'export LAW_OC=oc1  # 법제처\nLAW_MONITOR_SUMMARY=\nLAW_MONITOR_SUMMARY_MODEL=m\nLAWBOT_LLM_API_KEY=t\n',
         encoding='utf-8',
     )
     monkeypatch.setattr(secrets, 'ENV_FILE', mon)
-    for key in ('LAW_OC', 'DATA_GO_KR_KEY', 'LAW_MONITOR_SUMMARY_MODEL', 'LAWBOT_LLM_API_KEY'):
+    for key in ('LAW_OC', 'LAW_MONITOR_SUMMARY', 'LAW_MONITOR_SUMMARY_MODEL', 'LAWBOT_LLM_API_KEY'):
         monkeypatch.delenv(key, raising=False)
-    assert secrets.law_oc() == 'oc1' and secrets.get('DATA_GO_KR_KEY') is None  # no empty values
+    assert secrets.law_oc() == 'oc1' and secrets.get('LAW_MONITOR_SUMMARY') is None  # no empty values
     assert secrets.get('LAW_MONITOR_SUMMARY_MODEL') == 'm' and secrets.get('LAWBOT_LLM_API_KEY') == 't'
-    mon.write_text('LAWBOT_PW=x\n', encoding='utf-8')  # the web app password cannot be set in the monitor .env
-    with pytest.raises(ValueError, match='1번째 줄'):
-        secrets.get('LAW_OC')
+    for line in ('LAWBOT_PW=x', 'DATA_GO_KR_KEY=x'):  # the web app password and unused keys cannot be set
+        mon.write_text(f'{line}\n', encoding='utf-8')
+        with pytest.raises(ValueError, match='1번째 줄'):
+            secrets.get('LAW_OC')
 
 
 @pytest.mark.parametrize('value,ok', [('1024', True), (' 65535 ', True), ('1023', False), ('x', False), ('', False)])

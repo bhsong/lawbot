@@ -14,7 +14,7 @@ MODEL_USE_KEYS = (MODEL_USE_KEY, 'LAWBOT_MODEL_SERVER_WAIT')
 
 def monitor_keys(key):
     """Accept monitor settings and the shared generation endpoint credentials."""
-    return key.startswith(('LAW_', 'DATA_GO_KR_')) or key in ROOT_KEYS + MODEL_USE_KEYS
+    return key.startswith('LAW_') or key in ROOT_KEYS + MODEL_USE_KEYS
 
 
 def get(key: str, *, root: bool = False, keep_empty: bool = False) -> str | None:
