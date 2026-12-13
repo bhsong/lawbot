@@ -43,7 +43,7 @@ def load_config() -> LLMConfig | None:
     if not values['LAWBOT_LLM_BASE_URL']:
         return None
     try:
-        url, token, _ = endpoint(values)
+        url, token = endpoint(values)
     except RuntimeError as exc:
         raise ValueError(str(exc)) from exc
     return LLMConfig(url, token, secrets.get('LAW_MONITOR_SUMMARY_MODEL') or DEFAULT_MODEL)

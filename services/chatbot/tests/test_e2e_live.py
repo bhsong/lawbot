@@ -96,7 +96,7 @@ class Live:
         try:
             server = security.model_server_url(self.env)
             token = security.model_token(env=self.env)
-            url, key, external = endpoint(self.env)
+            url, key = endpoint(self.env)
             wait = server_wait(self.env)
             profile = deploy.get_profile(self.env)
             rr = deploy.reranker(profile, self.env)
@@ -111,7 +111,7 @@ class Live:
                     f'{server}/health', token, '모델 서버', ready=lambda data: data.get('ready') is True
                 )
                 cards = await readiness.models(f'{server}/v1/models', token, '모델 서버')
-                generation = [] if external else await readiness.models(f'{url}/models', key, '생성 서버')
+                generation = await readiness.models(f'{url}/models', key, '생성 서버')
                 return {m['id']: m for m in cards}, {m['id']: m for m in generation}
 
         try:
@@ -122,8 +122,6 @@ class Live:
         if rr:
             need.append(rr.model)
         reasons = [f'모델 없음: {m}' for m in need if m and m not in models]
-        if external:
-            return reasons
         if self.chat_model not in generation_models:
             reasons.append(f'생성 모델 없음: {self.chat_model}')
         elif not generation_models[self.chat_model].get('revision'):
@@ -140,12 +138,11 @@ class Live:
     def config(self):
         """Run configuration (without secrets). If it differs between start and end, the result is invalid."""
         health, models = self.get('/health'), self.get('/v1/models')['data']
-        external = endpoint(self.env)[2]
-        generation_models = [] if external else self.get('/models', generation=True)['data']
-        chat_model = {} if external else generation_model(generation_models, self.chat_model)
-        if not external and not chat_model.get('revision'):
+        generation_models = self.get('/models', generation=True)['data']
+        chat_model = generation_model(generation_models, self.chat_model)
+        if not chat_model.get('revision'):
             raise ValueError('Generation model revision is required')
-        if not external and not chat_model.get('mlx_lm_version'):
+        if not chat_model.get('mlx_lm_version'):
             raise ValueError('Generation server mlx_lm_version is required')
         profile = deploy.get_profile(self.env)
         rr, dc = deploy.reranker(profile, self.env), deploy.decree(profile, self.env)

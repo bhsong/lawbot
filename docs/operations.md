@@ -174,7 +174,7 @@ LAWBOT_PW="$(security find-generic-password -a lawbot -s lawbot -w)" uv run lawb
 
 v4·v5의 답변 모델은 Lawbot Pro 하나입니다. v4는 `data/v4/system_v4_concise.txt`, v5는 `data/v5/system_v5_concise.txt`를 기본 프롬프트로 씁니다. 화면은 결론과 실제 인용 조문을 표시합니다. [형식 비교](evals/2026-11-19-reasoning-format-definitions.md)
 
-화면 아래 측정 줄에 검색·첫 토큰·첫 글자·생성 속도·완료 시간이 표시됩니다. 웹앱 시작과 `check_deploy --wake`는 임베딩·리랭크 서버와 로컬 생성 서버의 준비를 `LAWBOT_MODEL_SERVER_WAIT` 한도 하나 안에서 확인합니다. 토큰 오류나 `/v1/models`의 필요한 모델 id 누락에는 재시도하지 않습니다. 외부 생성 API의 준비 확인은 생략합니다. 예약 내부에서 쓰는 `check_deploy`(플래그 없음)는 사용을 표시하지 않고 한 번만 확인합니다. 생성 서버는 모델 교체 요청을 받지 않습니다.
+화면 아래 측정 줄에 검색·첫 토큰·첫 글자·생성 속도·완료 시간이 표시됩니다. 웹앱 시작과 `check_deploy --wake`는 임베딩·리랭크 서버와 로컬 생성 서버의 준비를 `LAWBOT_MODEL_SERVER_WAIT` 한도 하나 안에서 확인합니다. 토큰 오류나 `/v1/models`의 필요한 모델 id 누락에는 재시도하지 않습니다. 예약 내부에서 쓰는 `check_deploy`(플래그 없음)는 사용을 표시하지 않고 한 번만 확인합니다. 생성 서버는 모델 교체 요청을 받지 않습니다.
 
 웹앱은 모델을 폴더가 아니라 모델 id로 고릅니다(`LAWBOT_*_MODEL`). 임베딩·리랭크 폴더는 모델 서버의 `LAWBOT_SERVE_*`, 생성 모델은 저장소 밖 생성 서버가 관리합니다. 아래 표가 전체 변수입니다(상대 경로는 저장소 최상위 기준).
 
@@ -195,7 +195,7 @@ v4·v5의 답변 모델은 Lawbot Pro 하나입니다. v4는 `data/v4/system_v4_
 | `LAWBOT_MODEL_READ_TIMEOUT` | 아니요 | 질문 처리 중(질문 임베딩·리랭크·생성) 응답 조각 사이 최대 대기 초 (기본 `300`). 넘으면 "모델 서버 응답이 없습니다", 요청 로그 `model_server_timeout`. 시작할 때 조문 인덱스 인코딩에는 걸지 않음 |
 | `LAWBOT_PROFILE` | 아니요 | `v4` (생략 시 기본값) 또는 `v5` (노동·소득세법 전체와 세금·4대보험 선택 범위) |
 | `LAWBOT_EMB_MODEL` | 아니요 | 검색 임베딩 모델 id (v4 기본 `lawbot-emb-v4`, v5 기본 `lawbot-emb-v6`. v6.0.0 전에는 `lawbot-emb-v5b`) |
-| `LAWBOT_PRO_MODEL` | 아니요 | 답변 모델 id (기본 `qwen3.8-27b-4bit`). 외부 API면 그쪽 모델 이름 |
+| `LAWBOT_PRO_MODEL` | 아니요 | 답변 모델 id (기본 `qwen3.8-27b-4bit`). 생성 서버 `/v1/models`에 있어야 함 |
 | `LAWBOT_ENV_FILE` | 아니요 | 읽을 설정 파일 (기본 레포 최상위 `.env`, 없으면 안 읽음). 빈 값이면 읽지 않음. 셸에서만 지정 |
 | `LAWBOT_PRO_SYSTEM` | 아니요 | Pro 간결형 system 파일. v4 기본 `data/v4/system_v4_concise.txt`, v5 기본 `data/v5/system_v5_concise.txt` |
 | `LAWBOT_V4_ARTICLES` | 아니요 | v4 조문 CSV (기본 `data/v4/articles_v4.csv`) |
@@ -208,9 +208,8 @@ v4·v5의 답변 모델은 Lawbot Pro 하나입니다. v4는 `data/v4/system_v4_
 | `LAWBOT_DECREE_TAU` | 아니요 | 법률 1위와 다른 법의 하위법령이 붙을 리랭커 점수 (기본 `0.9`, val로 고른 값) |
 | `LAWBOT_DECREE_K` | 아니요 | 붙일 하위법령 최대 수 (기본 `2`) |
 | `LAWBOT_V4_DECREE_ARTICLES` | 아니요 | 하위법령을 켰을 때 쓰는 812조문 CSV (기본 `data/v4/law_articles_v4_decree.csv`). 켜면 `LAWBOT_V4_ARTICLES` 대신 이 파일 |
-| `LAWBOT_LLM_BASE_URL` | 예 | 생성 API 주소 `http://127.0.0.1:<생성 서버 포트>/v1`. 모델 서버로 되돌아가지 않음 |
+| `LAWBOT_LLM_BASE_URL` | 예 | 생성 서버 주소 `http://127.0.0.1:<생성 서버 포트>/v1` (이 맥의 주소만 허용). 모델 서버로 되돌아가지 않음 |
 | `LAWBOT_LLM_API_KEY` | 예 | 생성 서버 전용 키(로컬도 16자 이상). 모델 서버 토큰으로 대신하지 않음 |
-| `LAWBOT_LLM_ALLOW_EXTERNAL` | 외부 API면 예 | `1`: 질문이 이 맥 밖으로 나가는 것을 허용 (https만) |
 | `LAWBOT_PORT` | 아니요 | 웹앱 포트 (1024–65535). 없으면 기존 기본값. 운영·개발을 함께 띄울 때는 서로 다른 값 |
 | `LAWBOT_INSTANCE` | 아니요 | 화면·탭 제목에 붙일 이름 (예: `운영`, `개발`, 40자 이하) |
 | `LAWBOT_CHAT_CONCURRENCY` | 아니요 | 웹앱이 동시에 처리하는 질문 수 (1–16, 기본 `1`). 처리 슬롯당 질문 한 개가 앞 질문 완료까지 대기하며 대기열이 차면 503으로 응답합니다. |
@@ -289,7 +288,7 @@ Colab 실험(transformers fp16)과의 순위 일치는 리랭커 도입 때 val�
 - 모델·엔진 준비 전이나 작업 스레드 종료 후에는 모델 목록·생성 요청에 503 `server_not_ready`를 반환합니다. `GET /health`는 인증 후 `ready`를 보고합니다. 실제 실행은 모델·엔진 초기화 후 리스너를 엽니다.
 - `POST <LAWBOT_LLM_BASE_URL>/chat/completions`는 스트리밍·usage·`chat_template_kwargs`·`max_tokens`·`temperature` 등을 지원합니다. 생각은 기본적으로 끄고 출력 맨 앞 생각 블록을 숨깁니다. `enable_thinking=true`이면 생각 텍스트를 그대로 내보내며 별도 `reasoning` 필드는 만들지 않습니다.
 - GPU 작업 스레드 하나가 생성·취소·종료를 담당합니다. 대기 요청은 FIFO로 배치에 투입하며, 제한된 대기열이 차면 503 `server_busy`를 반환합니다. 생성 중인 요청은 대기열 수에 포함하지 않습니다.
-- 로컬 생성은 요청 로그 `mode=api`, 명시적으로 허용한 외부 https 생성 API는 `mode=external`입니다. 외부 생성 API는 chat 모델 존재 확인과 revision 조회를 생략합니다. 실제 모델 검증 기록에는 로컬 생성 서버 `/v1/models`의 `revision`·`mlx_lm_version`을 적고 lawbot에 설치된 버전으로 대신하지 않습니다.
+- 생성은 이 맥의 단독 생성 서버만 쓰며 요청 로그 `mode=api`입니다(예전 기록의 `mode=external`은 2026-12-13에 없앤 외부 생성 API). 실제 모델 검증 기록에는 로컬 생성 서버 `/v1/models`의 `revision`·`mlx_lm_version`을 적고 lawbot에 설치된 버전으로 대신하지 않습니다.
 
 ## 상시 운영과 개발 동시 실행
 
@@ -684,7 +683,7 @@ uv run python -m lawbot_tools.log_summary                      # 상태별 건�
 uv run python -m lawbot_tools.log_summary --caller lawbot-app  # 평가 실행 제외
 ```
 
-오류 유형은 화면 안내와 같습니다. `model_server`(생성 서버 또는 임베딩·리랭크 서버 연결 실패·토큰 불일치·미준비)는 "모델 서버가 준비되지 않았습니다", `model_load`(모델 폴더·system 파일 오류)는 "모델을 불러오지 못했습니다"로 안내합니다. `model_server_timeout`(질문 처리 중 응답 조각 사이가 `LAWBOT_MODEL_READ_TIMEOUT`을 넘음)은 "모델 서버 응답이 없습니다"로 안내합니다. `model_server_busy`(생성 서버 대기열 가득 참: HTTP `503`, `error.type=server_busy`)는 "모델 서버가 바쁩니다 (대기 중인 질문이 많음). 잠시 뒤 다시 질문하세요."로 안내합니다. 계산 라우터에서도 busy가 발생하면 추가 생성을 하지 않고 같은 오류로 안내하며, 생성 요청은 자동 재시도하지 않습니다. monitor 아침 요약은 실패와 대기 이벤트를 기록하고, ERP 메일 보강은 HTTP 실패를 경고 로그에 남긴 뒤 기존 원문 표시를 유지합니다. 요청 로그의 `mode`는 `api`(로컬 단독 생성 서버) 또는 `external`(외부 생성 API)입니다. `search`·`rerank`·`generation` 오류는 각각 "조문을 검색하지 못했습니다"·"조문 순위를 매기지 못했습니다"·"답변을 생성하지 못했습니다"로 안내하고, 임베딩 순위로 되돌리지 않습니다.
+오류 유형은 화면 안내와 같습니다. `model_server`(생성 서버 또는 임베딩·리랭크 서버 연결 실패·토큰 불일치·미준비)는 "모델 서버가 준비되지 않았습니다", `model_load`(모델 폴더·system 파일 오류)는 "모델을 불러오지 못했습니다"로 안내합니다. `model_server_timeout`(질문 처리 중 응답 조각 사이가 `LAWBOT_MODEL_READ_TIMEOUT`을 넘음)은 "모델 서버 응답이 없습니다"로 안내합니다. `model_server_busy`(생성 서버 대기열 가득 참: HTTP `503`, `error.type=server_busy`)는 "모델 서버가 바쁩니다 (대기 중인 질문이 많음). 잠시 뒤 다시 질문하세요."로 안내합니다. 계산 라우터에서도 busy가 발생하면 추가 생성을 하지 않고 같은 오류로 안내하며, 생성 요청은 자동 재시도하지 않습니다. monitor 아침 요약은 실패와 대기 이벤트를 기록하고, ERP 메일 보강은 HTTP 실패를 경고 로그에 남긴 뒤 기존 원문 표시를 유지합니다. 요청 로그의 `mode`는 `api`(로컬 단독 생성 서버)입니다. `search`·`rerank`·`generation` 오류는 각각 "조문을 검색하지 못했습니다"·"조문 순위를 매기지 못했습니다"·"답변을 생성하지 못했습니다"로 안내하고, 임베딩 순위로 되돌리지 않습니다.
 
 생성 스트림의 종료 `finish_reason`이 없으면 `generation` 오류로 처리하며, 부분 답변을 정상 턴이나 피드백 대상으로 저장하지 않습니다.
 
@@ -724,7 +723,7 @@ POST는 JSON과 멱등 키가 필요합니다. 같은 요청을 재시도할 때
 
 ### 상담 기록
 
-`LAWBOT_DB`가 있으면 `LAWBOT_CONSULT_TRACE` 기본값(`1`)으로 상담 원문을 기한 없이 보관합니다(`consult-trace-v1`). DB가 없거나 `0`이면 저장과 입력창 고지를 모두 끕니다. 기존 기록은 설정만으로 삭제되지 않습니다. 질문·최종 글·단계별 결과와 모델 본문을 상담 종료 후 한 트랜잭션에 저장합니다. 시작 시 조문 임베딩·준비 확인·모델 목록 조회와 대기열 포화로 접수 전에 거부한 503 요청은 상담에 포함하지 않습니다. 모델 revision은 시작 시 확인한 값이며, 조회하지 않는 외부 생성 API는 비어 있습니다.
+`LAWBOT_DB`가 있으면 `LAWBOT_CONSULT_TRACE` 기본값(`1`)으로 상담 원문을 기한 없이 보관합니다(`consult-trace-v1`). DB가 없거나 `0`이면 저장과 입력창 고지를 모두 끕니다. 기존 기록은 설정만으로 삭제되지 않습니다. 질문·최종 글·단계별 결과와 모델 본문을 상담 종료 후 한 트랜잭션에 저장합니다. 시작 시 조문 임베딩·준비 확인·모델 목록 조회와 대기열 포화로 접수 전에 거부한 503 요청은 상담에 포함하지 않습니다. 모델 revision은 시작 시 확인한 값입니다.
 
 요청·응답 헤더는 보관하지 않습니다. 모델 토큰·API 키·모델 주소·웹앱 포트·세션 쿠키는 저장 직전에 가립니다. JSON의 이스케이프를 해석하고, 웹앱 포트는 주소 문맥에서만 가립니다. gzip은 모든 멤버와 헤더를 검사하며, 확인할 수 없는 압축은 `unreadable_encoding` 표식만 저장합니다. 질문에 포함된 개인 정보는 별도로 가리지 않습니다. 요청 로그에는 `trace_status`(`saved`/`failed`)와 실패 시 `trace_error`(예외 종류)만 추가합니다. 요청 로그를 꺼도 저장 실패는 콘솔에 요청 id와 예외 종류만 경고합니다.
 

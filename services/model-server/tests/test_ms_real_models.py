@@ -32,7 +32,6 @@ GENERATION_ENV = {
     for key in (
         'LAWBOT_LLM_BASE_URL',
         'LAWBOT_LLM_API_KEY',
-        'LAWBOT_LLM_ALLOW_EXTERNAL',
         'LAWBOT_PRO_MODEL',
         MODEL_USE_KEY,
         'LAWBOT_MODEL_SERVER_WAIT',
@@ -111,16 +110,15 @@ def test_chat_answers_in_format():
     import httpx
     import openai
 
-    base_url, api_key, external = endpoint(GENERATION_ENV)
+    base_url, api_key = endpoint(GENERATION_ENV)
     model = GENERATION_ENV['LAWBOT_PRO_MODEL'].strip()
     assert model, 'LAWBOT_PRO_MODEL must name the standalone generation model'
     wait = server_wait(GENERATION_ENV)
-    with keep_models_in_use('' if external else GENERATION_ENV.get(MODEL_USE_KEY, '')):
-        if not external:
-            try:
-                asyncio.run(require_generation(base_url, api_key, model, wait))
-            except ReadinessError as exc:
-                pytest.fail(str(exc), pytrace=False)
+    with keep_models_in_use(GENERATION_ENV.get(MODEL_USE_KEY, '')):
+        try:
+            asyncio.run(require_generation(base_url, api_key, model, wait))
+        except ReadinessError as exc:
+            pytest.fail(str(exc), pytrace=False)
         with httpx.Client(trust_env=False, timeout=300) as transport:
             with openai.OpenAI(base_url=base_url, api_key=api_key, http_client=transport, max_retries=0) as client:
                 response = client.chat.completions.create(

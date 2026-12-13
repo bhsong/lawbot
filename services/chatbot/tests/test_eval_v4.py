@@ -855,12 +855,10 @@ def test_summary_attach_rate_by_number_of_attachments(tmp_path, monkeypatch):
     assert got[('하위법령 첨부 수', 'k=1', '첨부 중 다른 법 비율')] == 0.5
 
 
-@pytest.mark.parametrize('external', [False, True])
 @pytest.mark.parametrize('mlx_lm_version', ['0.31.2', None])
 @pytest.mark.parametrize('revision', ['generation-rev', None])
-def test_run_metadata_reads_generation_revision_from_separate_server(monkeypatch, external, mlx_lm_version, revision):
+def test_run_metadata_reads_generation_revision_from_separate_server(monkeypatch, mlx_lm_version, revision):
     app = fake_app()
-    app.llm_mode = 'external' if external else 'api'
     generation_client = object()
     retrieval_models = [{'id': app.profile.emb_model, 'type': 'embedding', 'revision': 'embedding-rev'}]
     app.retriever.encoder = types.SimpleNamespace(client=types.SimpleNamespace(models=lambda: retrieval_models))
@@ -876,12 +874,9 @@ def test_run_metadata_reads_generation_revision_from_separate_server(monkeypatch
     monkeypatch.setattr(ev, 'git_state', lambda: ('commit', False))
     metadata = ev.run_meta(app, 'val', 1, ['answers'])
     assert metadata['info'] == {'models': retrieval_models}
-    assert metadata['generation'] == {
-        'id': app.profile.model.model,
-        'revision': None if external else revision,
-    }
-    assert metadata['generation_server_mlx_lm_version'] == (None if external else mlx_lm_version)
-    assert len(calls) == (0 if external else 1)
+    assert metadata['generation'] == {'id': app.profile.model.model, 'revision': revision}
+    assert metadata['generation_server_mlx_lm_version'] == mlx_lm_version
+    assert len(calls) == 1
 
 
 def test_run_metadata_records_generation_discovery_failure(monkeypatch):

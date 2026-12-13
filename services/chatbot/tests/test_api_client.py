@@ -418,24 +418,16 @@ def test_missing_models_uses_separate_generation_ids(env):
     assert service.missing_models(available + chat, p, None, chat_available=[]) == [('chat', p.model.model)]
 
 
-def test_llm_endpoint_external_needs_opt_in(env):
-    env.setenv('LAWBOT_LLM_BASE_URL', 'https://api.example.com/v1')
-    with pytest.raises(ValueError, match='LAWBOT_LLM_ALLOW_EXTERNAL=1'):
-        endpoint()
-    env.setenv('LAWBOT_LLM_ALLOW_EXTERNAL', '1')
-    env.delenv('LAWBOT_LLM_API_KEY')
-    with pytest.raises(RuntimeError, match='LAWBOT_LLM_API_KEY'):
-        endpoint()
-    env.setenv('LAWBOT_LLM_API_KEY', TEST_LLM_TOKEN)
-    assert endpoint() == ('https://api.example.com/v1', TEST_LLM_TOKEN, True)
-    env.setenv('LAWBOT_LLM_BASE_URL', 'http://api.example.com/v1')
-    with pytest.raises(ValueError, match='https만'):
-        endpoint()
+def test_llm_endpoint_rejects_hosts_other_than_this_mac(env):
+    for url in ('https://api.example.com/v1', 'http://192.168.0.10:8000/v1', 'http://localhost:8000/v1'):
+        env.setenv('LAWBOT_LLM_BASE_URL', url)
+        with pytest.raises(ValueError, match=r'http://127\.0\.0\.1:<포트>/v1'):
+            endpoint()
 
 
 def test_llm_endpoint_other_local_port(env):
     env.setenv('LAWBOT_LLM_BASE_URL', 'http://127.0.0.1:65534/v1/')
-    assert endpoint() == ('http://127.0.0.1:65534/v1', TEST_LLM_TOKEN, False)
+    assert endpoint() == ('http://127.0.0.1:65534/v1', TEST_LLM_TOKEN)
     env.setenv('LAWBOT_LLM_BASE_URL', 'https://127.0.0.1/v1')
     with pytest.raises(ValueError, match=r'http://127\.0\.0\.1:<포트>/v1'):
         endpoint()
@@ -448,28 +440,6 @@ def test_load_app_requires_model_server(env):
     env.delenv('LAWBOT_MODEL_SERVER')
     with pytest.raises(RuntimeError, match='LAWBOT_MODEL_SERVER'):
         service.load_app()
-
-
-def test_external_llm_skips_server_chat_models(env, model_server):
-    from fakes import FakeLLM, FakeRetriever
-
-    env.setattr(service, 'Retriever', FakeRetriever)
-    env.setattr(service, 'LLM', FakeLLM)
-    env.setenv('LAWBOT_LLM_BASE_URL', 'https://api.example.com/v1')
-    env.setenv('LAWBOT_LLM_ALLOW_EXTERNAL', '1')
-    env.setenv('LAWBOT_LLM_API_KEY', TEST_LLM_TOKEN)
-
-    def unexpected_discovery(client):
-        raise AssertionError('External APIs must not be queried for chat models')
-
-    env.setattr(service, 'generation_models', unexpected_discovery)
-    env.setenv('LAWBOT_PRO_MODEL', 'gpt-cloud')
-    model_server.available = [{'id': 'lawbot-emb-v4', 'type': 'embedding'}]  # the server serves embeddings only
-    a = service.load_app()
-    assert a.llm_mode == 'external'
-    llm = a.llm
-    assert llm.path == 'gpt-cloud' and llm.client.kw['base_url'] == 'https://api.example.com/v1'
-    assert llm.client.kw['api_key'] == TEST_LLM_TOKEN and llm.client.kw['http_client']._trust_env is True
 
 
 @pytest.mark.parametrize('call', ['stream', 'router'])
@@ -957,21 +927,6 @@ def test_generation_rejects_model_server_token(env, real_server):
     with pytest.raises(ac.ModelServerError, match=r'생성 서버: HTTPStatusError \(HTTP 401\)') as exc:
         service.load_app()
     assert exc.value.status == 401
-
-
-def test_check_deploy_skips_external_generation_discovery(env):
-    from lawbot import check_deploy, deploy
-
-    env.setenv('LAWBOT_LLM_BASE_URL', 'https://api.example.com/v1')
-    env.setenv('LAWBOT_LLM_ALLOW_EXTERNAL', '1')
-
-    async def unexpected_discovery(*args):
-        raise AssertionError('External APIs must not be queried for chat models')
-
-    env.setattr(service, 'probe_generation', unexpected_discovery)
-    out = []
-    check_deploy.check_model_server(deploy.get_profile(), out)
-    assert not any(level == 'FAIL' for level, _ in out)
 
 
 @pytest.mark.parametrize('wake', [False, True])

@@ -29,7 +29,6 @@ def isolated_monitor_credentials(tmp_path, monkeypatch):
         *secrets.ROOT_KEYS,
         *secrets.MODEL_USE_KEYS,
         'LAW_OC',
-        'DATA_GO_KR_KEY',
         'LAW_MONITOR_SUMMARY_MODEL',
         'LAW_MONITOR_SUMMARY',
     ):

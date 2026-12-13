@@ -358,7 +358,7 @@ def test_missing_oc_refuses_collect_not_bootstrap(tmp_path, legalize, monkeypatc
 
 def test_law_oc_from_env_or_file(tmp_path, monkeypatch):
     env = tmp_path / '.env'
-    env.write_text('# 주석\nLAW_OC=fromfile\nDATA_GO_KR_KEY=\n', encoding='utf-8')
+    env.write_text('# 주석\nLAW_OC=fromfile\n', encoding='utf-8')
     monkeypatch.setattr(secrets, 'ENV_FILE', env)
     monkeypatch.delenv('LAW_OC', raising=False)
     assert secrets.law_oc() == 'fromfile'

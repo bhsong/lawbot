@@ -34,7 +34,6 @@ CONNECTION_KEYS = (
     'LAWBOT_MODEL_TOKEN',
     'LAWBOT_LLM_BASE_URL',
     'LAWBOT_LLM_API_KEY',
-    'LAWBOT_LLM_ALLOW_EXTERNAL',
 )
 
 
@@ -48,7 +47,7 @@ def evaluation_env(output):
     if 'LAWBOT_MODEL_SERVER_WAIT' in os.environ:
         env['LAWBOT_MODEL_SERVER_WAIT'] = os.environ['LAWBOT_MODEL_SERVER_WAIT']
     env.update(LAWBOT_REQUEST_LOG=str(output / 'requests.jsonl'), LAWBOT_MODEL_READ_TIMEOUT='300')
-    return env, tuple(connection[key] for key in CONNECTION_KEYS if key != 'LAWBOT_LLM_ALLOW_EXTERNAL')
+    return env, tuple(connection.values())
 
 
 def load_questions():
@@ -121,16 +120,14 @@ def snapshot(cfg, client, *, preflight=False, extra_files=None):
         listing = client.get('/v1/models', timeout=10)
         listing.raise_for_status()
         available = listing.json()['data']
-        chat = None
-        if not cfg.llm_external:
-            with OpenAI(
-                base_url=cfg.llm_url,
-                api_key=cfg.llm_key,
-                max_retries=0,
-                timeout=10,
-                http_client=httpx.Client(trust_env=False),
-            ) as generation:
-                chat = service.generation_models(generation)
+        with OpenAI(
+            base_url=cfg.llm_url,
+            api_key=cfg.llm_key,
+            max_retries=0,
+            timeout=10,
+            http_client=httpx.Client(trust_env=False),
+        ) as generation:
+            chat = service.generation_models(generation)
     if not health.get('ready') or not health.get('commit'):
         raise RuntimeError('임베딩 모델 서버 준비 상태와 커밋을 확인하세요.')
     models = {model['id']: model for model in available}
@@ -144,12 +141,12 @@ def snapshot(cfg, client, *, preflight=False, extra_files=None):
     ]
     if any(not model['revision'] or (preflight and not model['loaded']) for model in models):
         raise RuntimeError('임베딩·리랭커 모델의 revision과 상주 상태를 확인하세요.')
-    chat_model = {} if cfg.llm_external else generation_model(chat, spec.model)
+    chat_model = generation_model(chat, spec.model)
     if preflight and chat_model.get('loaded', True) is not True:
         raise RuntimeError('상주 중인 생성 모델만 사용할 수 있습니다.')
-    if not cfg.llm_external and not chat_model.get('revision'):
+    if not chat_model.get('revision'):
         raise RuntimeError('생성 모델 revision을 확인하세요.')
-    if not cfg.llm_external and not chat_model.get('mlx_lm_version'):
+    if not chat_model.get('mlx_lm_version'):
         raise RuntimeError('생성 서버 mlx_lm_version을 확인하세요.')
     models.append({'id': spec.model, 'revision': chat_model.get('revision')})
     law, combined = deploy.article_paths('v5', {})

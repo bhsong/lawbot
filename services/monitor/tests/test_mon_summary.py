@@ -638,7 +638,7 @@ def test_llm_settings_order(tmp_path, monkeypatch):
     root_env.write_text(f'LAWBOT_LLM_BASE_URL=http://127.0.0.1:9/v1\nLAWBOT_LLM_API_KEY={TOKEN}\n', encoding='utf-8')
     monkeypatch.setattr(secrets, 'ENV_FILE', mon_env)
     monkeypatch.setattr(secrets, 'ROOT_ENV_FILE', root_env)
-    for key in ('LAWBOT_LLM_BASE_URL', 'LAWBOT_LLM_API_KEY', 'LAWBOT_LLM_ALLOW_EXTERNAL', 'LAW_MONITOR_SUMMARY_MODEL'):
+    for key in ('LAWBOT_LLM_BASE_URL', 'LAWBOT_LLM_API_KEY', 'LAW_MONITOR_SUMMARY_MODEL'):
         monkeypatch.delenv(key, raising=False)
     from law_monitor.llm import load_config
 

@@ -58,7 +58,7 @@ class ModelRecoveryError(ModelServerError):
 
 
 class ModelServerTimeout(TimeoutError):
-    """The model server (or external generation API) did not answer within the limit while answering a question.
+    """The model server (or generation server) did not answer within the limit while answering a question.
 
     The web app reports that no response arrived.
     """

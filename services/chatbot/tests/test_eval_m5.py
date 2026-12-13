@@ -218,7 +218,6 @@ def test_cli_preflight_resume_and_compare_use_only_fake_inference(tmp_path, monk
         profile: object
         reranker: bool = True
         decree: bool = True
-        llm_external: bool = False
         model_server: str = 'synthetic-embedding'
         llm_url: str = 'synthetic-generation'
         model_token: str = token

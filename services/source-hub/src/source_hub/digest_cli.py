@@ -71,7 +71,7 @@ def run(args, http: httpx.Client, now: datetime) -> dict:
         enrich = None
         if cfg.get('model_enabled', False):
             try:
-                url, token, _ = endpoint()
+                url, token = endpoint()
             except RuntimeError, ValueError:
                 model = None
             else:
