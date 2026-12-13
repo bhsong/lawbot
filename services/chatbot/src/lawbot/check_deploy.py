@@ -230,7 +230,7 @@ def check_model_server(p, out, *, wake=False):
     if url is None:
         return out.append(('FAIL', '모델 서버 주소 없음: .env에 LAWBOT_MODEL_SERVER와 LAWBOT_MODEL_TOKEN을 적으세요'))
     try:
-        llm_url, llm_key, external = endpoint()
+        llm_url, llm_key = endpoint()
     except (ValueError, RuntimeError) as e:
         return out.append(('FAIL', f'생성 API 설정: {e}'))
     try:
@@ -242,13 +242,11 @@ def check_model_server(p, out, *, wake=False):
         mark_use()
     client = service.ModelServerClient(url, token)
     try:
-        available, chat_available = asyncio.run(
-            service.wait_for_models(client, None if external else (llm_url, llm_key), wait)
-        )
+        available, chat_available = asyncio.run(service.wait_for_models(client, (llm_url, llm_key), wait))
     except ReadinessError as exc:
         return out.append(('FAIL', str(exc)))
     out.append(('OK', '모델 서버 접속·토큰 확인'))
-    out.append(('OK', f'생성 API: {"외부" if external else "로컬"}'))
+    out.append(('OK', '생성 서버 접속·키 확인'))
     try:
         rr = deploy.reranker(p)
     except ValueError:  # check_reranker reports FAIL
@@ -257,7 +255,7 @@ def check_model_server(p, out, *, wake=False):
     out.extend(
         ('FAIL', f'{"생성 API" if kind == "chat" else "모델 서버"}에 {kind} 모델 {mid} 없음') for kind, mid in missing
     )
-    if not missing and (external or chat_available is not None):
+    if not missing:
         out.append(('OK', '필요한 모델이 각 서버에 모두 있음'))
     out.append(
         (

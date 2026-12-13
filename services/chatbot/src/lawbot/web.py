@@ -711,7 +711,7 @@ def create_app(
             anyio.from_thread.check_cancelled()
 
         def recover(generation: bool) -> bool:
-            if check_models is None or (generation and app.llm_mode == 'external'):
+            if check_models is None:
                 return False
             if waited:
                 raise ModelRecoveryError('모델 서버가 재기동 후에도 준비되지 않았습니다.', 503)

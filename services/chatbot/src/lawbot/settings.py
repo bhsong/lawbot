@@ -31,9 +31,8 @@ class Settings:
     decree: DecreeConfig | None
     model_server: str  # http://127.0.0.1:<port>
     model_token: str
-    llm_url: str  # Dedicated generation API base URL.
+    llm_url: str  # Dedicated generation server base URL on this Mac.
     llm_key: str
-    llm_external: bool
     server_wait: float  # wait for the model server at startup (seconds)
     read_timeout: float  # max wait between response chunks while answering (seconds)
     request_log: Path | None  # request log file (None disables logging)
@@ -115,7 +114,7 @@ def load(env=None, web=False):
         errors.append(MISSING_SERVER)
     take('model_token', lambda: security.model_token(min_len=16, env=env))
     llm = take('llm', lambda: endpoint(env))
-    got['llm_url'], got['llm_key'], got['llm_external'] = llm or (None, None, None)
+    got['llm_url'], got['llm_key'] = llm or (None, None)
     take('server_wait', lambda: service.server_wait(env))
     take('read_timeout', lambda: service.read_timeout(env))
     take('request_log', lambda: service.request_log_path(env))

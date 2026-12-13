@@ -1,6 +1,6 @@
 """Answer generation: build the [참고 조문] prompt and stream OpenAI-compatible chat completions (openai SDK).
 
-Generation uses a dedicated OpenAI-compatible endpoint, local or explicitly allowed external HTTPS.
+Generation uses a dedicated OpenAI-compatible server on this Mac.
 service.ask reads text, generation_tps, prompt_tokens, prompt_tps, generation_tokens, peak_memory and
 finish_reason from the results.
 """

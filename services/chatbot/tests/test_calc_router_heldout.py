@@ -87,9 +87,7 @@ def install_transport(monkeypatch, on_post=None, concurrency=(1, 1), versions=('
 
     monkeypatch.setattr(evaluator.httpx, 'Client', MockClient)
     intercept_probes(monkeypatch, reply)
-    monkeypatch.setattr(
-        evaluator, '_heldout_settings', lambda: ('http://127.0.0.1:19/v1', 'fixture-token', 'pro', False)
-    )
+    monkeypatch.setattr(evaluator, '_heldout_settings', lambda: ('http://127.0.0.1:19/v1', 'fixture-token', 'pro'))
     monkeypatch.setattr(evaluator, '_heldout_guard', lambda: 1)
     monkeypatch.setattr(evaluator, '_webapp_commit', lambda: COMMIT)
     monkeypatch.setattr(evaluator, 'calculator_compatibility', lambda path: {'severance_pay': ()})
@@ -236,17 +234,6 @@ def test_heldout_requires_generation_id_and_revision_without_loaded(monkeypatch,
         evaluator._heldout_configuration(object(), 'pro', 'fixture', 'articles')
 
 
-def test_external_generation_has_no_revision_or_models_probe(monkeypatch):
-    monkeypatch.setattr(
-        evaluator.service, 'generation_models', lambda client: pytest.fail('must not probe external models')
-    )
-    monkeypatch.setattr(evaluator, '_webapp_commit', lambda: COMMIT)
-    configuration = evaluator._heldout_configuration(object(), 'pro', 'fixture', 'articles', external=True)
-    assert configuration['model'] == {'id': 'pro', 'revision': None}
-    assert configuration['server_max_concurrent'] is None
-    assert configuration['generation_server_mlx_lm_version'] is None
-
-
 def test_heldout_uses_common_generation_endpoint_and_dedicated_key(monkeypatch):
     from types import SimpleNamespace
 
@@ -259,7 +246,7 @@ def test_heldout_uses_common_generation_endpoint_and_dedicated_key(monkeypatch):
     monkeypatch.setenv('LAWBOT_LLM_BASE_URL', 'http://127.0.0.1:19/v1')
     monkeypatch.setenv('LAWBOT_LLM_API_KEY', 'generation-only-secret')
     monkeypatch.setenv('LAWBOT_MODEL_TOKEN', 'embedding-only-secret')
-    assert evaluator._heldout_settings() == ('http://127.0.0.1:19/v1', 'generation-only-secret', 'pro', False)
+    assert evaluator._heldout_settings() == ('http://127.0.0.1:19/v1', 'generation-only-secret', 'pro')
 
 
 @pytest.mark.parametrize('concurrency', [(None, 1), (1, None), (1, 2)])

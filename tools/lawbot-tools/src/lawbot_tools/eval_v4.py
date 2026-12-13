@@ -849,9 +849,7 @@ def run_meta(app, split, n, stages):
     mlx_lm_version = None
     try:
         generation_client = getattr(app.llm, 'client', None)
-        if app.llm_mode == 'external':
-            generation = {'id': app.profile.model.model, 'revision': None}
-        elif generation_client is not None:
+        if generation_client is not None:
             cards = service.generation_models(generation_client)
             card = next(card for card in cards if card['id'] == app.profile.model.model)
             mlx_lm_version = card.get('mlx_lm_version')

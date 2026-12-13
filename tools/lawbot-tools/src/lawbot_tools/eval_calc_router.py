@@ -135,16 +135,14 @@ def _configuration(cfg, client, *, preflight=False):
         except httpx.HTTPError, ValueError:
             raise SystemExit('임베딩·리랭크 모델 서버의 준비 상태를 확인할 수 없습니다.') from None
         available = client.models()
-        chat = None
-        if not cfg.llm_external:
-            with OpenAI(
-                base_url=cfg.llm_url,
-                api_key=cfg.llm_key,
-                max_retries=0,
-                timeout=5,
-                http_client=httpx.Client(trust_env=False),
-            ) as generation:
-                chat = service.generation_models(generation)
+        with OpenAI(
+            base_url=cfg.llm_url,
+            api_key=cfg.llm_key,
+            max_retries=0,
+            timeout=5,
+            http_client=httpx.Client(trust_env=False),
+        ) as generation:
+            chat = service.generation_models(generation)
     if not health.get('ready'):
         raise SystemExit('임베딩 모델 서버가 준비되어야 합니다.')
     advertised = {m['id']: m for m in available}
@@ -152,10 +150,10 @@ def _configuration(cfg, client, *, preflight=False):
     model_ids = (cfg.profile.emb_model,) + ((cfg.reranker.model,) if cfg.reranker else ())
     if missing or any(not advertised[model]['loaded'] for model in model_ids):
         raise SystemExit('평가에 필요한 임베딩·리랭커 상주 상태와 생성 모델 id를 확인하세요.')
-    chat_model = {} if cfg.llm_external else generation_model(chat, pro.model)
-    if not cfg.llm_external and not chat_model.get('revision'):
+    chat_model = generation_model(chat, pro.model)
+    if not chat_model.get('revision'):
         raise SystemExit('생성 모델 revision을 확인하세요.')
-    if not cfg.llm_external and not chat_model.get('mlx_lm_version'):
+    if not chat_model.get('mlx_lm_version'):
         raise SystemExit('생성 서버 mlx_lm_version을 확인하세요.')
     return {
         'webapp_commit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip(),
@@ -409,33 +407,31 @@ def _heldout_settings():
     try:
         envfile.load()
         profile = deploy.get_profile()
-        base_url, token, external = llm_endpoint()
+        base_url, token = llm_endpoint()
     except OSError, ValueError, RuntimeError:
         raise _HeldoutStop('configuration_error') from None
     if profile.name != 'v5':
         raise _HeldoutStop('configuration_error')
-    return base_url, token, profile.model.model, external
+    return base_url, token, profile.model.model
 
 
 def _webapp_commit():
     return subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True, timeout=5).strip()
 
 
-def _heldout_configuration(client, model, fixture_sha256, articles_sha256, *, external=False, preflight=False):
+def _heldout_configuration(client, model, fixture_sha256, articles_sha256, *, preflight=False):
     try:
-        revision = concurrent = mlx_lm_version = None
-        if not external:
-            cards = (
-                service.wait_generation_models(client, service.server_wait())
-                if preflight
-                else service.generation_models(client)
-            )
-            pro = next((card for card in cards if card['id'] == model), None)
-            if pro is None or not pro.get('revision') or not pro.get('mlx_lm_version'):
-                raise _HeldoutStop('pro_not_ready')
-            concurrent = generation_model(cards, model)['max_concurrent']
-            revision = pro['revision']
-            mlx_lm_version = pro['mlx_lm_version']
+        cards = (
+            service.wait_generation_models(client, service.server_wait())
+            if preflight
+            else service.generation_models(client)
+        )
+        pro = next((card for card in cards if card['id'] == model), None)
+        if pro is None or not pro.get('revision') or not pro.get('mlx_lm_version'):
+            raise _HeldoutStop('pro_not_ready')
+        concurrent = generation_model(cards, model)['max_concurrent']
+        revision = pro['revision']
+        mlx_lm_version = pro['mlx_lm_version']
         webapp_commit = _webapp_commit()
     except ModelServerError, ReadinessError, httpx.HTTPError, OSError, ValueError, subprocess.SubprocessError:
         raise _HeldoutStop('configuration_probe_failed') from None
@@ -583,7 +579,7 @@ def _live_heldout(fixture, expected_hash, output, *, suite=HELDOUT_SUITE, count=
     try:
         cases = _heldout_cases(fixture.read_bytes(), expected_hash, count)
         report['memory_pressure_level'] = _heldout_guard()
-        base_url, token, model, external = _heldout_settings()
+        base_url, token, model = _heldout_settings()
         endpoint = httpx.URL(f'{base_url}/chat/completions')
         articles = HELDOUT_CORPUS.read_bytes()
         compatibility = calculator_compatibility(articles)
@@ -600,7 +596,7 @@ def _live_heldout(fixture, expected_hash, output, *, suite=HELDOUT_SUITE, count=
             ) as checks,
         ):
             report['before'] = _heldout_configuration(
-                checks, model, expected_hash, sha256(articles).hexdigest(), external=external, preflight=True
+                checks, model, expected_hash, sha256(articles).hexdigest(), preflight=True
             )
             transport = httpx.Client(trust_env=False, event_hooks={'request': [on_request], 'response': [on_response]})
             with OpenAI(
@@ -630,7 +626,7 @@ def _live_heldout(fixture, expected_hash, output, *, suite=HELDOUT_SUITE, count=
                     _checkpoint(output, report)
             report['memory_pressure_level'] = _heldout_guard()
             report['after'] = _heldout_configuration(
-                checks, model, manifest.sha256(fixture), manifest.sha256(HELDOUT_CORPUS), external=external
+                checks, model, manifest.sha256(fixture), manifest.sha256(HELDOUT_CORPUS)
             )
         report['status'] = 'completed'
         report['valid'] = report['before'] == report['after']

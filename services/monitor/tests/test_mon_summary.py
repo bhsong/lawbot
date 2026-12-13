@@ -638,7 +638,7 @@ def test_llm_settings_order(tmp_path, monkeypatch):
     root_env.write_text(f'LAWBOT_LLM_BASE_URL=http://127.0.0.1:9/v1\nLAWBOT_LLM_API_KEY={TOKEN}\n', encoding='utf-8')
     monkeypatch.setattr(secrets, 'ENV_FILE', mon_env)
     monkeypatch.setattr(secrets, 'ROOT_ENV_FILE', root_env)
-    for key in ('LAWBOT_LLM_BASE_URL', 'LAWBOT_LLM_API_KEY', 'LAWBOT_LLM_ALLOW_EXTERNAL', 'LAW_MONITOR_SUMMARY_MODEL'):
+    for key in ('LAWBOT_LLM_BASE_URL', 'LAWBOT_LLM_API_KEY', 'LAW_MONITOR_SUMMARY_MODEL'):
         monkeypatch.delenv(key, raising=False)
     from law_monitor.llm import load_config
 
@@ -653,6 +653,27 @@ def test_llm_settings_order(tmp_path, monkeypatch):
     mon_env.write_text('', encoding='utf-8')
     assert load_config() is None
     assert secrets.law_oc() is None  # LAW_OC is not read from the repo's top-level .env
+
+
+def test_llm_settings_ignore_retired_external_opt_in(tmp_path, monkeypatch):
+    mon_env = tmp_path / 'monitor.env'
+    monkeypatch.setattr(secrets, 'ENV_FILE', mon_env)
+    monkeypatch.setattr(secrets, 'ROOT_ENV_FILE', tmp_path / 'missing.env')
+    for key in ('LAWBOT_LLM_BASE_URL', 'LAWBOT_LLM_API_KEY', 'LAWBOT_LLM_ALLOW_EXTERNAL'):
+        monkeypatch.delenv(key, raising=False)
+    from law_monitor.llm import load_config
+
+    mon_env.write_text(
+        f'LAWBOT_LLM_BASE_URL=http://127.0.0.1:9/v1\nLAWBOT_LLM_API_KEY={TOKEN}\nLAWBOT_LLM_ALLOW_EXTERNAL=1\n',
+        encoding='utf-8',
+    )
+    assert load_config().url == 'http://127.0.0.1:9/v1'
+    mon_env.write_text(
+        f'LAWBOT_LLM_BASE_URL=https://api.example.com/v1\nLAWBOT_LLM_API_KEY={TOKEN}\nLAWBOT_LLM_ALLOW_EXTERNAL=1\n',
+        encoding='utf-8',
+    )
+    with pytest.raises(ValueError, match=r'http://127\.0\.0\.1:<포트>/v1'):
+        load_config()
 
 
 def test_summary_does_not_use_embedding_server_credentials(monkeypatch):

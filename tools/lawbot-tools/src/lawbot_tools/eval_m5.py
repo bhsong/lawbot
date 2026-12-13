@@ -460,7 +460,7 @@ def run(args, rows, replies):
         cfg = settings.load(env)
         sensitive += tuple(value for url in (cfg.model_server, cfg.llm_url) for value in (url, urlsplit(url).netloc))
         sensitive += (cfg.model_token, cfg.llm_key)
-        if cfg.profile.name != 'v5' or cfg.reranker is None or cfg.decree is None or cfg.llm_external:
+        if cfg.profile.name != 'v5' or cfg.reranker is None or cfg.decree is None:
             raise ValueError('v5, 리랭커, 하위법령 첨부, 상주 생성 서버를 확인하세요.')
         stage = '실행 폴더 준비'
         # Share the reasoning evaluation's lock; never run two approval-gated evaluations together.

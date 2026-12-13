@@ -1,6 +1,6 @@
 # 피드백 저장 테스트의 커밋 단언 완화 (2026-12-12)
 
-[계획](../plans/test-feedback-commit-optional.md)
+[계획](../archives/test-feedback-commit-optional.md)
 
 - 변경: `test_feedback.py::test_like_saves_full_turn`의 `row['commit']`(값이 있어야 통과)을 테스트가 `git rev-parse HEAD`로 직접 구한 값과 비교하게 바꿨다. 커밋이 있으면 실제 해시를, 없으면 `None`을 확인한다. 처음에는 `feedback.commit()`과 비교했으나, 앱이 기록한 값도 같은 함수에서 와서 그 함수의 회귀를 놓친다는 리뷰 지적으로 바꿨다. 앱 코드는 바꾸지 않았다.
 - 환경: 클라우드 컨테이너(Linux, Python 3.14). 기준 `main` `16c4c87`.

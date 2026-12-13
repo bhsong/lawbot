@@ -76,7 +76,7 @@ class LawbotApp:
     reranker: object = None  # None: embedding top TOP_K as is (LAWBOT_RERANKER_ENABLED=0, the default)
     # deploy.DecreeConfig: attach decrees (None: three law articles only, LAWBOT_DECREE_ENABLED=0 by default)
     decree: object = None
-    llm_mode: str = 'api'  # 'api': dedicated local generation server; 'external': external generation API.
+    llm_mode: str = 'api'  # Generation path recorded in logs: 'api' is the dedicated local generation server.
     settings: object = None  # lawbot.settings.Settings (set by load_app; None for fake apps in tests and evaluation)
     dataset_version: str | None = None
     corpus_release_id: str | None = None
@@ -169,11 +169,11 @@ def wait_generation_models(client, seconds: float):
 
 
 async def wait_for_models(client, generation, seconds: float, on_wait=None):
-    """Discover both local servers under one readiness deadline; skip external generation."""
+    """Discover both local servers under one readiness deadline."""
     async with httpx.AsyncClient(trust_env=False) as http:
         readiness = Readiness(http, seconds, on_wait)
         available = await client.probe_models(readiness)
-        chat = None if generation is None else await probe_generation(readiness, *generation)
+        chat = await probe_generation(readiness, *generation)
         return available, chat
 
 
@@ -190,7 +190,7 @@ async def probe_runtime_models(cfg):
             f'{url}{api.HEALTH_PATH}?runtime=true', token, '모델 서버', ready=lambda data: data.get('ready') is True
         )
         available = await readiness.models(f'{url}{api.MODELS_PATH}', token, '모델 서버')
-        chat = None if cfg.llm_external else await readiness.models(f'{cfg.llm_url}/models', cfg.llm_key, '생성 서버')
+        chat = await readiness.models(f'{cfg.llm_url}/models', cfg.llm_key, '생성 서버')
         return health, available, chat
 
 
@@ -244,12 +244,12 @@ def load_app(settings=None, *, cached_index_only=False):
         release = corpus_store.active_release(cfg.db, p.name)
         corpus = release.combined if dc else release.law
     metadata = check_profile_files(p, corpus)
-    url, llm_url, llm_key, external = cfg.model_server, cfg.llm_url, cfg.llm_key, cfg.llm_external
+    url, llm_url, llm_key = cfg.model_server, cfg.llm_url, cfg.llm_key
     client = ModelServerClient(url, cfg.model_token)
     wait, limit = cfg.server_wait, request_timeout(cfg.read_timeout)
     mark_use()
     log.info(f'모델 서버 준비 대기 (최대 {wait:g}초)')
-    local_generation = None if external else (llm_url, llm_key)
+    local_generation = (llm_url, llm_key)
     try:
         available, chat_available = asyncio.run(wait_for_models(client, local_generation, wait))
     except ReadinessError as exc:
@@ -263,9 +263,9 @@ def load_app(settings=None, *, cached_index_only=False):
         raise RuntimeError(
             '서버에 필요한 모델이 없습니다: '
             + ', '.join(f'{kind} {mid}' for kind, mid in missing)
-            + ' (임베딩·리랭크는 모델 서버, chat은 생성 API의 모델 id를 확인하세요)'
+            + ' (임베딩·리랭크는 모델 서버, chat은 생성 서버의 모델 id를 확인하세요)'
         )
-    generation_http = (consult_trace.TraceClient if cfg.consult_trace else httpx.Client)(trust_env=external)
+    generation_http = (consult_trace.TraceClient if cfg.consult_trace else httpx.Client)(trust_env=False)
     oa = OpenAI(
         base_url=llm_url,
         api_key=llm_key,
@@ -317,7 +317,7 @@ def load_app(settings=None, *, cached_index_only=False):
 
     log.info(
         f'프로필 {p.name} · 조문 {len(retriever.ids)}개 · 리랭커 {rr.model if rr else "꺼짐"} · '
-        f'하위법령 {decree_text(dc)} · 생성 {"외부" if external else "로컬"} ({p.model.model})'
+        f'하위법령 {decree_text(dc)} · 생성 로컬 ({p.model.model})'
     )
     return LawbotApp(
         p,
@@ -325,7 +325,7 @@ def load_app(settings=None, *, cached_index_only=False):
         make_llm,
         reranker,
         dc,
-        'external' if external else 'api',
+        'api',
         cfg,
         (metadata or {}).get('dataset_version'),
         corpus_release_id=release.release_id if release else None,

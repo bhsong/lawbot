@@ -181,17 +181,3 @@ def test_generation_concurrency_recorded_and_change_invalidates(live):
     after = live(concurrent=2).config()
     assert before['server_max_concurrent'] == 1
     assert comparable(before) != comparable(after)
-
-
-def test_external_generation_skips_metadata_probe(tmp_path, env):
-    original = server()
-
-    def get(self, path, *, generation=False):
-        assert not generation
-        return original(self, path)
-
-    install_server(env, get)
-    config = ENV | {'LAWBOT_LLM_BASE_URL': 'https://generation.example/v1', 'LAWBOT_LLM_ALLOW_EXTERNAL': '1'}
-    stack = Live(tmp_path, config)
-    assert stack.preflight(NOON) == []
-    assert stack.config()['server_max_concurrent'] is None
