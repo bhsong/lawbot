@@ -4,6 +4,7 @@
 
 ## 기록 목록
 
+- **제출용 zip 재확인: 새로 받은 main으로 (2026-12-13)** — 새 clone `2d0a4aa`의 zip을 다른 폴더에 풀어 README 순서로 설치·테스트. pytest 3,058 통과(남은 11건은 컨테이너 환경 문제), ruff·화면 타입 검사·테스트 통과. `.env.example` 설정으로 배포 점검 시 조문 데이터·계산기 7개 OK → [기록](2026-12-13-submission-zip-fresh-clone.md)
 - **제출용 zip 재확인: 로컬 생성 서버 전용 변경 뒤 (2026-12-13)** — `9286a06` zip을 새 폴더에서 README 순서로 설치·테스트. 캘린더 화면 빌드가 pytest 뒤에 있어 55건 실패 → README 순서 수정 후 통과, 남은 11건은 컨테이너 환경 문제. 외부 생성 주소는 시작 거부 → [기록](2026-12-13-submission-zip-local-generation.md)
 - **재정경제부·국세청 게시일 수집 보완 (2026-12-11)** — `mofe-publications` 목록 날짜 파싱(상세 0건) 및 날짜 미제공 3개 게시판(`mofe-tax-reform`, `nts-tax-references`, `nts-withholding`) 신규 글 1회 상세 날짜 추출·HTML 즉시 폐기·캐시 재사용, 임시 DB 40/40 실응답·단위 테스트 124건 통과 → [기록](2026-12-11-source-hub-detail-published-dates.md)
 - **기록 결과 테스트 고정 데이터 분리 (2026-12-12)** — 채점·거절·실패 유형 회귀 테스트 13개가 `results/` 대신 테스트 폴더의 열 축소 사본을 읽음. `results/` 없는 사본에서 13 실패 → 117 통과 → [기록](2026-12-12-test-recorded-results-fixtures.md)
