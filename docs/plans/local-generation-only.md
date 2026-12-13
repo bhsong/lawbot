@@ -7,7 +7,7 @@
 ## 목표 동작
 
 - `LAWBOT_LLM_BASE_URL`은 `http://127.0.0.1:<포트>/v1`만 허용한다. 다른 호스트는 `LAWBOT_LLM_ALLOW_EXTERNAL` 값과 관계없이 설정 오류로 시작을 거부한다.
-- `LAWBOT_LLM_ALLOW_EXTERNAL`은 더 이상 읽지 않는다. 남아 있어도 무시한다(기존 `.env` 호환). 최상위 `.env`는 `LAWBOT_*`를 모두 받으므로 그대로 두고, 허용 키 목록이 있는 수집기 `.env`에서만 이 키를 "예전 설정"으로 받아들이고 무시한다.
+- `LAWBOT_LLM_ALLOW_EXTERNAL` 설정을 없앤다(사용자 결정, 2026-12-13). 최상위 `.env`는 `LAWBOT_*`를 모두 받으므로 남아 있어도 무시된다. 허용 키 목록이 있는 수집기 `.env`에 이 줄이 남아 있으면 "설정할 수 없는 변수" 오류로 시작을 거부하므로, 그 줄을 지워야 한다.
 - 시작할 때 생성 서버 `/v1/models` 확인은 항상 한다(외부라서 건너뛰는 경로 없음).
 
 ## 변경 범위
@@ -18,8 +18,8 @@
   - 법령 변경 수집기 요약과 source-hub 메일 보강: `endpoint()` 반환 형식, 수집기의 설정 키 목록.
   - 평가 도구: `eval_v4`, `eval_reasoning`, `eval_calc_router`, `eval_m5`.
 - `LawbotApp.llm_mode`와 요청 로그·피드백·평가 기록의 `mode` 값 `'api'`는 그대로 둔다(기록 형식 유지). `'external'` 값만 없어진다.
-- `.env.example`의 외부 API 주석 두 줄, 수집기·source-hub README의 외부 API 문장, 모듈 docstring을 고친다.
-- 테스트: 외부 API 경로를 검증하던 테스트를 지우거나 "외부 주소는 거부" 테스트로 바꾼다. 코드가 더 이상 읽지 않으므로 테스트 환경 초기화 목록에서도 `LAWBOT_LLM_ALLOW_EXTERNAL`을 뺀다. 수집기 `.env`에 이 키가 남아 있어도 읽히는지 확인하는 테스트를 더한다.
+- `.env.example`·`.env.dev.example`의 외부 API 주석, 수집기·source-hub README의 외부 API 문장, 모듈 docstring을 고친다.
+- 테스트: 외부 API 경로를 검증하던 테스트를 지우거나 "외부 주소는 거부" 테스트로 바꾼다. 코드가 더 이상 읽지 않으므로 테스트 환경 초기화 목록에서도 `LAWBOT_LLM_ALLOW_EXTERNAL`을 뺀다.
 
 ## TDD
 
@@ -30,6 +30,6 @@
 ## 완료 기준
 
 - 기본 테스트 전체(단위·계약·통합·대역 E2E)가 이 컨테이너의 기존 환경 실패 외에는 통과하고, ruff·pyright가 통과하며, CI가 통과한다.
-- 저장소 코드에 `LAWBOT_LLM_ALLOW_EXTERNAL`·`llm_external`을 읽는 곳이 없다(수집기의 예전 설정 허용 목록 제외).
+- 저장소 코드·설정 예시·서비스 README에 `LAWBOT_LLM_ALLOW_EXTERNAL`·`llm_external`이 없다.
 - 병합 후 main으로 제출용 zip을 만들어 새 폴더에서 README대로 설치·테스트하고 `docs/evals/`에 기록한다.
 - 실제 모델 E2E·모델 스모크·품질 평가는 이 작업의 완료 기준이 아니며 실행하지 않는다.

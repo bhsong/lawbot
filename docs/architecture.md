@@ -11,7 +11,7 @@
              └─ 답변 스트리밍(SSE) + 근거 조문 표시 (React 화면)
 ```
 
-임베딩·리랭커는 모델 서버(`services/model-server`)에서, 답변 생성은 저장소 밖 단독 생성 서버(`~/Services/qwen27b`)에서 실행합니다. 웹앱(`services/chatbot`)은 조문 인덱스·검색 정렬·하위법령 필터·프롬프트 조립·화면을 맡습니다. 생성 주소·전용 키는 필수 `LAWBOT_LLM_BASE_URL`·`LAWBOT_LLM_API_KEY`이며, 외부 API는 https와 `LAWBOT_LLM_ALLOW_EXTERNAL=1`이 필요합니다.
+임베딩·리랭커는 모델 서버(`services/model-server`)에서, 답변 생성은 저장소 밖 단독 생성 서버(`~/Services/qwen27b`)에서 실행합니다. 웹앱(`services/chatbot`)은 조문 인덱스·검색 정렬·하위법령 필터·프롬프트 조립·화면을 맡습니다. 생성 주소·전용 키는 필수 `LAWBOT_LLM_BASE_URL`·`LAWBOT_LLM_API_KEY`이며, 주소는 이 맥의 `http://127.0.0.1:<포트>/v1`만 허용합니다.
 
 v5는 노동 외에 세금·보험 조문을 검색하고, 사용자가 계산을 요청하면 라우터 호출과 원문 입력 검증을 거쳐 계산 결과나 확인 안내를 표시합니다. [v5 프로필](operations.md#v5-프로필-전환)
 

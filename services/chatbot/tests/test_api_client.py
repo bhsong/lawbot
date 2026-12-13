@@ -418,9 +418,7 @@ def test_missing_models_uses_separate_generation_ids(env):
     assert service.missing_models(available + chat, p, None, chat_available=[]) == [('chat', p.model.model)]
 
 
-@pytest.mark.parametrize('opt_in', ['', '1'])
-def test_llm_endpoint_rejects_hosts_other_than_this_mac(env, opt_in):
-    env.setenv('LAWBOT_LLM_ALLOW_EXTERNAL', opt_in)
+def test_llm_endpoint_rejects_hosts_other_than_this_mac(env):
     for url in ('https://api.example.com/v1', 'http://192.168.0.10:8000/v1', 'http://localhost:8000/v1'):
         env.setenv('LAWBOT_LLM_BASE_URL', url)
         with pytest.raises(ValueError, match=r'http://127\.0\.0\.1:<포트>/v1'):
