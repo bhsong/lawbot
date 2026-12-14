@@ -1,6 +1,6 @@
 # 조문 패널의 `<img>` 태그 표시 수정 검증 (2026-12-14)
 
-- 계획: [docs/plans/article-img-tags.md](../plans/article-img-tags.md)의 A(화면 표시만 고침).
+- 계획: [docs/archives/article-img-tags.md](../archives/article-img-tags.md)의 A(화면 표시만 고침).
 - 변경: `services/chatbot/frontend/src/components/SourcesView.tsx`의 본문 그리기. 법제처 `flDownload.do?flSeq=<숫자>` 이미지는 새 탭 링크 `[이미지: 원문 보기]`, 그 밖의 `<img>`는 `[이미지]`, 짝 없는 `</img>`는 지움. 인용 강조는 원래 본문 위치를 쓰고, 강조 경계가 태그 안이면 태그 전체를 강조에 넣는다.
 - 데이터 CSV, 생성기, 임베딩·리랭커·답변 프롬프트 입력은 바꾸지 않았다.
 - 환경: 클라우드 컨테이너(Linux, root, git 2.43.0). torch와 Playwright 브라우저 내려받기 호스트가 막혀 있어 `uv sync --no-install-package torch`와 미리 설치된 브라우저를 썼다.
