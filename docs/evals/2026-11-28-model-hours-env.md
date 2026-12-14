@@ -1,6 +1,6 @@
 # `.env` 모델 운영 시간 검증 (2026-11-28)
 
-[구현 계획](../archives/model-hours-env.md) · [운영 절차](../operations.md#launchd-모델-운영-시간)
+[구현 계획](../archives/model-hours-env.md) · [운영 절차](../operations.md#launchd-모델-사용-기반-기동정지)
 
 ## 최종 실행 결과
 

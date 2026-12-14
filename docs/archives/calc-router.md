@@ -60,6 +60,6 @@ uv run python -m lawbot_tools.eval_calc_router --live --output /tmp/lawbot-calc-
 
 ## 운영 반영
 
-병합과 운영 반영 승인 후 챗봇 프런트엔드에서 `npm ci && npm run build`를 실행한다. [정확 일치 캐시 절차](../operations.md#p07-정확-일치-캐시)의 `exclude-calculations`로 초안·승인 개수와 ID를 기록하고, DB 백업 후 `--apply`로 기존 활성 플래그를 끈다. 웹앱을 재시작하고 `uv run python -m lawbot.check_deploy`에서 계산기별 조문 해시 상태와 캐시 집계를 확인한다.
+병합과 운영 반영 승인 후 챗봇 프런트엔드에서 `npm ci && npm run build`를 실행한다. [정확 일치 캐시 절차](../operations.md)의 `exclude-calculations`로 초안·승인 개수와 ID를 기록하고, DB 백업 후 `--apply`로 기존 활성 플래그를 끈다. 웹앱을 재시작하고 `uv run python -m lawbot.check_deploy`에서 계산기별 조문 해시 상태와 캐시 집계를 확인한다.
 
 개발의 합성 DB에서는 초안 1건과 승인 1건이 제외됐고 활성 플래그 1건을 껐다. 사용자가 PR 리뷰에서 세 namespace의 운영 승인 질문을 대조해 제외 0건을 확인했다. 운영 초안과 반영 시점의 집계는 읽기 전용 명령으로 확인한다. [검증 기록](../evals/2026-11-11-calc-router.md)

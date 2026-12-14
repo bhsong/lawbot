@@ -12,7 +12,17 @@
 
 챗봇과 함께 법령 변경을 매일 수집·요약하는 수집기와, 시행일별 조문 변경을 보여 주는 공개 법령 캘린더가 같은 저장소에 있습니다.
 
-> 학습·포트폴리오 목적의 프로젝트입니다. 답변은 법률 자문이 아닌 참고 정보입니다.
+> 학습 목적의 프로젝트입니다. 답변은 법률 자문이 아닌 참고 정보입니다.
+
+> [!IMPORTANT]
+> **압축 파일(zip)로 받은 경우**
+>
+> 제출용 압축본에는 학습·평가 데이터 일부(`data/v4/qa_full_v4.csv`, `data/v5/qa_tax_v5.csv`, `data/oos_eval.csv` 등)와 `docs/`가 들어 있지 않습니다. 그대로 `uv run pytest`를 실행하면 데이터 자체를 검사하는 `dataset` 마커 테스트 33건이 실패합니다. 압축을 푼 폴더에서 먼저 `git init`을 한 번 실행하고, 테스트는 아래 명령으로 실행하세요. 설치와 테스트 순서는 [설치](#설치)와 [테스트](#테스트)에 있습니다.
+>
+> ```zsh
+> git init
+> uv run pytest -m 'not models and not network and not e2e_live and not dataset'
+> ```
 
 ---
 
@@ -277,7 +287,7 @@ uv run ruff check && uv run ruff format --check && uv run pyright
 - 베이스 모델(Qwen3-Embedding-0.6B, Qwen3-Reranker-4B, Qwen3.8-27B)은 각 모델의 라이선스를 따릅니다.
 - 법령 원문은 저작권법 제7조에 따라 보호받지 않는 저작물입니다. 법령 정보 출처: 법제처 국가법령정보센터(www.law.go.kr). 법령 git 사본은 [legalize-kr](https://github.com/legalize-kr)(원문 공공저작물, 메타데이터 MIT)을 사용합니다.
 - 이 챗봇의 답변은 법률 자문이 아닙니다. 구체적인 사안은 고용노동부 고객상담센터(국번 없이 1350), 국세청 상담센터(국번 없이 126)나 공인노무사·세무사와 상담하시기 바랍니다.
-- 설계 문서와 평가 기록 전체는 GitHub 저장소의 `docs/` 폴더에 있습니다.
+- 설계 문서와 평가 기록은 저장소의 `docs/` 폴더에 있으며, 제출용 압축본에는 넣지 않았습니다.
 
 ---
 
@@ -289,7 +299,17 @@ Lawbot is a retrieval-augmented generation (RAG) chatbot that answers questions 
 
 The same repository also contains a collector that gathers and summarizes law changes daily, and a public law calendar that shows article changes by effective date.
 
-> This is a learning and portfolio project. Answers are informational and do not constitute legal advice.
+> This is a project for learning purposes. Answers are informational and do not constitute legal advice.
+
+> [!IMPORTANT]
+> **If you received a zip archive**
+>
+> The submitted archive leaves out part of the training and evaluation data (`data/v4/qa_full_v4.csv`, `data/v5/qa_tax_v5.csv`, `data/oos_eval.csv` and others) and `docs/`. Running `uv run pytest` as is fails the 33 tests with the `dataset` marker, which check that data itself. Run `git init` once in the unpacked folder, then run the tests with the command below. The install and test steps are in [Installation](#installation) and [Tests](#tests).
+>
+> ```zsh
+> git init
+> uv run pytest -m 'not models and not network and not e2e_live and not dataset'
+> ```
 
 ---
 
@@ -554,4 +574,4 @@ uv run ruff check && uv run ruff format --check && uv run pyright
 - The base models (Qwen3-Embedding-0.6B, Qwen3-Reranker-4B, Qwen3.8-27B) are subject to their own licenses.
 - Korean statutes are not protected by copyright (Article 7 of the Korean Copyright Act). Source of law information: Korea Ministry of Government Legislation, National Law Information Center (www.law.go.kr). Law git copies come from [legalize-kr](https://github.com/legalize-kr) (texts are public works, metadata MIT).
 - Answers from this chatbot are not legal advice. For a specific case, consult the Ministry of Employment and Labor helpline (1350 in Korea), the National Tax Service helpline (126 in Korea), or a certified labor attorney or tax accountant.
-- All design documents and evaluation records are in the `docs/` folder of the GitHub repository (Korean).
+- Design documents and evaluation records are in the repository's `docs/` folder (Korean); the submitted archive does not include them.

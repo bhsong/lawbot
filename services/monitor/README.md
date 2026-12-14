@@ -2,12 +2,11 @@
 
 매일 한 번 추적 대상 법령·행정규칙을 확인해 **지난 실행과 달라진 것만** 변경 이벤트(JSON)로 저장합니다. 요약(2단계)과 전송(3단계)은 이 이벤트만 읽으면 됩니다.
 
-- 설계: [docs/plans/monitor-collector.md](../../docs/plans/monitor-collector.md) (원 계획서: [monitor-collector-spec.md](../../docs/plans/monitor-collector-spec.md))
-- 지금 있는 수집기: `legalize_law`([legalize-kr](https://github.com/legalize-kr/legalize-kr), 법률·시행령·시행규칙), `legalize_admrule`([admrule-kr](https://github.com/legalize-kr/admrule-kr), 고시 등). 변경은 공개 git 저장소에서 찾고, 이벤트마다 법제처 Open API로 개정문·제개정이유를 채웁니다 ([계획](../../docs/archives/monitor-lawgo.md)).
+- 지금 있는 수집기: `legalize_law`([legalize-kr](https://github.com/legalize-kr/legalize-kr), 법률·시행령·시행규칙), `legalize_admrule`([admrule-kr](https://github.com/legalize-kr/admrule-kr), 고시 등). 변경은 공개 git 저장소에서 찾고, 이벤트마다 법제처 Open API로 개정문·제개정이유를 채웁니다.
 - 별표·서식: `forms` 대상 법령과 추적 행정규칙은 신·구판의 별표·서식 텍스트를 비교해 바뀐 것만 `lawgo_forms`·`lawgo_admrul` 이벤트로 만들고, 그 서식의 PDF·HWP 원본을 받습니다.
-- 요약(2단계): 요약하지 않은 이벤트를 단독 생성 서버의 `qwen3.8-27b-4bit`로 요약해 `data/summaries/YYYY-MM-DD.md`를 만듭니다 ([계획](../../docs/archives/monitor-summary.md)).
+- 요약(2단계): 요약하지 않은 이벤트를 단독 생성 서버의 `qwen3.8-27b-4bit`로 요약해 `data/summaries/YYYY-MM-DD.md`를 만듭니다.
 - 점검: `config/targets.yaml`의 `checks`에 지정된 캘린더 sync와 챗봇 조문 데이터 자동 갱신을 `daily`가 순차 실행합니다.
-- 전자신고 파일 레이아웃(지급명세서 전산매체 제출요령)은 3단계 연례 리마인드 대상입니다 ([결정](../../docs/plans/monitor-collector.md) 9절).
+- 전자신고 파일 레이아웃(지급명세서 전산매체 제출요령)은 수집하지 않고 3단계 연례 리마인드로 다룹니다. 법제처 자료가 아니고 최신 판이 공개 API 없는 홈택스 자료실에만 올라오기 때문입니다.
 
 ## 설치
 
@@ -71,7 +70,7 @@ uv run --project services/law-calendar --locked python -m law_calendar.manage pr
 - 법령·행정규칙 이벤트 하나에 모델 호출 하나입니다. 같은 개정의 별표서식 이벤트(`parent_event_id`)는 그 호출에 함께 넣습니다. 입력은 호출당 약 12,000자이고, 넘치면 뒤를 자르고 내용을 못 넣은 서식은 제목만 넣습니다.
 - 생성 설정은 웹앱과 같은 필수 `LAWBOT_LLM_BASE_URL`·`LAWBOT_LLM_API_KEY`입니다. 환경변수 → `services/monitor/.env` → 레포 최상위 `.env` 순서로 읽습니다. 주소는 이 맥의 `http://127.0.0.1:<포트>/v1`만 허용하고, 전용 키 16자 이상이 필요하며 모델 서버 토큰은 쓰지 않습니다. 모델 id는 `LAW_MONITOR_SUMMARY_MODEL`(기본 `qwen3.8-27b-4bit`, 환경변수나 `services/monitor/.env`에만)입니다. `services/monitor/.env`에는 `LAW_*`와 위 생성 설정 두 항목만 허용합니다. 생성 설정은 temperature 0, 최대 800토큰, thinking 끔입니다.
 - monitor 요약 자체는 `on`일 때만 생성 설정을 검증합니다. URL·키 검증 실패는 앞서 실행한 수집·점검을 되돌리지 않습니다. 별도로 조문이 바뀐 날 기본 점검인 `lawbot-articles-update --restart`는 생성 URL·키를 검증하고 웹앱을 재시작합니다. 웹앱은 시작할 때 생성 서버 준비를 기다립니다.
-- 생성 서버 관리·재시작 위치는 저장소 밖 `~/Services/qwen27b`입니다(`run.sh`, launchd `local.qwen27b`). 전용 Bearer 토큰을 붙여 `<LAWBOT_LLM_BASE_URL>/models`의 모델 `id`·`revision`·`mlx_lm_version`을 확인합니다. 루프백 고정·모든 경로 인증·FIFO 대기열과 503 `server_busy`·`server_not_ready` 계약은 [운영 문서](../../docs/operations.md#단독-생성-서버-외부-의존-서비스)를 따릅니다. 다른 앱도 같은 전용 토큰과 설정한 모델 id를 사용해야 합니다.
+- 생성 서버 관리·재시작 위치는 저장소 밖 `~/Services/qwen27b`입니다(`run.sh`, launchd `local.qwen27b`). 전용 Bearer 토큰을 붙여 `<LAWBOT_LLM_BASE_URL>/models`의 모델 `id`·`revision`·`mlx_lm_version`을 확인합니다. 생성 서버는 루프백에만 열리고 모든 경로에 인증을 요구하며, 요청을 FIFO 대기열로 처리하고 대기열이 가득 차면 503 `server_busy`, 준비 전이면 503 `server_not_ready`로 답합니다. 다른 앱도 같은 전용 토큰과 설정한 모델 id를 사용해야 합니다.
 - md 구성: 머리(실행 시각·수집 요약 줄·이벤트 수) → 한눈에 보기 번호별 절 → 법령마다 모델 요약 + 바뀐 별표서식 목록 + 원문 이벤트 경로·법제처 링크 → 경고(수집기 연속 실패). 새 이벤트가 없으면 "새 변경 없음".
 - 파일 날짜는 **요약을 실행한 날**입니다. 내용은 "지난 요약 실행(처음이면 bootstrap) ~ 이번 실행" 사이에 저장소에 새로 들어와 감지된 변경이고, md 머리의 `대상:` 줄에 그 구간을 적습니다. 공포일은 항목마다 따로 나옵니다 (legalize-kr은 커밋 날짜가 공포일이라 오늘 들어온 개정이 과거 공포일일 수 있음).
 - 같은 날 두 번 실행하면 두 번째 파일은 `YYYY-MM-DD-HHMMSS.md`입니다 (앞 파일을 덮지 않음).
@@ -115,7 +114,7 @@ uv run --project services/law-calendar --locked python -m law_calendar.manage pr
 | `diff.path` | 서식 텍스트 unified diff (표는 상자 그리기 문자 그대로) |
 | `context` | `parent_event_id`, 부모와 같은 `amendment_text`·`amendment_reason`, `source_url`(PDF 링크) |
 
-서식은 PDF 바이트가 아니라 법제처 본문 API의 서식 텍스트로 비교합니다. 바뀌지 않은 서식도 PDF는 판마다 다시 만들어지기 때문입니다 ([스파이크](../../docs/evals/2026-11-01-monitor-spike.md)). 그래서 개정 때 바뀐 서식의 파일만 받습니다.
+서식은 PDF 바이트가 아니라 법제처 본문 API의 서식 텍스트로 비교합니다. 바뀌지 않은 서식도 PDF는 판마다 다시 만들어지기 때문입니다(사전 시험에서 확인). 그래서 개정 때 바뀐 서식의 파일만 받습니다.
 
 ## 추적 대상 바꾸기
 

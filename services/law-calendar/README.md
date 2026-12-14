@@ -2,7 +2,7 @@
 
 공개 화면은 Cloudflare Pages에서 로그인 없이 제공한다. Cloudflare Tunnel + Access는 챗봇에만 연결한다.
 
-캘린더 API 서버는 루프백에서 관리자 프록시·내보내기용 API만 제공한다. 관리자 검토는 챗봇의 루프백 프록시로만 한다. [운영 절차](../../docs/operations.md#법령-캘린더-정적-사이트-게시)
+캘린더 API 서버는 루프백에서 관리자 프록시·내보내기용 API만 제공한다. 관리자 검토는 챗봇의 루프백 프록시로만 한다.
 
 ## 구성
 
@@ -47,7 +47,7 @@ Vite 주소에서 `/?source=data`로 접속하면 `services/law-calendar/data/si
 
 ## Pages 게시
 
-`law-calendar publish`는 서비스 `.env`에 고정한 입력으로 로컬 사이트를 갱신한다. 프로젝트를 설정하지 않으면 `skipped`, 프로젝트가 활성화됐지만 전용 `pages.env`가 없거나 올바르지 않으면 실패한다. 게시기는 고유 빌드 표식과 운영 배포 ID를 확인한 뒤 현재 운영 배포만 남긴다. daily가 호출하며, 관리자·로컬 검토는 고정 DB의 변경만 예약한다. [설정·운영 전환·수동 게시·DB에서 복구](../../docs/operations.md#법령-캘린더-정적-사이트-게시)
+`law-calendar publish`는 서비스 `.env`에 고정한 입력으로 로컬 사이트를 갱신한다. 프로젝트를 설정하지 않으면 `skipped`, 프로젝트가 활성화됐지만 전용 `pages.env`가 없거나 올바르지 않으면 실패한다. 게시기는 고유 빌드 표식과 운영 배포 ID를 확인한 뒤 현재 운영 배포만 남긴다. daily가 호출하며, 관리자·로컬 검토는 고정 DB의 변경만 예약한다.
 
 ## 독립 브라우저 검사
 
@@ -59,8 +59,6 @@ uv run --no-project --python 3.14 --with-editable ./services/law-calendar --with
 ```
 
 CI와 같은 의존성이 저장소 가상 환경에 이미 설치되어 있으면 오프라인에서 `uv run --offline --no-sync pytest -c pyproject.toml services/law-calendar/tests`로 실행할 수 있다. 대역 E2E는 내보낸 폴더를 `_headers`가 적용된 정적 파일 서버에서 열며 API 서버를 띄우지 않는다.
-
-설계는 [캘린더 계획](../../docs/plans/LAW_CALENDAR_PLAN.md)과 [정적 사이트 전환 계획](../../docs/archives/calendar-pages-static.md)을 참고한다.
 
 ## 조회 API
 
@@ -117,7 +115,7 @@ Source Hub가 내보낸 공개 파일을 `LAWBOT_CALENDAR_NEWS_FEED` 또는 `law
 
 ## 저장된 모니터링 결과와 공개 검토
 
-기존 monitor의 `legalize_law` 이벤트 JSON과 원문 사본을 오프라인으로 가져온다. DB 초기화 명령은 새 DB를 v10으로 만들고 기존 DB를 순차 마이그레이션한다. v9에서 올릴 때는 SQLite backup으로 `.pre-v10.backup` 사본을 만든다. 이전 버전의 백업 규칙도 유지한다. [v10 반영 절차](../../docs/operations.md#캘린더-db-v10-반영)
+기존 monitor의 `legalize_law` 이벤트 JSON과 원문 사본을 오프라인으로 가져온다. DB 초기화 명령은 새 DB를 v10으로 만들고 기존 DB를 순차 마이그레이션한다. v9에서 올릴 때는 SQLite backup으로 `.pre-v10.backup` 사본을 만든다. 이전 버전의 백업 규칙도 유지한다.
 
 import는 명확한 최신 부칙의 절대 날짜·공포일 시행 또는 조문 전체의 구조화 시행 메타데이터를 자동 판정한다. 날짜가 확정되면 규칙 기반 요약과 함께 달력에 표시한다. 위임 표현·복잡한 부칙·부분 시행·상충·근거 부족은 보류한다. 자동 확인은 시행일에 한정되며 Git 구판·신판의 법적 효력 비교는 미검증으로 표시한다.
 

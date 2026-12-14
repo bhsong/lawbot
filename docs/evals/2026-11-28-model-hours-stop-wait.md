@@ -1,6 +1,6 @@
 # 모델 서버 등록 해제 대기 검증 (2026-11-28)
 
-[운영 절차](../operations.md#launchd-모델-운영-시간)
+[운영 절차](../operations.md#launchd-모델-사용-기반-기동정지)
 
 - Red: `uv run pytest -q services/chatbot/tests/test_model_hours_script.py -k waits_for_unregistration`에서 수동 `stop`과 야간 `apply`가 등록 해제 지연을 즉시 실패로 처리했다(2건 실패).
 - Green: 고정된 시계와 가짜 `launchctl`에서 두 서비스에 먼저 `bootout`을 보낸 뒤 등록이 해제될 때까지 확인해 두 경로 모두 성공했다. `--stop-wait 1`에서는 남은 한 라벨만, `--stop-wait 0`에서는 즉시 확인에서 남은 두 라벨을 표시했다. 잘못된 대기 값은 `launchctl` 호출 전에 거부했다.
