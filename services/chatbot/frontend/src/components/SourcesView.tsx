@@ -24,21 +24,72 @@ function normalizeSpans(length: number, spans?: [number, number][]): [number, nu
   return merged
 }
 
+// law.go.kr article text embeds images as raw HTML; the panel shows them as text, never as HTML.
+const IMAGE_TAG = /<img\b[^>]*>|<\/img\s*>/gi
+const LAW_IMAGE_SRC = /\ssrc="(https?:\/\/www\.law\.go\.kr\/flDownload\.do\?flSeq=\d+)"/i
+
+type ImageTag = { start: number; end: number; node: ReactNode }
+
+function findImageTags(body: string): ImageTag[] {
+  return Array.from(body.matchAll(IMAGE_TAG), (m) => {
+    const start = m.index
+    const end = start + m[0].length
+    const src = LAW_IMAGE_SRC.exec(m[0])?.[1]
+    let node: ReactNode = null
+    if (src) {
+      node = (
+        <a key={`img-${start}`} href={src} target="_blank" rel="noopener noreferrer">
+          [이미지: 원문 보기]
+        </a>
+      )
+    } else if (!m[0].startsWith('</')) {
+      node = '[이미지]'
+    }
+    return { start, end, node }
+  })
+}
+
+/** Widens a span whose edge falls inside an image tag so the tag is drawn whole. */
+function coverTags([start, end]: [number, number], tags: ImageTag[]): [number, number] {
+  for (const tag of tags) {
+    if (tag.start < start && start < tag.end) start = tag.start
+    if (tag.start < end && end < tag.end) end = tag.end
+  }
+  return [start, end]
+}
+
+function renderText(body: string, start: number, end: number, tags: ImageTag[]): ReactNode[] {
+  const nodes: ReactNode[] = []
+  let cursor = start
+  for (const tag of tags) {
+    if (tag.start < start || tag.end > end) continue
+    if (tag.start > cursor) nodes.push(body.slice(cursor, tag.start))
+    nodes.push(tag.node)
+    cursor = tag.end
+  }
+  if (end > cursor) nodes.push(body.slice(cursor, end))
+  return nodes
+}
+
+/** Draws an article body; highlight offsets index the raw body, image tags included. */
 function renderBody(body: string, highlights?: [number, number][]): ReactNode {
-  const spans = normalizeSpans(body.length, highlights)
-  if (spans.length === 0) return body
+  const tags = findImageTags(body)
+  const spans = normalizeSpans(
+    body.length,
+    highlights?.map((span) => coverTags(span, tags)),
+  )
   const nodes: ReactNode[] = []
   let cursor = 0
   for (const [start, end] of spans) {
-    if (start > cursor) nodes.push(body.slice(cursor, start))
+    if (start > cursor) nodes.push(...renderText(body, cursor, start, tags))
     nodes.push(
       <mark key={`${start}-${end}`} className="cite-hl">
-        {body.slice(start, end)}
+        {renderText(body, start, end, tags)}
       </mark>,
     )
     cursor = end
   }
-  if (cursor < body.length) nodes.push(body.slice(cursor))
+  if (cursor < body.length) nodes.push(...renderText(body, cursor, body.length, tags))
   return nodes
 }
 
