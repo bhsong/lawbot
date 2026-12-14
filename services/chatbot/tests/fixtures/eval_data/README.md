@@ -2,7 +2,7 @@
 
 `data/`의 학습·평가 데이터를 입력으로 쓰는 테스트가 읽는 고정 데이터입니다. `data/`와 같은 상대 경로로 두며, 데이터를 뺀 사본에서도 기본 테스트가 돌게 합니다.
 
-- 원본: 레포 최상위 `data/`의 같은 경로 파일 (PR #233 head `2fd9f76` 기준). 원본은 그대로 둡니다.
+- 원본: 레포 최상위 `data/`의 같은 경로 파일. 원본은 그대로 둡니다.
 - 읽는 방법: `conftest.py`의 `eval_data` 픽스처가 평가 모듈(`eval_v4`, `eval_reasoning`, `eval_m5`, `feedback_review`, `db.dataset_import`)의 `data/` 아래 경로 중 이 폴더에 같은 상대 경로가 있는 것을 이 폴더로 바꿉니다. `dataset` 마커가 붙은 테스트는 데이터 자체를 검사하므로 바꾸지 않고 `data/`를 읽습니다.
 - 확인: `test_eval_data.py::test_eval_fixtures_come_from_data`(`dataset`)가 이 폴더의 값이 원본과 같은지 봅니다. 원본이 바뀌면 같은 규칙으로 다시 만듭니다.
 

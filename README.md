@@ -17,7 +17,7 @@
 > [!IMPORTANT]
 > **압축 파일(zip)로 받은 경우**
 >
-> 제출용 압축본에는 학습·평가 데이터 일부(`data/v4/qa_full_v4.csv`, `data/v5/qa_tax_v5.csv`, `data/oos_eval.csv` 등)와 `docs/`가 들어 있지 않습니다. 그대로 `uv run pytest`를 실행하면 데이터 자체를 검사하는 `dataset` 마커 테스트 33건이 실패합니다. 압축을 푼 폴더에서 먼저 `git init`을 한 번 실행하고, 테스트는 아래 명령으로 실행하세요. 설치와 테스트 순서는 [설치](#설치)와 [테스트](#테스트)에 있습니다.
+> 제출용 압축본에는 학습·평가 데이터 일부(`data/v4/qa_full_v4.csv`, `data/v5/qa_tax_v5.csv`, `data/oos_eval.csv` 등)와 `docs/`, 서비스별 `README.md`가 들어 있지 않습니다. 그대로 `uv run pytest`를 실행하면 데이터 자체를 검사하는 `dataset` 마커 테스트 33건이 실패합니다. 압축을 푼 폴더에서 먼저 `git init`을 한 번 실행하고, 테스트는 아래 명령으로 실행하세요. 설치와 테스트 순서는 [설치](#설치)와 [테스트](#테스트)에 있습니다.
 >
 > ```zsh
 > git init
@@ -247,7 +247,7 @@ uv run python -m lawbot_tools.versions         # 설치된 패키지 버전·맥
 
 #### 다른 서비스
 
-각 서비스 폴더의 `README.md`에 자세한 명령이 있습니다.
+자세한 명령은 저장소의 각 서비스 폴더 `README.md`에 있으며, 제출용 압축본에는 넣지 않았습니다. 아래는 자주 쓰는 명령입니다.
 
 ```zsh
 # 법령 변경 수집기: services/monitor/.env에 법제처 Open API 인증키(LAW_OC)를 넣은 뒤
@@ -287,7 +287,7 @@ uv run ruff check && uv run ruff format --check && uv run pyright
 - 베이스 모델(Qwen3-Embedding-0.6B, Qwen3-Reranker-4B, Qwen3.8-27B)은 각 모델의 라이선스를 따릅니다.
 - 법령 원문은 저작권법 제7조에 따라 보호받지 않는 저작물입니다. 법령 정보 출처: 법제처 국가법령정보센터(www.law.go.kr). 법령 git 사본은 [legalize-kr](https://github.com/legalize-kr)(원문 공공저작물, 메타데이터 MIT)을 사용합니다.
 - 이 챗봇의 답변은 법률 자문이 아닙니다. 구체적인 사안은 고용노동부 고객상담센터(국번 없이 1350), 국세청 상담센터(국번 없이 126)나 공인노무사·세무사와 상담하시기 바랍니다.
-- 설계 문서와 평가 기록은 저장소의 `docs/` 폴더에 있으며, 제출용 압축본에는 넣지 않았습니다.
+- 설계 문서와 평가 기록은 저장소의 `docs/` 폴더에, 서비스별 상세 안내는 각 서비스 폴더의 `README.md`에 있으며, 제출용 압축본에는 넣지 않았습니다.
 
 ---
 
@@ -304,7 +304,7 @@ The same repository also contains a collector that gathers and summarizes law ch
 > [!IMPORTANT]
 > **If you received a zip archive**
 >
-> The submitted archive leaves out part of the training and evaluation data (`data/v4/qa_full_v4.csv`, `data/v5/qa_tax_v5.csv`, `data/oos_eval.csv` and others) and `docs/`. Running `uv run pytest` as is fails the 33 tests with the `dataset` marker, which check that data itself. Run `git init` once in the unpacked folder, then run the tests with the command below. The install and test steps are in [Installation](#installation) and [Tests](#tests).
+> The submitted archive leaves out part of the training and evaluation data (`data/v4/qa_full_v4.csv`, `data/v5/qa_tax_v5.csv`, `data/oos_eval.csv` and others) and the `docs/` folder and per-service `README.md` files. Running `uv run pytest` as is fails the 33 tests with the `dataset` marker, which check that data itself. Run `git init` once in the unpacked folder, then run the tests with the command below. The install and test steps are in [Installation](#installation) and [Tests](#tests).
 >
 > ```zsh
 > git init
@@ -534,7 +534,7 @@ uv run python -m lawbot_tools.versions         # installed package versions and 
 
 #### Other services
 
-Each service folder's `README.md` (Korean) has the full commands.
+The full commands are in each service folder's `README.md` (Korean) in the repository; the submitted archive does not include them. Common commands are below.
 
 ```zsh
 # Law change collector: put the law.go.kr Open API key (LAW_OC) in services/monitor/.env, then
@@ -574,4 +574,4 @@ uv run ruff check && uv run ruff format --check && uv run pyright
 - The base models (Qwen3-Embedding-0.6B, Qwen3-Reranker-4B, Qwen3.8-27B) are subject to their own licenses.
 - Korean statutes are not protected by copyright (Article 7 of the Korean Copyright Act). Source of law information: Korea Ministry of Government Legislation, National Law Information Center (www.law.go.kr). Law git copies come from [legalize-kr](https://github.com/legalize-kr) (texts are public works, metadata MIT).
 - Answers from this chatbot are not legal advice. For a specific case, consult the Ministry of Employment and Labor helpline (1350 in Korea), the National Tax Service helpline (126 in Korea), or a certified labor attorney or tax accountant.
-- Design documents and evaluation records are in the repository's `docs/` folder (Korean); the submitted archive does not include them.
+- Design documents and evaluation records are in the repository's `docs/` folder, and per-service guides are in each service folder's `README.md` (both Korean); the submitted archive does not include them.
