@@ -52,3 +52,63 @@ test('normalizes overlapping or out-of-range highlights and omits marks when emp
   expect(bodies[1].querySelectorAll('mark.cite-hl')).toHaveLength(0)
   expect(screen.getByText('조문2')).toBeVisible()
 })
+
+function renderArticle(body: string, highlights?: [number, number][]) {
+  const sources: Sources = {
+    groups: [
+      {
+        label: '✅ 답변에서 인용한 조문',
+        open: true,
+        items: [{ title: '소득세법 제95조', scores: '', body, decree: false, highlights }],
+      },
+    ],
+  }
+  const { container } = render(<SourcesView title="검색된 조문" sources={sources} />)
+  return container.querySelector('.body')!
+}
+
+test('shows law.go.kr image tags as a link to the original image instead of raw HTML', () => {
+  const src = 'http://www.law.go.kr/flDownload.do?flSeq=39763405'
+  const body = `① 세율은 다음과 같다.\n<img src="${src}" alt="img39763405" >\n┌──┐\n│표│\n└──┘`
+  const cardBody = renderArticle(body)
+  expect(cardBody.textContent).not.toContain('<img')
+  const link = screen.getByRole('link', { name: '[이미지: 원문 보기]' })
+  expect(link).toHaveAttribute('href', src)
+  expect(link).toHaveAttribute('target', '_blank')
+  expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+  expect(cardBody.querySelector('img')).toBeNull()
+  expect(cardBody.textContent).toBe('① 세율은 다음과 같다.\n[이미지: 원문 보기]\n┌──┐\n│표│\n└──┘')
+})
+
+test('shows other image sources as plain text and drops stray closing tags', () => {
+  const body = '장려가급(<IMG src="https://example.com/x.png" alt="x"  >?勵加給</img>) 및 <img alt="y">'
+  const cardBody = renderArticle(body)
+  expect(cardBody.textContent).toBe('장려가급([이미지]?勵加給) 및 [이미지]')
+  expect(screen.queryByRole('link')).toBeNull()
+})
+
+test('keeps highlights on raw-body offsets around and across image tags', () => {
+  const tag = '<img src="http://www.law.go.kr/flDownload.do?flSeq=1" alt="img1" >'
+  const body = `① 앞 문장\n${tag}\n② 뒤 문장`
+  const cardBody = renderArticle(body, [
+    [body.indexOf('①'), body.indexOf('\n<img')],
+    [body.indexOf('②'), body.length],
+  ])
+  const marks = cardBody.querySelectorAll('mark.cite-hl')
+  expect(Array.from(marks, (m) => m.textContent)).toEqual(['① 앞 문장', '② 뒤 문장'])
+  expect(cardBody.textContent).toBe('① 앞 문장\n[이미지: 원문 보기]\n② 뒤 문장')
+
+  const across = renderArticle(body, [[body.indexOf('앞'), body.indexOf('뒤')]])
+  const mark = across.querySelector('mark.cite-hl')!
+  expect(mark.textContent).toBe('앞 문장\n[이미지: 원문 보기]\n② ')
+  expect(mark.querySelector('a')).not.toBeNull()
+})
+
+test('a highlight that ends inside a tag covers the whole tag', () => {
+  const tag = '<img src="http://www.law.go.kr/flDownload.do?flSeq=2" alt="img2" >'
+  const body = `가${tag}나`
+  const cardBody = renderArticle(body, [[0, 5]])
+  const marks = cardBody.querySelectorAll('mark.cite-hl')
+  expect(Array.from(marks, (m) => m.textContent)).toEqual(['가[이미지: 원문 보기]'])
+  expect(cardBody.textContent).toBe('가[이미지: 원문 보기]나')
+})

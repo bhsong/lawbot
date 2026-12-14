@@ -9,6 +9,7 @@ import csv
 import hashlib
 import json
 import time
+from contextlib import contextmanager
 
 import httpx
 import pytest
@@ -819,18 +820,10 @@ def test_v5_answers_in_the_single_concise_format(v5_ui):
     assert len(e2e.law_cards(page)) == 3
 
 
-@pytest.fixture
-def definition_stack(tmp_path, page, request):
+@contextmanager
+def article_stack(tmp_path, page, request, rows):
+    """Run the v5 stack on a synthetic article CSV of (law, article_id, title, text) rows."""
     path = tmp_path / 'law.csv'
-    source, target = '근로자퇴직급여 보장법', '근로기준법'
-    rows = [
-        (source, '제2조', '정의', '4. "평균임금"이란 「근로기준법」 제2조제1항제6호에 따른 임금이다.'),
-        (target, '제2조', '정의', '6. "평균임금"이란 지급된 임금의 평균이다.'),
-        (source, '제8조', '퇴직금', '평균임금에 따른다. ' + '퇴직금 적용 기준을 정한다. ' * 20),
-        (source, '제9조', '지급', '퇴직금 지급 기준을 정한다. ' * 20),
-        (source, '제10조', '시효', '퇴직금 시효 기준을 정한다. ' * 20),
-        *((source, f'제{i}조', '기타', '별도 규정이다.') for i in range(11, 66)),
-    ]
     with path.open('w', encoding='utf-8', newline='') as f:
         writer = csv.writer(f)
         writer.writerow(('law', 'article_id', 'title', 'text', 'deleted'))
@@ -865,6 +858,21 @@ def definition_stack(tmp_path, page, request):
             stack.stop()
 
 
+@pytest.fixture
+def definition_stack(tmp_path, page, request):
+    source, target = '근로자퇴직급여 보장법', '근로기준법'
+    rows = [
+        (source, '제2조', '정의', '4. "평균임금"이란 「근로기준법」 제2조제1항제6호에 따른 임금이다.'),
+        (target, '제2조', '정의', '6. "평균임금"이란 지급된 임금의 평균이다.'),
+        (source, '제8조', '퇴직금', '평균임금에 따른다. ' + '퇴직금 적용 기준을 정한다. ' * 20),
+        (source, '제9조', '지급', '퇴직금 지급 기준을 정한다. ' * 20),
+        (source, '제10조', '시효', '퇴직금 시효 기준을 정한다. ' * 20),
+        *((source, f'제{i}조', '기타', '별도 규정이다.') for i in range(11, 66)),
+    ]
+    with article_stack(tmp_path, page, request, rows) as stack:
+        yield stack
+
+
 def test_definition_citation_has_no_source_card(definition_stack, page):
     e2e.login(page, definition_stack.url)
     e2e.ask(page, '합성 정의 인용 사례: 퇴직금은 어떻게 정하나요?')
@@ -874,3 +882,40 @@ def test_definition_citation_has_no_source_card(definition_stack, page):
     expect(cards).to_have_count(3)
     expect(cards.filter(has_text='근로자퇴직급여 보장법 제8조')).to_have_count(1)
     expect(cards.filter(has_text='근로기준법 제2조')).to_have_count(0)
+
+
+IMAGE_SRC = 'http://www.law.go.kr/flDownload.do?flSeq=39763405'
+
+
+@pytest.fixture
+def image_stack(tmp_path, page, request):
+    law = '소득세법'
+    tag = f'<img src="{IMAGE_SRC}" alt="img39763405" >'
+    rows = [
+        (
+            law,
+            '제55조',
+            '세율',
+            f'① 종합소득세 세율은 다음과 같다.\n{tag}\n┌──┐\n│표│\n└──┘\n' + '종합소득세 세율 기준. ' * 20,
+        ),
+        (law, '제56조', '배당세액공제', '종합소득세 배당세액공제 기준. ' * 20),
+        (law, '제57조', '외국납부세액공제', '종합소득세 외국납부세액공제 기준. ' * 20),
+        *((law, f'제{i}조', '기타', '별도 규정이다.') for i in range(60, 120)),
+    ]
+    with article_stack(tmp_path, page, request, rows) as stack:
+        yield stack
+
+
+def test_article_panel_shows_image_tags_as_original_image_links(image_stack, page):
+    e2e.login(page, image_stack.url)
+    e2e.ask(page, '합성 이미지 조문 사례: 종합소득세 세율은 어떻게 되나요?')
+    e2e.wait_done(page)
+    card = e2e.sources(page).get_by_test_id('source-card').filter(has_text='소득세법 제55조')
+    expect(card).to_have_count(1)
+    if card.get_attribute('open') is None:
+        card.locator('summary').click()
+    expect(card).not_to_contain_text('<img')
+    link = card.get_by_role('link', name='[이미지: 원문 보기]')
+    expect(link).to_have_attribute('href', IMAGE_SRC)
+    expect(link).to_have_attribute('target', '_blank')
+    expect(card).to_contain_text('│표│')
