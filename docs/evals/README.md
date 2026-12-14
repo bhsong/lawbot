@@ -4,6 +4,7 @@
 
 ## 기록 목록
 
+- **제출용 zip 최종 확인 (2026-12-14)** — 새 clone `f9c8fda`의 zip(서비스 README 제외, 582개 파일)을 새 폴더에서 README 순서로 설치·테스트. 제외 대상 0건, md 상대 링크 깨짐 0. pytest 3,059 통과(남은 11건은 컨테이너 환경 문제), ruff·두 화면 typecheck·test 통과 → [기록](2026-12-14-submission-zip-final.md)
 - **조문 패널의 `<img>` 태그 표시 수정 (2026-12-14)** — 조문 본문의 법제처 이미지 태그를 `[이미지: 원문 보기]` 링크로 표시. 단위 4건·대역 E2E 1건 Red→Green, 기본 테스트 3,092 통과(남은 11건은 컨테이너 환경 문제), ruff·두 화면 typecheck·test·build 통과. 데이터·모델 입력 변화 없음 → [기록](2026-12-14-article-img-display.md)
 - **제출용 zip 재확인: 새로 받은 main으로 (2026-12-13)** — 새 clone `2d0a4aa`의 zip을 다른 폴더에 풀어 README 순서로 설치·테스트. pytest 3,058 통과(남은 11건은 컨테이너 환경 문제), ruff·화면 타입 검사·테스트 통과. `.env.example` 설정으로 배포 점검 시 조문 데이터·계산기 7개 OK → [기록](2026-12-13-submission-zip-fresh-clone.md)
 - **제출용 zip 재확인: 로컬 생성 서버 전용 변경 뒤 (2026-12-13)** — `9286a06` zip을 새 폴더에서 README 순서로 설치·테스트. 캘린더 화면 빌드가 pytest 뒤에 있어 55건 실패 → README 순서 수정 후 통과, 남은 11건은 컨테이너 환경 문제. 외부 생성 주소는 시작 거부 → [기록](2026-12-13-submission-zip-local-generation.md)
